@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 2.6: Creational Design Patterns (Java) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="26">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>2.6 Creational patterns</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 2: LLD (Java)</a><span>/</span><span>Lesson 2.6</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 2.6 · Phase 2 LLD Foundations (Java)</div>
+          <h1>Creational design patterns (Java)</h1>
+          <p class="hero-lead">Calling <code>new Foo(...)</code> directly looks harmless — until you need <strong>one safely shared instance</strong> (Singleton), <strong>hide which subclass gets picked</strong> (Factory Method), or <strong>build complex objects with 8 optional fields cleanly</strong> (Builder). See real <em>Before → After</em> Java for all three.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 25 minutes</span>
+            <span class="meta-pill">Builds on 2.4 &amp; 2.5</span>
+            <span class="meta-pill">Refactoring.Guru · Effective Java</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Pick cleanly between <strong>Singleton</strong>, <strong>Factory Method</strong>, <strong>Abstract Factory</strong>, and <strong>Builder</strong>.</li>
+            <li>Write a truly thread-safe Java Singleton (<code>enum</code> or Holder idiom — never naive lazy <code>if == null</code>!).</li>
+            <li>Replace confusing telescoping constructors with a fluent, validated immutable <strong>Builder</strong>.</li>
+            <li>Explain why Singletons act like hidden global state in unit tests (and when DI beats them).</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Creational pattern</strong><p>A reusable recipe controlling <em>how</em> and <em>where</em> objects are constructed so callers stay clean.</p><div class="v-ex">Singleton, Factory Method, Abstract Factory, Builder.</div></div>
+          <div class="vocab-card"><strong>Telescoping constructor</strong><p>Multiple overloaded constructors adding one parameter at a time, hard to read and easy to misorder.</p><div class="v-ex"><code>new Config(3000, 3, true, false, 8080, null)</code>.</div></div>
+          <div class="vocab-card"><strong>Fluent API</strong><p>Chained setter-like calls returning <code>this</code> so configuration reads like plain English.</p><div class="v-ex"><code>Config.builder().timeoutMs(3000).retries(3).build()</code>.</div></div>
+          <div class="vocab-card"><strong>Double-checked locking</strong><p>A thread-safe lazy Singleton pattern requiring <code>volatile</code> — though <code>enum</code>/Holder is much cleaner in Java!</p><div class="v-ex">Prevents partial-construction visibility bugs (Phase 6 JMM!).</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="explorer">
+        <h2 class="sec-h" data-toc="The 3 patterns up close"><span class="sec-num">2</span>Interactive explorer: Singleton, Factory &amp; Builder</h2>
+        <div id="createExplorer"></div>
+      </section>
+
+      <section class="sec" id="walkthroughs">
+        <h2 class="sec-h" data-toc="All 3 in real Java"><span class="sec-num">3</span>Real Java 21 walkthroughs (Before vs. After)</h2>
+
+        <div class="prin-card">
+          <div class="prin-head"><span class="prin-badge" style="background:#464878;">1</span><div><h3>Singleton — Exactly one shared instance</h3><span>Use sparingly — prefer constructor DI whenever possible!</span></div></div>
+          <p>Suppose <strong>Dev</strong> creates a shared metrics registry. With naive lazy initialization (<code>if (instance == null)</code>), two threads hitting startup at the same microsecond build <em>two</em> registries — splitting metrics in half! Java's <code>enum</code> or static Holder class solves thread safety automatically using JVM class-loading guarantees.</p>
+          <div class="code-cmp">
+            <div class="code-box bad">
+              <div class="code-box-head"><span>✕ Before — Race condition on startup!</span><span>Metrics.java</span></div>
+              <pre>public class Metrics {
+  private static Metrics instance;
+  private Metrics() {}
+  public static Metrics get() {
+    if (instance == null) {       // Thread A &amp; B BOTH enter!
+      instance = new Metrics();   // TWO instances created!
+    }
+    return instance;
+  }
+}</pre>
+              <div class="code-box-note">Also vulnerable to reflection and deserialization creating duplicates!</div>
+            </div>
+            <div class="code-box good">
+              <div class="code-box-head"><span>✓ After — Thread-safe Holder (or enum)</span><span>Metrics.java</span></div>
+              <pre>// Option A: Static Holder (lazy + zero lock cost!)
+public final class Metrics {
+  private Metrics() {}
+  private static class Holder {
+    static final Metrics INSTANCE = new Metrics();
+  }
+  public static Metrics get() { return Holder.INSTANCE; }
+}
+// Option B (Effective Java #3): `public enum AppClock { INSTANCE; }`</pre>
+              <div class="code-box-note">JVM guarantees class initialization runs safely once — zero synchronized lock on reads!</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="prin-card">
+          <div class="prin-head"><span class="prin-badge" style="background:#245d6d;">2</span><div><h3>Factory Method — Hide which concrete class is built</h3><span>Centralize <code>new</code> so callers ask for an interface.</span></div></div>
+          <p>When <code>new EmailNotifier()</code> and <code>new SmsNotifier()</code> scatter across 18 controllers, adding WhatsApp requires hunting down all 18 files. A Factory centralizes creation in one clean seam (and <strong>Abstract Factory</strong> goes one step further to create a <em>matched family</em> like <code>DarkButton + DarkInput</code>!).</p>
+          <div class="code-cmp">
+            <div class="code-box bad">
+              <div class="code-box-head"><span>✕ Before — Scattered new everywhere</span><span>18 files</span></div>
+              <pre>if (pref.equals("email")) {
+  new EmailNotifier().send(user, msg);
+} else if (pref.equals("sms")) {
+  new SmsNotifier().send(user, msg);
+}
+// Adding "whatsapp" edits 18 separate files!</pre>
+              <div class="code-box-note">Violates OCP and couples every caller to concrete classes!</div>
+            </div>
+            <div class="code-box good">
+              <div class="code-box-head"><span>✓ After — One Factory returning interface</span><span>NotifierFactory.java</span></div>
+              <pre>public final class NotifierFactory {
+  public static Notifier create(String channel) {
+    return switch (channel) {
+      case "email" -&gt; new EmailNotifier();
+      case "sms"   -&gt; new SmsNotifier();
+      case "wa"    -&gt; new WhatsAppNotifier();
+      default      -&gt; throw new IllegalArgumentException(channel);
+    };
+  }
+}</pre>
+              <div class="code-box-note">Callers depend only on <code>Notifier</code>. Adding WhatsApp edits one file!</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="prin-card">
+          <div class="prin-head"><span class="prin-badge" style="background:#2b6848;">3</span><div><h3>Builder — Readable, validated multi-field construction</h3><span>Replaces confusing positional argument lists.</span></div></div>
+          <p>When a class has 5–10 optional parameters (like <code>HttpRequest</code> or <code>Config</code>), positional constructors make adjacent booleans silently swappable. A Builder names every option and checks cross-field rules once inside <code>build()</code> before returning an immutable object!</p>
+          <div class="cmp-grid">
+            <div class="cmp-card"><h3>✕ Telescoping constructor</h3>
+              <svg viewBox="0 0 320 74" aria-label="Confusing positional arguments">
+                <rect x="10" y="16" width="300" height="42" rx="7" fill="#f6e7e7" stroke="#9c3838" stroke-width="1.5"/>
+                <text x="160" y="34" text-anchor="middle" font-size="8" font-family="monospace" font-weight="700" fill="#8f2d2d">new Config(3000, 3, true, false, 500)</text>
+                <text x="160" y="48" text-anchor="middle" font-size="7" fill="#8f2d2d">Swap true/false silently — compiler won't catch it!</text>
+              </svg>
+            </div>
+            <div class="cmp-card"><h3>✓ Fluent Builder</h3>
+              <svg viewBox="0 0 320 74" aria-label="Readable fluent builder">
+                <rect x="10" y="12" width="300" height="50" rx="7" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/>
+                <text x="160" y="30" text-anchor="middle" font-size="7.6" font-family="monospace" font-weight="700" fill="#22593a">Config.builder().timeoutMs(3000).retries(3)</text>
+                <text x="160" y="43" text-anchor="middle" font-size="7.6" font-family="monospace" font-weight="700" fill="#22593a">  .tlsRequired(true).build();</text>
+                <text x="160" y="55" text-anchor="middle" font-size="6.7" fill="#22593a">Self-documenting · Validated once · Immutable ✓</text>
+              </svg>
+            </div>
+          </div>
+          <div class="code-cmp">
+            <div class="code-box good" style="grid-column:1 / -1;">
+              <div class="code-box-head"><span>✓ Validated immutable Builder in Java</span><span>HttpConfig.java</span></div>
+              <pre>public final class HttpConfig {
+  private final int timeoutMs, retries; private final boolean tlsRequired;
+  private HttpConfig(Builder b) { timeoutMs = b.timeoutMs; retries = b.retries; tlsRequired = b.tlsRequired; }
+  public static Builder builder() { return new Builder(); }
+  public static final class Builder {
+    private int timeoutMs = 2000, retries = 2; private boolean tlsRequired = true;
+    public Builder timeoutMs(int v) { timeoutMs = v; return this; }
+    public Builder retries(int v) { retries = v; return this; }
+    public Builder tlsRequired(boolean v) { tlsRequired = v; return this; }
+    public HttpConfig build() {
+      if (timeoutMs &lt;= 0 || retries &lt; 0) throw new IllegalArgumentException("invalid timeout/retries");
+      return new HttpConfig(this);  // immutable result, checked once!
+    }
+  }
+}</pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">4</span>Failure lab: 3 creational pattern traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · GLOBAL SINGLETON</span><h4>Parallel unit tests silently corrupt each other!</h4></div>
+            <p><code>CartStore.get().add(item)</code> stores user items in a Singleton. Test #2 fails intermittently because Test #1 left leftover items inside the shared static instance.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p><strong>Singletons act like hidden global variables!</strong> Prefer constructor Dependency Injection so each test gets its own fresh instance cleanly, or keep singletons strictly stateless.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · MISSING VOLATILE</span><h4>Broken double-checked locking exposes half-built object</h4></div>
+            <p>A developer writes double-checked locking with <code>private static Cache inst;</code> (forgetting <code>volatile</code>) and sees rare startup crashes on multi-core servers.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>CPU/JVM reordering can publish the reference before the constructor finishes! Either add <code>volatile</code> or — far simpler — use the static Holder class or <code>enum</code> idiom.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · FORGETTING VALIDATION IN BUILD()</span><h4>Builder produces half-empty broken objects</h4></div>
+            <p>Someone forgets to call <code>.host(...)</code> on <code>Client.builder().port(443).build()</code> and gets a mystery <code>NullPointerException</code> ten minutes later.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Pass required parameters straight to <code>Client.builder(String host)</code> and validate cross-field rules right inside <code>build()</code>!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">5</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Use <strong>Builder</strong> for 4+ optional parameters or cross-field invariants validated in <code>build()</code>.</li>
+            <li>Use <strong><code>enum</code> or static Holder</strong> for true Singletons (thread-safe, zero lock overhead!).</li>
+            <li>Pass <em>required</em> fields into <code>builder(requiredArg)</code> so callers can't forget them.</li>
+            <li>Prefer Spring / constructor DI over hand-rolled static Singletons for testable services.</li>
+            <li>Centralize variant creation in a <strong>Factory</strong> returning an interface.</li>
+            <li>Return an <strong>immutable</strong> object from <code>build()</code>.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't write naive lazy <code>if (instance == null)</code> Singletons without thread safety.</li>
+            <li>Don't store mutable per-user state inside a Singleton (leaks across users!).</li>
+            <li>Don't forget <code>volatile</code> if you ever hand-write double-checked locking.</li>
+            <li>Don't build a Factory for a class that has only 1 simple implementation forever.</li>
+            <li>Don't use Builders for tiny 2-field objects where a Java <code>record</code> is much cleaner!</li>
+            <li>Don't skip cross-field validation inside <code>build()</code>.</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">6</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">7</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>Singleton</strong> = 1 shared instance (prefer DI or <code>enum</code>/Holder — avoid mutable global state!).</li>
+          <li><strong>Factory Method</strong> = hide concrete <code>new</code> behind an interface; <strong>Abstract Factory</strong> = build matched families.</li>
+          <li><strong>Builder</strong> = readable named construction + single validation gate inside <code>build()</code>.</li>
+          <li>For tiny 2–3 field immutable data, a plain Java <code>record</code> beats a heavyweight Builder!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Design a <code>PizzaOrder</code> with required <code>size</code> + optional <code>cheese</code>, <code>olives</code>, <code>stuffedCrust</code>, and <code>glutenFree</code> (rule: kitchen cannot bake BOTH <code>stuffedCrust</code> AND <code>glutenFree</code>!). Which pattern fits — and where does that cross-field check live?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Use a <strong>Builder</strong> requiring <code>size</code> in <code>PizzaOrder.builder(Size.LARGE)</code>. Check the cross-field rule right inside <code>build()</code>: <code>if (stuffedCrust &amp;&amp; glutenFree) throw new IllegalStateException("combo unavailable");</code> so impossible orders can never exist.</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://refactoring.guru/design-patterns/builder/java" target="_blank" rel="noopener noreferrer"><strong>Refactoring.Guru — Builder (Java)</strong><span>Visual walkthrough and step-by-step Java examples.</span></a>
+          <a class="ref-card" href="https://refactoring.guru/design-patterns/factory-method/java" target="_blank" rel="noopener noreferrer"><strong>Refactoring.Guru — Factory Method</strong><span>Decoupling creation from callers cleanly.</span></a>
+          <a class="ref-card" href="https://www.oreilly.com/library/view/effective-java-3rd/9780134686097/" target="_blank" rel="noopener noreferrer"><strong>Effective Java — Items 2 &amp; 3</strong><span>Builders &amp; enum Singletons straight from Joshua Bloch.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="2-5-clean-code-immutability.html">← 2.5 Clean code &amp; immutability</a><a class="btn-solid" href="2-7-structural-patterns.html">2.7 Structural patterns →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const PATS = [
+        { label: 'Singleton', color: '#464878', title: 'Singleton — One shared instance',
+          def: 'Ensures a class has only one instance with a global point of access.',
+          plain: 'One shared instance (e.g., stateless config registry or metrics sink) — use carefully!',
+          everyday: 'One town-hall clock everyone reads instead of every street running a different time.',
+          technical: '`public enum AppClock { INSTANCE; }` or static Holder inner class.',
+          breaks: ['Naive lazy `if (inst == null)` races on startup.', 'Global mutable state makes unit tests interfere with each other.'],
+          fix: ['Prefer constructor DI to share instances cleanly.', 'Keep true singletons immutable/stateless.'] },
+        { label: 'Factory Method', color: '#245d6d', title: 'Factory Method — Hide concrete `new`',
+          def: 'Delegates object creation so callers depend only on an interface.',
+          plain: 'Callers ask for `Notifier`; the factory picks `Email`, `SMS`, or `WhatsApp`.',
+          everyday: 'Ordering "coffee" at a cafe counter — you don\'t choose which grinder machine runs.',
+          technical: 'Java `switch` factory returning an interface; `Abstract Factory` creates matched families.',
+          breaks: ['Scattering `new SmsNotifier()` across 18 files multiplies edits when adding WhatsApp.'],
+          fix: ['Centralize variant choice behind one Factory or DI map.'] },
+        { label: 'Builder', color: '#2b6848', title: 'Builder — Construct complex objects readably',
+          def: 'Separates step-by-step construction of complex objects from their final immutable representation.',
+          plain: 'Replaces unreadable 8-argument constructors with named chained calls + final `build()` check.',
+          everyday: 'Checking toppings on a custom burger order slip before handing it to the kitchen.',
+          technical: 'Used across JDK (`StringBuilder`, `HttpRequest.newBuilder()`).',
+          breaks: ['Telescoping constructors allow silent swaps between adjacent booleans/ints.', 'Forgetting validation in `build()` creates half-initialized objects.'],
+          fix: ['Pass required args into `builder(req)`, validate cross-field rules in `build()`, return immutable object!'] },
+      ];
+      SDEngine.createExplorer('createExplorer', PATS, (items, act) => {
+        let s = `<svg class="exp-svg" viewBox="0 0 220 176" aria-label="Three creational patterns">`;
+        items.forEach((it, i) => {
+          const y = 14 + i * 52, on = i === act;
+          s += `<rect class="exp-hit" data-exp="${i}" x="14" y="${y}" width="192" height="42" rx="9" fill="${on ? it.color : '#fff'}" stroke="${it.color}" stroke-width="${on ? 2.4 : 1.4}"/>`;
+          s += `<text class="exp-hit" data-exp="${i}" x="110" y="${y + 25}" text-anchor="middle" font-size="10.5" font-weight="800" fill="${on ? '#fff' : it.color}">${it.label}</text>`;
+        });
+        return s + `</svg>`;
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why is naive `if (instance == null) instance = new Config();` unsafe in multi-threaded Java?', o: ['Java forbids null checks', 'Two threads can both pass the check on startup and accidentally build TWO instances!', 'It slows JSON parsing', 'Garbage collector deletes `instance`'], a: 1, ok: 'Exact! Use a Java `enum`, static Holder class, or `volatile` double-checked locking.', no: 'Racing threads can both enter the `if (instance == null)` branch!' },
+        { q: 'Which Singleton style does Effective Java recommend as safest against threads, serialization & reflection?', o: ['Naive static field', 'A single-element `enum` (`public enum Config { INSTANCE; }`)', 'Synchronizing every getter forever', 'ThreadLocal'], a: 1, ok: 'Spot on! Single-element `enum` is concise and rock-solid.', no: 'Joshua Bloch Item 3 recommends single-element `enum`.' },
+        { q: 'Which pattern replaces an unreadable 8-argument constructor like `new Req(500, 3, true, false, null, ...)`?', o: ['Singleton', 'Builder (`Req.builder().timeoutMs(500).retries(3).build()`)', 'Observer', 'Proxy'], a: 1, ok: 'Exact! Builders eliminate silent boolean swaps and validate once in `build()`.', no: 'Builder exists specifically for readable multi-parameter construction.' },
+        { q: 'How does Abstract Factory differ from Factory Method?', o: ['It only runs in Spring', 'It builds a matched *family* of related objects (e.g., DarkButton + DarkInput + DarkModal) together', 'It deletes constructors', 'It creates Singletons only'], a: 1, ok: 'Yes! Keeps themed/paired products consistent.', no: 'Factory Method creates 1 product; Abstract Factory creates matched families.' },
+        { q: 'Why do many senior Java devs prefer Dependency Injection over static Singletons?', o: ['DI needs zero RAM', 'Singletons behave like hidden global state, making unit tests pollute each other and hard to isolate!', 'Static methods are deprecated in Java 21', 'DI skips constructors'], a: 1, ok: 'Spot on! Sharing one instance via DI keeps code testable and clean.', no: 'Hidden global Singletons leak state between parallel tests.' },
+        { q: 'Where should a Builder enforce cross-field rules like "stuffedCrust and glutenFree cannot both be true"?', o: ['In `main()` only', 'Inside `build()`, before returning the final immutable object!', 'Inside a setter comment', 'Inside `toString()`'], a: 1, ok: 'Yes! That guarantees invalid objects can never be constructed.', no: 'Validate cross-field invariants once inside `build()`.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

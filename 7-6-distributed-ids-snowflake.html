@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 7.6: Distributed IDs (Snowflake) &amp; Worker Lease Safety | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="76">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>7.6 Distributed IDs (Snowflake)</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 7: Distributed Systems</a><span>/</span><span>Lesson 7.6</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 7.6 · Phase 7 Distributed Systems Core</div>
+          <h1>Distributed IDs &amp; lease safety (Snowflake)</h1>
+          <p class="hero-lead">Once you shard PostgreSQL (Lesson 4.4), plain <code>AUTO_INCREMENT</code> collides across shards. Random <strong>UUIDv4</strong> fixes collisions yet fragments B-Tree index pages! Enter <strong>Snowflake 64-bit IDs</strong> (and modern <strong>UUIDv7</strong>) — compact, time-sortable, coordination-free IDs. <em>And don't miss the two production bugs everyone skips:</em> <strong>expired worker-ID leases</strong> and <strong>NTP clock rollbacks!</strong></p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 22 minutes</span>
+            <span class="meta-pill">Builds on 4.1, 4.4 &amp; 7.5</span>
+            <span class="meta-pill">64-bit Snowflake + UUIDv7</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Compare <strong>Auto-Inc</strong>, <strong>UUIDv4</strong> (random B-Tree pain!), <strong>UUIDv7</strong> (128-bit sorted), and <strong>Snowflake</strong> (64-bit sorted!).</li>
+            <li>Read all <strong>4 Snowflake bit fields</strong> (<code>1 sign + 41 timestamp + 10 worker + 12 sequence</code>).</li>
+            <li>Handle <strong>expired worker leases, worker-ID reassignment &amp; stale zombies</strong> so two workers NEVER emit duplicate IDs!</li>
+            <li>Defend safely against <strong>NTP clock rollbacks</strong> inside your Java generator!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="explorer">
+        <h2 class="sec-h" data-toc="64-bit Snowflake layout"><span class="sec-num">1</span>Click each section of a 64-bit Snowflake ID</h2>
+        <div id="sfExplorer"></div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Time-sortable (K-sorted)</strong><p>Timestamp sits in the highest bits — new rows append cleanly to the right edge of PostgreSQL B-Trees (tiny cache churn!).</p><div class="v-ex">UUIDv7 &amp; Snowflake both stay B-Tree friendly!</div></div>
+          <div class="vocab-card"><strong>Worker lease</strong><p>Time-limited claim (e.g., 30s) in etcd/Postgres granting Pod X exclusive use of <code>workerId = 7</code>!</p><div class="v-ex">Reassigned to Pod Y ONLY after lease expires + grace!</div></div>
+          <div class="vocab-card"><strong>Stale worker zombie</strong><p>Pod X suffered a 45s GC pause; its lease expired and Pod Y got <code>workerId = 7</code> — when Pod X wakes, it could emit <strong>DUPLICATE IDs!</strong></p><div class="v-ex">Fix: check local lease expiry / generation epoch before minting!</div></div>
+          <div class="vocab-card"><strong>Clock rollback</strong><p>NTP steps wall clock backward (<code>now &lt; lastTimestamp</code>) — could regenerate IDs from the previous millisecond!</p><div class="v-ex">Wait small drift (&lt;=5ms); refuse/fail loudly on big rollback!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="table">
+        <h2 class="sec-h" data-toc="Compare ID strategies"><span class="sec-num">3</span>ID strategies side by side</h2>
+        <div class="tbl-wrap"><table class="ed-tbl">
+          <thead><tr><th>ID Type</th><th>Size</th><th>B-Tree Friendly?</th><th>Coordination?</th><th>Biggest gotcha</th></tr></thead>
+          <tbody>
+            <tr><td><strong>SQL SERIAL / Auto-Inc</strong></td><td>64-bit</td><td>Yes ✓</td><td>Central DB</td><td>Collides across shards; leaks exact row count</td></tr>
+            <tr><td><strong>UUIDv4 (random)</strong></td><td>128-bit</td><td><strong>NO ✕</strong> (random writes!)</td><td>None ✓</td><td>Fragments indexes &amp; doubles FK storage</td></tr>
+            <tr><td><strong>UUIDv7 (RFC 9562)</strong></td><td>128-bit</td><td><strong>Yes ✓</strong></td><td>None ✓</td><td>Twice the width of 64-bit <code>BIGINT</code></td></tr>
+            <tr><td><strong>Snowflake</strong></td><td><strong>64-bit ✓</strong></td><td><strong>Yes ✓</strong></td><td>Worker-ID lease</td><td><strong>Clock rollback + stale worker-ID reuse!</strong></td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Safe Java Snowflake code"><span class="sec-num">4</span>Java: rollback-safe &amp; lease-checked Snowflake generator</h2>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Duplicates IDs on rollback &amp; zombie lease!</span><span>BadSnowflake.java</span></div>
+            <pre>long now = System.currentTimeMillis();
+// Bug 1: no check if now &lt; lastTs (NTP rollback!)
+// Bug 2: never checks if worker-ID lease expired!
+seq = (now == lastTs) ? (seq + 1) &amp; 4095 : 0;</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ Lease-guarded + rollback-safe!</span><span>SafeSnowflake.java</span></div>
+            <pre>synchronized long nextId() {
+  if (monoNow() &gt; leaseValidUntilMono) // Local monotonic deadline!
+    throw new IllegalStateException("Worker lease expired!");
+  long now = System.currentTimeMillis();
+  if (now &lt; lastTs) {
+    if (lastTs - now &lt;= 5) now = waitUntil(lastTs); // tiny drift
+    else throw new IllegalStateException("Clock rollback!");
+  }
+  if (now == lastTs) {
+    seq = (seq + 1) &amp; 4095;
+    if (seq == 0) now = waitUntil(lastTs + 1); // overflow!
+  } else seq = 0;
+  lastTs = now;
+  return ((now - EPOCH) &lt;&lt; 22) | (workerId &lt;&lt; 12) | seq;
+}</pre>
+          </div>
+        </div>
+        <div class="callout"><strong class="cl">Subtle lease rule · Always include a safety grace period before reassigning!</strong>When Pod X's <code>workerId = 7</code> lease expires in etcd/Postgres, wait an extra <strong>grace window</strong> (or require Pod X to fail its monotonic renewal buffer <em>5 seconds early!</em>) before reassigning <code>workerId = 7</code> to Pod Y — cutting stale zombie overlap sharply!</div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch lease expiry & reassignment"><span class="sec-num">5</span>Watch a stale zombie worker try to emit duplicate IDs — blocked!</h2>
+        <div id="sfPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">6</span>Failure lab: 3 Snowflake traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · HARDCODED workerId = 1</span><h4>Auto-scaler cloned Pod 1 into 6 pods — ALL 6 share <code>workerId = 1</code>!</h4></div>
+            <p>Instant primary-key collisions in production under concurrent traffic.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Assign unique worker IDs dynamically via <strong>leased slots in etcd/Postgres</strong> (never hardcode in YAML!) — or use 128-bit <strong>UUIDv7</strong> if 64-bit isn't strictly required!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · SEQUENCE OVERFLOW IN 1 MS</span><h4>4,097 requests hit 1 worker in 1 millisecond — wrapped back to <code>seq = 0</code>!</h4></div>
+            <p>Without waiting for <code>lastTs + 1</code>, ID #4,097 collides exactly with ID #0 from that same millisecond!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>When <code>(seq + 1) &amp; 4095 == 0</code>, spin-wait briefly until the next millisecond (<code>lastTs + 1</code>)!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · JS NUMBER PRECISION LOSS</span><h4>JavaScript frontend silently rounded 64-bit Snowflake ID <code>...1829</code> to <code>...1800</code>!</h4></div>
+            <p>JS IEEE-754 numbers lose precision above <code>2^53 - 1</code> (~9 × 10¹⁵) — breaking every clicked order URL!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always serialize 64-bit Snowflake IDs as <strong>JSON strings</strong> (<code>"id": "1849203847192831"</code>) in API responses!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">7</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Serialize 64-bit Snowflake IDs as <strong>strings in JSON</strong> (JavaScript precision limit is 53 bits!).</li>
+            <li>Guard generators with both <strong>clock-rollback checks</strong> and <strong>local monotonic lease deadlines</strong>!</li>
+            <li>Include a <strong>grace window</strong> before reassigning an expired <code>workerId</code> to a new pod!</li>
+            <li>Consider <strong>UUIDv7</strong> when you want zero worker-lease infrastructure and 128-bit storage is totally fine!</li>
+            <li>Wait cleanly until <code>lastTs + 1</code> on per-millisecond sequence wrap-around (4,096 IDs/ms/worker).</li>
+            <li>Use a custom recent <strong>EPOCH</strong> (e.g., 2026-01-01) so 41 timestamp bits last ~69 full years!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't use random UUIDv4 as primary keys on huge hot B-Tree SQL tables (severe index fragmentation!).</li>
+            <li>Don't return raw 64-bit Snowflake IDs as unquoted JSON integers to web/JS clients.</li>
+            <li>Don't hardcode <code>workerId</code> in container images that autoscale horizontally!</li>
+            <li>Don't forget a paused zombie pod can wake up with an expired <code>workerId</code> lease!</li>
+            <li>Don't silently reuse <code>lastTs</code> after a huge backward NTP clock jump — fail loudly or switch worker ID!</li>
+            <li>Don't use predictable sequential IDs directly in public URLs if competitor scraping leaks order volume!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">8</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">9</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>Snowflake (64-bit)</strong> packs <code>41 timestamp + 10 worker + 12 sequence</code> bits — compact &amp; B-Tree friendly!</li>
+          <li><strong>Always guard worker-ID leases</strong> with local monotonic deadlines + grace windows before reassignment so zombies never collide!</li>
+          <li><strong>Handle NTP clock rollbacks</strong> (wait tiny drift; refuse large jumps!) and sequence wrap-around cleanly.</li>
+          <li>Serialize 64-bit IDs as <strong>JSON strings</strong> for JavaScript — or use zero-coordination <strong>UUIDv7</strong> when 128 bits is fine!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A Snowflake service generates <code>4,096</code> IDs/ms per worker across <code>1,024</code> workers. Calculate its theoretical max throughput per second — AND explain why <strong>UUIDv7</strong> might be a simpler choice for a 5-person startup!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Theoretical max = <code>1,024 × 4,096 × 1,000 ≈ 4.19 BILLION IDs/second</code>! For a 5-person startup, <strong>UUIDv7 (RFC 9562)</strong> stays time-sortable for B-Trees and needs <strong>zero worker-ID leases, zero etcd coordination, and zero clock-rollback infrastructure</strong> — trading just 8 extra bytes per row!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://dataintensive.net/" target="_blank" rel="noopener noreferrer"><strong>Designing Data-Intensive Applications</strong><span>Chapter 6 &amp; 8 — Distributed IDs, clocks &amp; lease caveats.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="7-5-clocks-vector-clocks-gossip.html">← 7.5 Clocks, vector clocks &amp; gossip</a><a class="btn-solid" href="7-7-distributed-locks-fencing.html">7.7 Distributed locks &amp; fencing →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createExplorer('sfExplorer', [
+        { label: '1 bit sign', title: 'Sign bit (always 0)', def: 'Fixed `0` so every 64-bit signed Java `long` stays strictly positive.', plain: 'Avoids ugly negative IDs in SQL & URLs.', everyday: ['Keeping invoice numbers positive instead of `-420`.'], technical: ['MSB = `0` keeps values cleanly sorted in `BIGINT`.'], breaks: ['Setting MSB = `1` breaks unsigned vs. signed comparisons!'], fix: ['Leave fixed at `0`.'] },
+        { label: '41 bits ms', title: 'Timestamp since custom EPOCH (~69 years!)', def: 'Milliseconds elapsed since your chosen start date (e.g., `2026-01-01`).', plain: 'Puts chronological order in the highest bits — rows insert right-to-left cleanly in B-Trees!', everyday: ['Date prefix `20261227-...` on every file name!'], technical: ['`2^41 / (1000×86400×365.25) ≈ 69.7 years`!'], breaks: ['NTP backward clock jumps regenerate old timestamps!'], fix: ['Wait tiny `<=5ms` drift; fail loudly on larger rollback!'] },
+        { label: '10 bits worker', title: 'Worker / Machine ID (1,024 slots!)', def: 'Unique leased slot (`0..1023`) preventing two pods from colliding in the same millisecond.', plain: 'Often split as `5-bit datacenter + 5-bit machine`.', everyday: ['Cashier register number #7 stamped on every receipt.'], technical: ['Dynamically leased from etcd/Postgres — never hardcoded!'], breaks: ['Stale zombie pod waking after lease reassignment creates duplicate IDs!'], fix: ['Check local monotonic lease deadline + grace buffer before reassigning!'] },
+        { label: '12 bits seq', title: 'Per-ms Sequence (4,096 IDs/ms/worker!)', def: 'Counter incremented inside the exact same millisecond, resetting to `0` when the ms ticks forward.', plain: 'Allows **4.19M IDs/sec per single worker**!', everyday: ['Ticket #001, #002, #003 printed in the same second.'], technical: ['Mask `& 4095`; if wraps to `0`, wait for `lastTs + 1`!'], breaks: ['Wrapping without waiting duplicates ID #0 in that millisecond!'], fix: ['Spin-wait cleanly until the next ms ticks.'] },
+      ], (items, active) => {
+        const cols = ['#5d636e', '#245d6d', '#a87122', '#2b6848'];
+        const widths = [24, 152, 66, 62];
+        let curX = 8;
+        return `<svg viewBox="0 0 320 76" aria-label="64-bit Snowflake layout">
+          ${items.map((it, i) => {
+            const w = widths[i], x = curX, sel = i === active; curX += w + 2;
+            return `<g data-exp="${i}" style="cursor:pointer">
+              <rect x="${x}" y="18" width="${w}" height="38" rx="6" fill="${sel ? cols[i] : '#faf9f5'}" stroke="${cols[i]}" stroke-width="${sel ? 2.2 : 1.3}"/>
+              <text x="${x + w / 2}" y="40" text-anchor="middle" font-size="${i === 0 ? 5.8 : 7.0}" font-weight="800" fill="${sel ? '#ffffff' : cols[i]}">${i === 0 ? '0' : it.label.split(' ').slice(0, 2).join(' ')}</text>
+            </g>`;
+          }).join('')}
+          <text x="160" y="69" text-anchor="middle" font-size="6.4" fill="#626872">Total = 64 bits (fits in Java signed long / SQL BIGINT · serialize as String in JSON!)</text>
+        </svg>`;
+      });
+
+      SDEngine.createSeqPlayer('sfPlayer', {
+        lanes: [
+          { icon: '🧟', name: 'Pod X (stale)', sub: 'GC paused 45s!' },
+          { icon: '🧭', name: 'Lease Store', sub: 'workerId = 7' },
+          { icon: '🆕', name: 'Pod Y (new)', sub: 'Reassigned #7' },
+        ],
+        chapters: [
+          { label: 'Stale lease blocked before duplicate ID!', steps: [
+            { from: 0, to: 1, pill: 'Pod X freezes (45s GC!)', tone: 'bad', dropAt: 0.65, states: [['Paused (stale!)', 'bad'], ['Lease expired!', 'warn'], ['Idle', 'neutral']], title: 'Step 1: Pod X misses renewals; lease expires', body: 'After grace window passes, Lease Store safely grants `workerId = 7` to Pod Y.', why: 'Cluster keeps issuing IDs without stalling!', wireTitle: 'Lease', wire: 'workerId=7: Pod X expired -> reassigned to Pod Y (epoch 2)' },
+            { from: 0, to: 0, pill: 'Wakes: monoNow > deadline!', tone: 'ok', states: [['Refuses nextId()! ✓', 'ok'], ['Owner: Pod Y', 'ok'], ['Minting safely ✓', 'ok']], title: 'Step 2: Pod X checks local monotonic deadline & STOPS!', body: 'Refuses to mint IDs with stale `workerId = 7` — re-acquires a fresh lease slot first!', why: 'Prevents silent duplicate IDs after long GC pauses!', wireTitle: 'Guard', wire: 'monoNow() > leaseValidUntilMono -> throw LeaseExpired -> re-register!' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why do Snowflake and UUIDv7 outperform random UUIDv4 as primary keys in PostgreSQL B-Tree indexes?', o: ['They encrypt rows', 'Time-sortable prefixes append cleanly to the right edge of the B-Tree instead of scattering random page splits!', 'Postgres forbids UUIDv4', 'They skip WAL'], a: 1, ok: 'Exact! Keeps hot index pages compact inside RAM.', no: 'Random UUIDv4 destroys cache locality on large tables.' },
+        { q: 'Why must 64-bit Snowflake IDs be serialized as JSON **strings** when sent to JavaScript browsers?', o: ['JS forbids numbers', 'JavaScript IEEE-754 numbers lose precision above `2^53 - 1`, silently corrupting the last digits!', 'Faster gzip', 'Required by TLS'], a: 1, ok: 'Spot on! Unquoted 64-bit integers quietly turn `...1829` into `...1800` in JS!', no: 'Always quote 64-bit IDs in JSON APIs.' },
+        { q: 'What bug hits a Snowflake worker if its lease expires during a 45s GC pause and `workerId = 7` is reassigned to Pod Y?', o: ['Pod X wakes up and emits DUPLICATE IDs colliding with Pod Y unless it checks a local monotonic lease deadline!', 'Sequence turns negative', 'Sign bit flips to 1', 'JSON drops quotes'], a: 0, ok: 'Exact! Always pair leases with early monotonic self-fencing + reassignment grace window.', no: 'Stale workers must refuse to mint once their lease deadline passes.' },
+        { q: 'What should a Snowflake generator do if `System.currentTimeMillis()` jumps backward by 2 seconds (big NTP rollback)?', o: ['Ignore it silently', 'Fail loudly / refuse IDs (or grab a new worker slot) — only briefly wait on tiny `<=5ms` drift!', 'Reset `workerId` to 0', 'Multiply by `-1`'], a: 1, ok: 'Yes! Minting with an earlier timestamp risks regenerating already-issued IDs.', no: 'Large clock rollbacks threaten ID uniqueness.' },
+        { q: 'Why does the Snowflake code spin-wait until `lastTs + 1` when `seq` wraps past 4,095?', o: ['To save battery', 'To prevent issuing a duplicate `seq = 0` inside the exact same millisecond!', 'To sync NTP', 'To flush stdout'], a: 1, ok: 'Spot on! Guarantees strict uniqueness inside high-burst milliseconds.', no: '12 sequence bits hold exactly 4,096 distinct IDs per ms per worker.' },
+        { q: 'When is **UUIDv7** often a smarter choice than Snowflake?', o: ['When you need zero worker-ID lease infrastructure and 128-bit storage (16 B) is acceptable!', 'Never — always use Snowflake', 'When you only have 1 DB', 'When sorting isn\'t wanted'], a: 0, ok: 'Yes! Zero lease ops, still time-sortable & B-Tree friendly.', no: 'Trade 8 extra bytes for dramatically simpler operations.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

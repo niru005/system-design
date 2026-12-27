@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Phase 0 Mini Project: Random Quote API | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="0mp">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>Mini Project: Quote API</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 0</a><span>/</span><span>Mini project</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Phase 0 Mini Project · Putting 0.1–0.8 Together</div>
+          <h1>Design a Random Quote API</h1>
+          <p class="hero-lead">Before touching a database or cloud server, put <strong>every single Phase 0 concept</strong> together on one tiny, real API: DNS, HTTPS (TLS 1.3), clean REST routes, valid JSON, status codes, pagination, caching headers, and safe error handling!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">Phase 0 Capstone</span>
+            <span class="meta-pill">HTTP + JSON + Java 21</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>API checklist</h3>
+          <ul class="goals-list">
+            <li>Public HTTPS URL on port <code>443</code> resolving cleanly via DNS.</li>
+            <li><code>GET /v1/quotes/random</code> returning valid JSON + <code>200 OK</code>.</li>
+            <li>Paginated <code>GET /v1/quotes?limit=10</code> (server-capped at 50!).</li>
+            <li><code>POST /v1/quotes</code> validating input + returning <code>201 Created</code> or <code>400</code>.</li>
+            <li>Safe <code>Cache-Control: no-store</code> on random quotes vs. <code>max-age=60</code> on fixed IDs!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="contract">
+        <h2 class="sec-h" data-toc="Full API contract"><span class="sec-num">1</span>Phase 0 API contract (4 endpoints)</h2>
+        <div class="tbl-wrap"><table class="ed-tbl">
+          <thead><tr><th>Endpoint</th><th>Purpose</th><th>Cache Header</th><th>Status Codes</th></tr></thead>
+          <tbody>
+            <tr><td><code>GET /v1/quotes/random</code></td><td>Return one random quote</td><td><code>no-store</code> (fresh!)</td><td><code>200 OK</code></td></tr>
+            <tr><td><code>GET /v1/quotes/{id}</code></td><td>Return one quote by ID</td><td><code>max-age=300</code> (immutable!)</td><td><code>200</code> / <code>404</code></td></tr>
+            <tr><td><code>GET /v1/quotes?limit=10</code></td><td>List quotes safely (max 50)</td><td><code>max-age=60</code></td><td><code>200</code> / <code>400</code></td></tr>
+            <tr><td><code>POST /v1/quotes</code></td><td>Add a new quote (auth!)</td><td><code>no-store</code></td><td><code>201</code> / <code>400</code> / <code>401</code></td></tr>
+          </tbody>
+        </table></div>
+        <div class="code-cmp">
+          <div class="code-box good" style="grid-column:1 / -1;">
+            <div class="code-box-head"><span>Minimal Java 21 immutable Quote record &amp; sample JSON</span><span>Quote.java</span></div>
+            <pre>public record Quote(long id, String text, String author) {
+  public Quote {
+    if (text == null || text.isBlank() || text.length() &gt; 280)
+      throw new IllegalArgumentException("quote text must be 1–280 chars");
+  }
+}
+// Sample GET /v1/quotes/42 response:
+// HTTP/2 200 OK · Content-Type: application/json · Cache-Control: max-age=300
+// {"id":42,"text":"Simplicity is prerequisite for reliability.","author":"Dijkstra"}</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Full end-to-end trace"><span class="sec-num">2</span>Watch: full trace from DNS to JSON response</h2>
+        <div id="mpPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">3</span>Failure lab: 3 sneaky Quote API bugs</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">BUG 1 · CACHING /RANDOM!</span><h4>Every visitor gets the exact same "random" quote for 5 minutes!</h4></div>
+            <p>A developer sets <code>Cache-Control: max-age=300</code> globally across every <code>GET</code> route — freezing <code>/v1/quotes/random</code> on the CDN!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Set <code>Cache-Control: no-store</code> on dynamic <code>/random</code>, and keep <code>max-age=300</code> strictly on fixed IDs like <code>/v1/quotes/42</code>!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">BUG 2 · MISSING INPUT LENGTH CAP</span><h4>Attacker POSTs a 10 MB string as a quote!</h4></div>
+            <p>No body-size limit or 280-char check exists — blowing up RAM and disk.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Enforce a max HTTP body cap + return <code>400 Bad Request</code> cleanly when text exceeds 280 chars!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">BUG 3 · UNPROTECTED POST</span><h4>Anonymous bots flood 50,000 spam quotes</h4></div>
+            <p><code>POST /v1/quotes</code> accepts writes with zero authentication or rate limiting.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Require auth (<code>401</code> if missing!) + IP rate limiting (<code>429</code> on bursts) on write endpoints!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Launch checklist"><span class="sec-num">4</span>Phase 0 launch checklist</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Ready to ship</h3><ul>
+            <li>HTTPS on <code>:443</code> with automated TLS renewal &amp; DNS pointing cleanly.</li>
+            <li>Honest status codes (<code>200</code>, <code>201</code>, <code>400</code>, <code>401</code>, <code>404</code>, <code>429</code>).</li>
+            <li><code>limit</code> capped on server (max 50) + body length validated (280 chars).</li>
+            <li><code>no-store</code> on <code>/random</code>, cacheable headers on fixed IDs.</li>
+            <li>Clean valid RFC 8259 JSON with <code>Content-Type: application/json</code>.</li>
+            <li>Explicit client timeouts when calling upstream APIs!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Rookie traps</h3><ul>
+            <li>Putting <code>max-age=300</code> on <code>/random</code> and wondering why it never changes.</li>
+            <li>Returning <code>200 OK</code> when a quote ID is missing or blank.</li>
+            <li>Allowing unauthenticated anonymous <code>POST</code> spam with zero size cap.</li>
+            <li>Hardcoding server IP addresses inside client apps instead of DNS names.</li>
+            <li>Serving plain HTTP without redirecting to HTTPS.</li>
+            <li>Forgetting trailing-comma errors break strict JSON parsers!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">5</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="done">
+        <h2 class="sec-h" data-toc="Phase 0 complete"><span class="sec-num">6</span>Phase 0 complete &amp; reading</h2>
+        <div class="takeaways"><h3>What you mastered in Phase 0</h3><ul>
+          <li>Client/server roles, IPv4/IPv6 + ports, DNS + TTL caching, TCP vs. UDP + QUIC.</li>
+          <li>HTTP/1.1–3, TLS 1.3, latency vs. bandwidth, REST/JSON, and your first full API spec!</li>
+          <li>Next up: <strong>Phase 1 — Running One Application Well!</strong></li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>You add <code>GET /v1/quotes/daily</code> (same quote for everyone all day, changes at midnight UTC!). Which <code>Cache-Control</code> strategy cuts origin traffic by 99% — without showing yesterday's quote for hours after midnight?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Compute <code>max-age = secondsUntilMidnightUtc</code> (or serve a short <code>max-age=300</code> + CDN caching keyed by date!). That way 99% of daytime visits hit cache in milliseconds while refreshing cleanly right after midnight UTC.</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://datatracker.ietf.org/doc/html/rfc9111" target="_blank" rel="noopener noreferrer"><strong>RFC 9111 — HTTP Caching</strong><span>Official <code>Cache-Control</code>, <code>max-age</code> &amp; <code>no-store</code> rules.</span></a>
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Record.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 — Record</strong><span>Immutable JSON DTOs in one crisp line.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="0-8-apis-json-rest.html">← 0.8 APIs, JSON &amp; REST</a><a class="btn-solid" href="1-1-inside-a-server.html">Continue to Phase 1 (Single Server) →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createSeqPlayer('mpPlayer', {
+        lanes: [
+          { icon: '💻', name: 'Client', sub: 'curl / App' },
+          { icon: '🔁', name: 'DNS', sub: 'Port 53' },
+          { icon: '🔒', name: 'API :443', sub: 'TLS 1.3 + REST' },
+        ],
+        chapters: [
+          { label: 'GET /v1/quotes/random', steps: [
+            { from: 0, to: 1, pill: 'Lookup quotes.example', states: [['Resolving', 'info'], ['HIT (TTL 200s)', 'ok'], ['Listening', 'ok']], title: 'DNS resolves hostname to IP', body: 'Warm cache returns IP in ~1 ms.', why: 'Zero hardcoded IPs inside clients!', wireTitle: 'DNS', wire: 'quotes.example -> 198.51.100.42 (cached)' },
+            { from: 0, to: 2, pill: 'TCP + TLS 1.3 (2 RTT)', states: [['Securing', 'info'], ['Done', 'ok'], ['Cert valid ✓', 'ok']], title: 'Encrypted HTTP/2 pipe opens', body: '1 RTT TCP + 1 RTT TLS 1.3 — reused for subsequent calls!', why: 'Connection pooling makes call #2 instant.', wireTitle: 'TLS 1.3', wire: 'ALPN: h2 -> encrypted pipe ready ✓' },
+            { from: 2, to: 0, pill: '200 OK (no-store JSON)', dashed: true, tone: 'ok', states: [['Quote shown ✓', 'ok'], ['Idle', 'neutral'], ['Sent ✓', 'ok']], title: 'Fresh random quote returned!', body: '`Cache-Control: no-store` ensures every click returns a fresh quote!', why: 'Always match caching headers to endpoint semantics.', wireTitle: 'HTTP Response', wire: 'HTTP/2 200 OK\nCache-Control: no-store\n{"id":42,"text":"Simplicity wins.","author":"Anon"}' },
+          ]},
+          { label: 'Bad POST (400 / 401 guard)', steps: [
+            { from: 0, to: 2, pill: 'POST (no token / 10 KB)', tone: 'bad', states: [['Rejected ✕', 'bad'], ['Idle', 'neutral'], ['Shielded ✓', 'ok']], title: 'Validation & Auth reject safely', body: 'Missing token returns `401`; oversized/blank quote returns `400`.', why: 'Protects API from spam floods and invalid state.', wireTitle: 'Error JSON', wire: 'HTTP/2 401 Unauthorized\n{"error":"auth_required"}' },
+          ]},
+        ]
+      });
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why should `GET /v1/quotes/random` return `Cache-Control: no-store`?', o: ['JSON forbids caching', 'Caching `/random` for 5 minutes would show the exact same quote to everyone instead of a fresh random one!', 'TLS requires `no-store`', 'Port 443 drops cached replies'], a: 1, ok: 'Exact! Cache fixed IDs (`/quotes/42`), never random endpoints.', no: 'Dynamic per-request results need `no-store`.' },
+        { q: 'Which status code fits `POST /v1/quotes` with valid auth & text?', o: ['`201 Created`', '`404 Not Found`', '`302 Found`', '`503 Service Unavailable`'], a: 0, ok: 'Spot on! `201 Created` signals a new quote was stored.', no: 'Use `201 Created` for successful resource creation.' },
+        { q: 'Which header & port combination belongs to a public Quote API?', o: ['Plain HTTP on `:8080`', 'HTTPS (TLS 1.3) on `:443` with `Content-Type: application/json`', 'Raw UDP on `:5432`', 'Unencrypted TCP on `:6379`'], a: 1, ok: 'Yes! Encrypt public traffic on `:443` and keep internals private.', no: 'Public APIs always use HTTPS on `:443`.' },
+        { q: 'Why cap `?limit=99999` down to `50` on the server?', o: ['Browsers only display 50 lines', 'Prevents one malicious/buggy query from blowing up RAM and bandwidth!', 'DNS limits query strings', 'TLS truncates large lists'], a: 1, ok: 'Exact! Never trust client-supplied page sizes unbounded.', no: 'Enforce strict server-side max limits on every paginated endpoint.' },
+        { q: 'Which status code returns when someone requests `GET /v1/quotes/999999` that does not exist?', o: ['`200 OK` with empty string', '`404 Not Found`', '`500 Internal Server Error`', '`429 Too Many Requests`'], a: 1, ok: 'Spot on! Honest `404` keeps monitoring & clients clean.', no: 'Missing resource = `404 Not Found`.' },
+        { q: 'What happens if a client hits `GET /v1/quotes/42` twice within 2 minutes when `max-age=300` is set?', o: ['Calls PostgreSQL twice', 'The second call is served instantly from browser/CDN cache with zero origin work!', 'Returns `429`', 'TLS drops the socket'], a: 1, ok: 'Yes! Immutable IDs benefit massively from caching headers.', no: 'Within `max-age=300` seconds, caches serve the copy directly!' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

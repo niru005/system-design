@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 7.3: Replication Strategies &amp; Quorum Math (R + W &gt; N) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="73">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>7.3 Replication &amp; quorum math</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 7: Distributed Systems</a><span>/</span><span>Lesson 7.3</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 7.3 · Phase 7 Distributed Systems Core</div>
+          <h1>Replication strategies &amp; quorum math</h1>
+          <p class="hero-lead">Copy every piece of data to <strong>N</strong> nodes so a single dead server never loses your app. Compare <strong>Leader-Based</strong> (PostgreSQL/Raft) vs. <strong>Leaderless</strong> (Dynamo/Cassandra) replication — and learn the classic interview trap: <strong>why <code>R + W &gt; N</code> overlap is necessary for fresh reads, yet ALONE does NOT guarantee strong linearizable consistency!</strong></p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 24 minutes</span>
+            <span class="meta-pill">Builds on 4.3 &amp; 7.2</span>
+            <span class="meta-pill">DDIA Ch. 5 · Dynamo Quorums</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Contrast <strong>Single-Leader</strong>, <strong>Multi-Leader</strong>, and <strong>Leaderless</strong> replication cleanly.</li>
+            <li>Calculate quorum overlap with <strong>N (replicas)</strong>, <strong>W (write acks)</strong>, and <strong>R (read replies)</strong>!</li>
+            <li>Explain <strong>5 exact reasons why <code>R + W &gt; N</code> alone is NOT strong consistency (linearizability)</strong>!</li>
+            <li>Understand <strong>read repair, hinted handoff, anti-entropy Merkle trees</strong>, and sloppy-quorum dangers.</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="calc">
+        <h2 class="sec-h" data-toc="Interactive quorum calculator"><span class="sec-num">1</span>Interactive: test <code>R + W &gt; N</code> overlap &amp; fault tolerance!</h2>
+        <div class="calc-card" aria-label="Interactive N R W quorum math calculator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="qmN">Total replicas (N)</label><span id="vQmN">N = 5</span></div>
+              <input type="range" id="qmN" min="3" max="7" value="5">
+            </div>
+            <div><div class="calc-row-top"><label for="qmW">Write quorum acks (W)</label><span id="vQmW">W = 3</span></div>
+              <input type="range" id="qmW" min="1" max="7" value="3">
+            </div>
+            <div><div class="calc-row-top"><label for="qmR">Read quorum replies (R)</label><span id="vQmR">R = 3</span></div>
+              <input type="range" id="qmR" min="1" max="7" value="3">
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="qmOverlap">R + W = 6 &gt; 5 ✓</div><div class="calc-big-lbl" id="qmSub">At least 1 overlapping node guaranteed!</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="qmWTol">2 dead</strong><span>Max dead for writes</span></div>
+              <div class="calc-sub"><strong id="qmRTol">2 dead</strong><span>Max dead for reads</span></div>
+              <div class="calc-sub"><strong id="qmLin">NOT guaranteed!</strong><span>Strict linearizability</span></div>
+              <div class="calc-sub"><strong id="qmStyle">Balanced quorum</strong><span>Latency profile</span></div>
+            </div>
+            <div class="calc-note" id="qmNote">Overlap exists (≥1 node holds the newest write), YET R+W&gt;N alone is NOT linearizable without read repair, strict quorums, and tie-free versioning!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Single-Leader</strong><p>All writes go to 1 Primary; Followers replicate from its log. Simple conflict-free ordering — single write bottleneck!</p><div class="v-ex">PostgreSQL, MySQL, MongoDB, Raft.</div></div>
+          <div class="vocab-card"><strong>Leaderless (Dynamo-style)</strong><p>Clients send writes &amp; reads directly to multiple replicas in parallel — zero single leader failover delay!</p><div class="v-ex">Apache Cassandra, ScyllaDB, Riak.</div></div>
+          <div class="vocab-card"><strong>Sloppy quorum</strong><p>During a network split, writing temporarily to "stand-in" non-home nodes so writes stay available — <em>breaks <code>R + W &gt; N</code> overlap!</em></p><div class="v-ex">Requires <em>hinted handoff</em> back to home nodes when healed!</div></div>
+          <div class="vocab-card"><strong>Read repair &amp; Merkle trees</strong><p><em>Read repair:</em> client writes newest value back to stale replica seen on read. <em>Anti-entropy:</em> background Merkle-tree comparison syncing cold keys!</p><div class="v-ex">Keeps replicas converging without scanning gigabytes!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Leader vs. leaderless replication"><span class="sec-num">3</span>Leader-based is not leaderless</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>Leader-Based (Primary + Followers)</h3>
+            <svg viewBox="0 0 320 92" aria-label="Leader based replication">
+              <rect x="14" y="30" width="76" height="32" rx="6" fill="#e6eff1" stroke="#245d6d"/><text x="52" y="49" text-anchor="middle" font-size="7.4" font-weight="800" fill="#1a4c59">Client W</text>
+              <line x1="90" y1="46" x2="128" y2="46" stroke="#2b6848" stroke-width="1.8"/>
+              <rect x="128" y="28" width="76" height="36" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.8"/><text x="166" y="44" text-anchor="middle" font-size="7.5" font-weight="800" fill="#22593a">Leader</text><text x="166" y="56" text-anchor="middle" font-size="6.1" fill="#22593a">Single order</text>
+              <line x1="204" y1="38" x2="236" y2="24" stroke="#245d6d" stroke-width="1.4" stroke-dasharray="3 2"/>
+              <line x1="204" y1="54" x2="236" y2="68" stroke="#245d6d" stroke-width="1.4" stroke-dasharray="3 2"/>
+              <rect x="236" y="10" width="72" height="26" rx="5" fill="#faf9f5" stroke="#245d6d"/><text x="272" y="26" text-anchor="middle" font-size="7" font-weight="700" fill="#1a4c59">Follower 1</text>
+              <rect x="236" y="56" width="72" height="26" rx="5" fill="#faf9f5" stroke="#245d6d"/><text x="272" y="72" text-anchor="middle" font-size="7" font-weight="700" fill="#1a4c59">Follower 2</text>
+            </svg>
+            <p><strong>Easy ordering &amp; strong consistency!</strong> Needs clean failover election if the Leader dies.</p>
+          </div>
+          <div class="cmp-card"><h3>Leaderless (Quorum W=2, R=2, N=3)</h3>
+            <svg viewBox="0 0 320 92" aria-label="Leaderless quorum replication">
+              <rect x="14" y="30" width="76" height="32" rx="6" fill="#f7eedc" stroke="#a87122" stroke-width="1.6"/><text x="52" y="49" text-anchor="middle" font-size="7.4" font-weight="800" fill="#7a4f12">Client / Coord</text>
+              <line x1="90" y1="38" x2="178" y2="20" stroke="#2b6848" stroke-width="1.6"/>
+              <line x1="90" y1="46" x2="178" y2="46" stroke="#2b6848" stroke-width="1.6"/>
+              <line x1="90" y1="54" x2="178" y2="72" stroke="#9c3838" stroke-width="1.3" stroke-dasharray="3 2"/>
+              <rect x="178" y="8" width="128" height="22" rx="5" fill="#e6f0ea" stroke="#2b6848"/><text x="242" y="22" text-anchor="middle" font-size="7" font-weight="800" fill="#22593a">Node 1 · v2 ACK ✓</text>
+              <rect x="178" y="35" width="128" height="22" rx="5" fill="#e6f0ea" stroke="#2b6848"/><text x="242" y="49" text-anchor="middle" font-size="7" font-weight="800" fill="#22593a">Node 2 · v2 ACK ✓</text>
+              <rect x="178" y="62" width="128" height="22" rx="5" fill="#f6e5e5" stroke="#9c3838"/><text x="242" y="76" text-anchor="middle" font-size="7" font-weight="700" fill="#8f2d2d">Node 3 · v1 (stale/down)</text>
+            </svg>
+            <p><strong>Blazing availability with no leader failover!</strong> Must handle concurrent conflicts &amp; repair stale nodes.</p>
+          </div>
+        </div>
+        <div class="callout amber"><strong class="cl">CRITICAL NUANCE · Why <code>R + W &gt; N</code> alone does NOT guarantee Linearizability!</strong>Many courses falsely say "<code>R + W &gt; N</code> = strong consistency." False! Five real edge cases still break it:<br>
+          <strong>1) Sloppy quorums</strong> write to stand-in nodes outside the N home set (zero overlap!).<br>
+          <strong>2) Concurrent writes</strong> with skewed clocks (LWW can silently lose a newer write!).<br>
+          <strong>3) Partial write failure</strong> (1 of 3 succeeded, 2 failed → returned error to client, yet 1 node kept the "failed" write forever!).<br>
+          <strong>4) Concurrent read + write overlap:</strong> Reader A sees new value on Node 1, Reader B reads stale value from Node 2 right <em>after</em> A unless the reader performs <strong>synchronous read-repair before returning</strong>!<br>
+          <strong>5) Rebuilding a crashed node</strong> from a stale replica drops its count below W.<br>
+          True linearizability requires a consensus/leader protocol (like Raft/Paxos) or ABD read-write-back quorum protocol!
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch quorum read & repair"><span class="sec-num">4</span>Watch quorum read pick <code>v2</code> and trigger read repair on stale Node 3</h2>
+        <div id="qmPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 quorum &amp; replication traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · W=1, R=1 FAST READ</span><h4>Set <code>W=1, R=1, N=3</code> for speed — users read outdated values for seconds!</h4></div>
+            <p><code>1 + 1 = 2</code> is NOT <code>&gt; 3</code>, so reads regularly miss the single node holding the latest write.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use strict quorum overlap (<code>W=2, R=2</code> on N=3) whenever freshness matters — or document eventual consistency explicitly!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · PARTIAL WRITE PHANTOM</span><h4>Write succeeded on 1/3 nodes, timed out on 2/3 — returned HTTP 500 to user!</h4></div>
+            <p>Leaderless stores do <strong>NOT</strong> automatically roll back the 1 node that accepted the write — later reads can suddenly resurrect that "failed" write!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Treat quorum write errors as <em>unknown</em> (just like timeouts!) and design idempotent retries or use a transactional CP store for strict atomicity.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · LWW CLOCK SKEW LOSS</span><h4>Node B's clock ran 3s fast — overwrote a genuinely newer write from Node A!</h4></div>
+            <p>Wall-clock timestamps cannot safely order concurrent writes across independent servers.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use logical/vector clocks (Lesson 7.5) or single-leader sequential versions instead of raw wall-clock LWW for critical updates.</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Size strict quorums so <code>R + W &gt; N</code> AND enable <strong>read repair + background anti-entropy</strong>!</li>
+            <li>Use <strong><code>W = N, R = 1</code></strong> for ultra-read-heavy workloads (at the cost of blocking writes if 1 node dies!).</li>
+            <li>Pick <strong>Single-Leader (Postgres / Raft)</strong> when you need strict linearizable transactions &amp; simple conflict-free reasoning.</li>
+            <li>Pick <strong>Leaderless (Cassandra)</strong> when huge write availability &amp; zero leader failover matter most.</li>
+            <li>State clearly that <code>R + W &gt; N</code> alone is <strong>NOT linearizability</strong> in interviews &amp; design docs!</li>
+            <li>Remember: even <em>failed</em> leaderless writes may leave a copy on 1 surviving replica!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't claim "<code>R + W &gt; N</code> guarantees strong linearizable consistency"!</li>
+            <li>Don't turn on sloppy quorums if your business assumes strict quorum reads!</li>
+            <li>Don't assume a timed-out leaderless write rolled back on the nodes that already ACKed it!</li>
+            <li>Don't rely on wall-clock Last-Write-Wins when two servers have skewed NTP clocks.</li>
+            <li>Don't skip monitoring replica lag &amp; hinted-handoff backlogs!</li>
+            <li>Don't forget Multi-Leader replication across regions needs explicit conflict resolution (CRDTs/prompts).</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>Single-Leader</strong> orders writes cleanly at one leader; <strong>Leaderless</strong> avoids failover downtime at the cost of conflict handling.</li>
+          <li><strong><code>R + W &gt; N</code></strong> guarantees at least 1 overlapping replica on strict quorums!</li>
+          <li><strong><code>R + W &gt; N</code> alone does NOT equal Linearizability</strong> (sloppy quorums, partial writes, clock skew &amp; concurrent read-write races break it!).</li>
+          <li><strong>Read repair</strong> fixes hot stale keys; <strong>anti-entropy Merkle trees</strong> fix cold stale keys in the background.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A 3-node Cassandra cluster serves a read-heavy product catalog (99% reads, 1% writes, tolerates brief downtime on writes only rarely). Compare <code>(W=2, R=2)</code> vs. <code>(W=3, R=1)</code> — what happens if 1 node reboots?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>With <code>W=3, R=1</code>: reads hit just <strong>1 node</strong> (ultra-fast!), <em>but</em> while 1 node reboots, <strong>100% of writes fail</strong> (can't get 3 ACKs from 2 alive nodes!). With <code>W=2, R=2</code>: survives 1 dead node for <strong>both reads AND writes</strong> cleanly! Most teams pick <code>W=2, R=2</code> unless ultra-low-latency reads justify blocked writes during maintenance.</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://dataintensive.net/" target="_blank" rel="noopener noreferrer"><strong>Designing Data-Intensive Applications</strong><span>Chapter 5 — Replication, Leaderless Quorums &amp; why R+W&gt;N isn't linearizable.</span></a>
+          <a class="ref-card" href="https://www.postgresql.org/docs/current/high-availability.html" target="_blank" rel="noopener noreferrer"><strong>PostgreSQL — High Availability</strong><span>Leader-based streaming &amp; sync standby quorum docs.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="7-2-cap-pacelc-consistency.html">← 7.2 CAP, PACELC &amp; consistency</a><a class="btn-solid" href="7-4-raft-splitbrain-2pc-saga.html">7.4 Raft, split-brain &amp; 2PC →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const nEl = document.getElementById('qmN'), wEl = document.getElementById('qmW'), rEl = document.getElementById('qmR');
+      function upd() {
+        const n = +nEl.value;
+        wEl.max = n; rEl.max = n;
+        if (+wEl.value > n) wEl.value = n;
+        if (+rEl.value > n) rEl.value = n;
+        const w = +wEl.value, r = +rEl.value;
+        document.getElementById('vQmN').textContent = `N = ${n}`;
+        document.getElementById('vQmW').textContent = `W = ${w}`;
+        document.getElementById('vQmR').textContent = `R = ${r}`;
+        const ov = (r + w) > n;
+        document.getElementById('qmOverlap').textContent = `R + W = ${r + w} ${ov ? '>' : '≤'} ${n} ${ov ? '✓' : '✕'}`;
+        document.getElementById('qmSub').textContent = ov ? `At least ${r + w - n} overlapping replica(s)!` : 'NO guaranteed overlap — stale reads likely!';
+        document.getElementById('qmWTol').textContent = `${n - w} dead`;
+        document.getElementById('qmRTol').textContent = `${n - r} dead`;
+        document.getElementById('qmLin').textContent = 'NOT alone!';
+        document.getElementById('qmStyle').textContent = w === n ? 'Fast reads / fragile writes' : r === n ? 'Fast writes / heavy reads' : ov ? 'Balanced quorum' : 'Eventual (fast!)';
+        document.getElementById('qmNote').textContent = ov
+          ? `Strict overlap (${r + w} > ${n}) ensures reads touch ≥${r + w - n} replica(s) from the latest write — YET linearizability still requires strict quorums (no sloppy!), safe versioning, and read-write-back repair!`
+          : `NO overlap (${r + w} ≤ ${n})! A read can miss every single replica that accepted the newest write — purely eventual consistency!`;
+      }
+      [nEl, wEl, rEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createSeqPlayer('qmPlayer', {
+        lanes: [
+          { icon: '☕', name: 'Client', sub: 'N=3, W=2, R=2' },
+          { icon: '🟩', name: 'Node 1', sub: 'Holds v2' },
+          { icon: '🟩', name: 'Node 2', sub: 'Holds v2' },
+          { icon: '🟥', name: 'Node 3', sub: 'Stale v1!' },
+        ],
+        chapters: [
+          { label: 'Quorum read picks v2 + repairs Node 3', steps: [
+            { from: 0, to: 1, pill: 'GET key (quorum R=2)', tone: 'info', states: [['Reading 2 nodes', 'info'], ['Returns v2 ✓', 'ok'], ['Idle', 'neutral'], ['Returns v1!', 'warn']], title: 'Step 1: Read queries Node 1 & Node 3 concurrently', body: 'Node 1 returns version `v2`; stale Node 3 returns older `v1`!', why: 'Higher version wins cleanly!', wireTitle: 'Replies', wire: 'Node 1: (val="B", ver=2) | Node 3: (val="A", ver=1)' },
+            { from: 0, to: 3, pill: 'Read Repair: SET v2!', tone: 'ok', states: [['Returns "B" ✓', 'ok'], ['v2 ✓', 'ok'], ['v2 ✓', 'ok'], ['Repaired to v2 ✓', 'ok']], title: 'Step 2: Client returns v2 & repairs stale Node 3', body: 'Background write upgrades Node 3 from `v1` → `v2` so future reads stay fresh!', why: 'Keeps replicas converging automatically without locking!', wireTitle: 'Repair', wire: 'PUT Node 3: (val="B", ver=2) -> healed ✓' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'With `N = 5` replicas and `W = 3` write acks, what is the smallest `R` guaranteeing quorum overlap (`R + W > N`)?', o: ['R = 1', 'R = 2', 'R = 3 (`3 + 3 = 6 > 5`)!', 'R = 5'], a: 2, ok: 'Exact! At least 1 overlapping node always lies inside both sets.', no: 'Solve `R + 3 > 5` → `R >= 3`.' },
+        { q: 'Why does `R + W > N` ALONE fail to guarantee strict Linearizability in leaderless stores?', o: ['Because math fails above N=3', 'Sloppy quorums, concurrent writes with clock skew, partial failed writes & missing read-write-back can all still serve stale/conflicting reads!', 'TCP drops versions', 'Only Raft can count'], a: 1, ok: 'Spot on! Classic senior-level DDIA Chapter 5 distinction.', no: 'Overlap alone isn\'t enough without strict quorums & proper replication/repair protocols!' },
+        { q: 'What happens in a leaderless store (`N=3, W=2`) when 1 replica accepts a write and 2 replicas time out?', o: ['The 1 write automatically rolls back', 'Client gets an error, YET the 1 replica may keep the value — resurrecting it during future reads!', 'Cluster shuts down', 'TLS rotates'], a: 1, ok: 'Yes! Leaderless writes are NOT atomically rolled back across replicas.', no: 'No single coordinator rolls back partial leaderless writes.' },
+        { q: 'What is the trade-off of setting `W = N, R = 1` on a 3-node cluster?', o: ['Ultra-fast single-node reads, BUT if ANY 1 node goes down, ALL writes fail!', 'Survives 2 dead nodes for writes', 'Zero overlap', 'Replaces backups'], a: 0, ok: 'Exact! Fast reads come at the cost of zero write fault tolerance.', no: 'Requiring all `N` nodes to ACK means 1 dead node halts writes.' },
+        { q: 'How does a leaderless database heal *cold* keys that nobody reads very often?', o: ['Only read repair', 'Background anti-entropy comparing replicas via compact Merkle trees!', 'Manual SQL scripts only', 'Dropping old tables'], a: 1, ok: 'Spot on! Read repair handles hot keys; Merkle-tree anti-entropy handles cold keys.', no: 'Read repair never touches keys that receive zero read traffic.' },
+        { q: 'Why does a **sloppy quorum** temporarily break `R + W > N` freshness guarantees?', o: ['It skips hashing', 'It writes to substitute nodes outside the `N` home replicas, so a reader hitting the home set sees zero overlap!', 'It disables TLS', 'It turns off WAL'], a: 1, ok: 'Yes! Sloppy quorums trade strict overlap for write availability during outages.', no: 'Writes stored on stand-in nodes aren\'t in the home quorum until hinted handoff completes.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

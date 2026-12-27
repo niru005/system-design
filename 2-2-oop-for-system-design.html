@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 2.2: OOP for System Design (Java) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="22">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>2.2 OOP for System Design</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 2: LLD (Java)</a><span>/</span><span>Lesson 2.2</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 2.2 · Phase 2 LLD Foundations (Java)</div>
+          <h1>OOP for system design (Java)</h1>
+          <p class="hero-lead">Forget memorizing textbook definitions of "Dog extends Animal." In real Java system design, the <strong>4 pillars of OOP</strong> guard invariants and isolate change — and one rule saves you from fragile class trees: <strong>favor composition over inheritance</strong>.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 25 minutes</span>
+            <span class="meta-pill">Builds on 2.1</span>
+            <span class="meta-pill">Java 21 · Effective Java Item 18</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Explain what each of the 4 OOP pillars <em>actually protects</em> in production Java services.</li>
+            <li>Calculate why inheritance explodes combinatorially (<code>2^N</code> subclasses!) when features mix.</li>
+            <li>Refactor fragile <code>extends</code> hierarchies into clean <strong>has-a composition</strong>.</li>
+            <li>Choose between an <code>interface</code> and an <code>abstract class</code> confidently.</li>
+            <li>Spot anemic data bags, broken encapsulation, and fragile base-class bugs!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="why">
+        <h2 class="sec-h" data-toc="The subclass explosion"><span class="sec-num">1</span>Why inheritance explodes fast</h2>
+        <p>Imagine <strong>Rohan</strong> builds a notification service with one parent class <code>Notifier</code>. First he creates <code>EmailNotifier</code> and <code>SmsNotifier</code>. Next quarter Product asks for optional <strong>Retry</strong>, <strong>HTML Templates</strong>, <strong>Logging</strong>, and <strong>Slack</strong>. With inheritance alone, every new yes/no feature <em>doubles</em> the number of subclasses you could end up maintaining!</p>
+        <div class="calc-card" aria-label="Subclass explosion calculator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="exFeat">Optional mix-and-match features (N)</label><span id="vExFeat">4 features</span></div>
+              <input type="range" id="exFeat" min="1" max="8" step="1" value="4">
+            </div>
+            <div><div class="calc-row-top"><label for="exChan">Delivery channels (Email, SMS...)</label><span id="vExChan">3 channels</span></div>
+              <input type="range" id="exChan" min="1" max="5" step="1" value="3">
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="cSub">48</div><div class="calc-big-lbl">possible subclasses with inheritance (channels × 2^N)</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="cComp">7</strong><span>tiny classes with composition (channels + N)!</span></div>
+              <div class="calc-sub"><strong id="cSave">6.9× fewer</strong><span>classes to test &amp; maintain</span></div>
+            </div>
+            <div class="calc-note" id="cNote">Composition grows linearly (3 + 4 = 7), while inheritance grows exponentially (3 × 2^4 = 48)!</div>
+            <p class="calc-disclaimer">Worst-case combinatorial count assuming every feature toggles independently per channel.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Invariant</strong><p>A rule that must <em>always</em> stay true for an object to be valid.</p><div class="v-ex"><code>BankAccount.balancePaise &gt;= 0</code>, or <code>endDate &gt;= startDate</code>.</div></div>
+          <div class="vocab-card"><strong>Encapsulation</strong><p>Hiding raw fields behind validated methods so callers cannot break invariants.</p><div class="v-ex">Private field + <code>withdraw()</code> check instead of public field.</div></div>
+          <div class="vocab-card"><strong>Composition ("has-a")</strong><p>Building a class by holding references to small helper interfaces as fields.</p><div class="v-ex"><code>OrderNotifier</code> holds <code>List&lt;NotificationChannel&gt;</code>.</div></div>
+          <div class="vocab-card"><strong>Inheritance ("is-a")</strong><p>Extending a parent class to reuse code or specialize a type contract.</p><div class="v-ex"><code>class SavingsAccount extends BankAccount</code> — single parent only in Java!</div></div>
+          <div class="vocab-card"><strong>Polymorphism</strong><p>Calling one method name on an interface while different classes execute their own logic.</p><div class="v-ex"><code>channel.send(...)</code> emails, texts, or Slacks without an <code>if</code> chain.</div></div>
+          <div class="vocab-card"><strong>Fragile base class</strong><p>When a harmless edit inside a parent class silently breaks distant subclasses relying on old internal behavior.</p><div class="v-ex">Parent's <code>addAll()</code> starts calling <code>add()</code> → subclass double-counts!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="pillars">
+        <h2 class="sec-h" data-toc="The 4 pillars up close"><span class="sec-num">3</span>The 4 pillars — what each one protects</h2>
+        <p>Click each quadrant below to inspect its design purpose, everyday analogy, Java example, bulleted failure modes, and how to apply it cleanly:</p>
+        <div id="oopExplorer"></div>
+      </section>
+
+      <section class="sec" id="comp-vs-inh">
+        <h2 class="sec-h" data-toc="Composition is not inheritance"><span class="sec-num">4</span>Composition is not inheritance</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>✕ Inheritance explosion (is-a)</h3>
+            <svg viewBox="0 0 320 100" aria-label="Rigid inheritance tree">
+              <rect x="108" y="8" width="104" height="26" rx="6" fill="#f6e7e7" stroke="#9c3838" stroke-width="1.4"/><text x="160" y="24" text-anchor="middle" font-size="8.2" font-weight="800" fill="#1c2128">Notifier</text>
+              <line x1="132" y1="34" x2="66" y2="56" stroke="#9c3838" stroke-width="1.3"/>
+              <line x1="188" y1="34" x2="254" y2="56" stroke="#9c3838" stroke-width="1.3"/>
+              <rect x="12" y="56" width="108" height="34" rx="6" fill="#fff" stroke="#9c3838" stroke-width="1.2"/><text x="66" y="71" text-anchor="middle" font-size="7.2" font-weight="700" fill="#8f2d2d">EmailNotifier</text><text x="66" y="83" text-anchor="middle" font-size="6.4" fill="#8f2d2d">+ Retry + Slack? Boom!</text>
+              <rect x="200" y="56" width="108" height="34" rx="6" fill="#fff" stroke="#9c3838" stroke-width="1.2"/><text x="254" y="71" text-anchor="middle" font-size="7.2" font-weight="700" fill="#8f2d2d">SmsNotifier</text><text x="254" y="83" text-anchor="middle" font-size="6.4" fill="#8f2d2d">Duplicate retry code</text>
+            </svg>
+            <p>Locked at compile time — Java allows only one parent class, forcing combinatorial subclasses!</p>
+          </div>
+          <div class="cmp-card"><h3>✓ Composition (has-a LEGO)</h3>
+            <svg viewBox="0 0 320 100" aria-label="Flexible composition">
+              <rect x="10" y="30" width="104" height="38" rx="7" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="62" y="47" text-anchor="middle" font-size="8" font-weight="800" fill="#1c2128">OrderNotifier</text><text x="62" y="60" text-anchor="middle" font-size="6.8" fill="#22593a">has List&lt;Channel&gt;</text>
+              <line x1="114" y1="42" x2="184" y2="24" stroke="#2b6848" stroke-width="1.5"/>
+              <line x1="114" y1="49" x2="184" y2="49" stroke="#2b6848" stroke-width="1.5"/>
+              <line x1="114" y1="56" x2="184" y2="74" stroke="#2b6848" stroke-width="1.5"/>
+              <rect x="184" y="10" width="122" height="24" rx="5" fill="#e6eff1" stroke="#245d6d" stroke-width="1.3"/><text x="245" y="25" text-anchor="middle" font-size="7.6" font-weight="700" fill="#1c2128">EmailChannel</text>
+              <rect x="184" y="37" width="122" height="24" rx="5" fill="#f7eedc" stroke="#a87122" stroke-width="1.3"/><text x="245" y="52" text-anchor="middle" font-size="7.6" font-weight="700" fill="#1c2128">SmsChannel</text>
+              <rect x="184" y="64" width="122" height="24" rx="5" fill="#eaebf3" stroke="#464878" stroke-width="1.3"/><text x="245" y="79" text-anchor="middle" font-size="7.6" font-weight="700" fill="#1c2128">RetryWrapper</text>
+            </svg>
+            <p>Snap WhatsApp in or swap retries at runtime — zero new subclasses, zero duplicated retry code!</p>
+          </div>
+        </div>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Before — Public mutable fields</span><span>BankAccount.java</span></div>
+            <pre>public class BankAccount {
+  public long balancePaise;  // Anyone can touch!
+}
+// Somewhere 8 files away:
+acct.balancePaise -= 50_000; // Negative balance bug!</pre>
+            <div class="code-box-note">Impossible to enforce rules in one place — any caller can corrupt the object silently.</div>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ After — Encapsulated invariants</span><span>BankAccount.java</span></div>
+            <pre>public final class BankAccount {
+  private long balancePaise;
+  public void withdraw(long amt) {
+    if (amt &lt;= 0) throw new IllegalArgumentException();
+    if (amt &gt; balancePaise) throw new IllegalStateException();
+    balancePaise -= amt;
+  }
+}</pre>
+            <div class="code-box-note">Every withdrawal passes through one guard — negative balances become impossible!</div>
+          </div>
+        </div>
+        <div class="tbl-wrap"><table class="ed-tbl">
+          <thead><tr><th>Feature</th><th><code>interface</code></th><th><code>abstract class</code></th></tr></thead>
+          <tbody>
+            <tr><td><strong>How many?</strong></td><td>A class can implement <strong>many</strong></td><td>A class can extend <strong>only one</strong></td></tr>
+            <tr><td><strong>Mutable fields</strong></td><td>No (constants only)</td><td>Yes — can hold shared core state</td></tr>
+            <tr><td><strong>Default methods</strong></td><td>Yes (stateless helpers since Java 8)</td><td>Yes + constructors + protected helpers</td></tr>
+            <tr><td><strong>When to pick</strong></td><td><strong>Default choice</strong> for contracts &amp; capabilities</td><td>Tightly related family sharing real state/skeleton</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 subtle OOP traps in Java</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · FRAGILE BASE CLASS</span><h4>Double-counting inside a subclass (Effective Java #18)</h4></div>
+            <p><code>CountingHashSet extends HashSet</code> overrides <code>add()</code> and <code>addAll()</code>, incrementing <code>count</code> in both. Calling <code>addAll([a, b, c])</code> unexpectedly sets <code>count = 6</code>!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p><code>HashSet.addAll()</code> internally calls <code>add()</code> for every element, so subclass increments twice! <strong>Fix:</strong> Use <strong>composition</strong> (wrap a private <code>Set&lt;E&gt;</code> field) so parent implementation details never double-fire your logic.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · ANEMIC DATA BAG</span><h4>Getters + setters everywhere, logic scattered outside</h4></div>
+            <p><code>Order</code> has 12 fields with public getters/setters and zero methods. Validation (<code>status == PAID</code> checks) gets copy-pasted across 6 services — and one forgets to check!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Move state-changing rules <strong>onto the domain object itself</strong> (<code>order.cancel()</code>, <code>account.withdraw(amt)</code>) and delete raw public setters that let callers bypass checks.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · INSTANCEOF CHAINS</span><h4>Procedural switches hiding missing polymorphism</h4></div>
+            <p><code>if (p instanceof CardPay) ... else if (p instanceof UpiPay) ...</code> appears in 5 classes. Adding Crypto edits all 5 places.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Give <code>PaymentMethod</code> an interface method (e.g., <code>charge()</code>, <code>refund()</code>) so each payment type handles its own rule cleanly via polymorphism.</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Keep fields <code>private</code> and enforce invariants inside meaningful domain verbs (<code>withdraw</code>, <code>ship</code>).</li>
+            <li>Favor <strong>composition</strong> (<code>has-a</code>) and program to interface types (<code>List</code>, <code>PaymentGateway</code>).</li>
+            <li>Use <code>List.copyOf()</code> when storing injected collections so callers cannot mutate internals.</li>
+            <li>Default to <code>interface</code> for contracts; use <code>abstract class</code> only for shared family state.</li>
+            <li>Replace repeated <code>instanceof</code> checks with polymorphic interface methods.</li>
+            <li>Keep inheritance trees shallow (ideally 1 level deep).</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't expose public mutable fields or blind setters for every single property.</li>
+            <li>Don't use <code>extends</code> just to borrow one 10-line helper method from another class.</li>
+            <li>Don't build 4-level class hierarchies mixing unrelated optional features (<code>2^N</code> trap!).</li>
+            <li>Don't inherit from concrete classes like <code>HashSet</code> expecting internal calls never to change.</li>
+            <li>Don't leak vendor-specific exceptions (<code>StripeException</code>) straight out of abstract interfaces.</li>
+            <li>Don't turn simple value data (<code>Money</code>, <code>Point</code>) into heavyweight inheritance trees — use Java <code>record</code>s!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>Encapsulation</strong> protects invariants; <strong>Abstraction</strong> hides messy vendor plumbing; <strong>Polymorphism</strong> kills brittle <code>if/instanceof</code> chains.</li>
+          <li><strong>Composition grows linearly (N)</strong>; inheritance explodes exponentially (<code>2^N</code>) when features mix!</li>
+          <li>Default to <code>interface</code> (multiple allowed!) over <code>abstract class</code> (single parent only).</li>
+          <li>Move business rules inside meaningful methods instead of scattering validation outside getters/setters.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A game starts with <code>FlyingEnemy</code> and <code>SwimmingEnemy</code>. Now Product asks for <code>ArmoredFlyingShootingEnemy</code> and <code>SwimmingPoisonShootingEnemy</code>! Redesign it using composition in ~15 lines of Java — explaining how you avoid subclass explosion.</div>
+        <details class="hint-box"><summary>Hint (open after trying)</summary><p>Separate movement, defense, and attack capabilities into tiny interfaces plugged into one <code>Enemy</code> class.</p></details>
+        <details class="hint-box"><summary>Sample answer</summary><p>Give one <code>final class Enemy</code> fields: <code>Movement move</code> (<code>Fly</code>/<code>Swim</code>/<code>Walk</code>), <code>Armor armor</code> (<code>None</code>/<code>Steel</code>), and <code>List&lt;Weapon&gt; weapons</code> (<code>Fire</code>/<code>Poison</code>/<code>Laser</code>). Now adding 1 new weapon or movement creates <em>1 class</em> — and assembles unlimited enemy combinations cleanly at runtime!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://www.oreilly.com/library/view/effective-java-3rd/9780134686097/" target="_blank" rel="noopener noreferrer"><strong>Effective Java — Item 18</strong><span>Joshua Bloch's classic explanation of the <code>CountingHashSet</code> bug &amp; composition.</span></a>
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/index.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 Core API</strong><span>Clean interface vs. class patterns across the JDK.</span></a>
+          <a class="ref-card" href="https://refactoring.guru/design-patterns" target="_blank" rel="noopener noreferrer"><strong>Refactoring.Guru</strong><span>See composition powering Strategy, Decorator &amp; Bridge.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="2-1-lld-vs-hld.html">← 2.1 LLD vs. HLD</a><a class="btn-solid" href="2-3-uml-diagrams.html">2.3 UML Class &amp; Sequence →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const ef = document.getElementById('exFeat'), ec = document.getElementById('exChan');
+      function updEx() {
+        const n = +ef.value, ch = +ec.value;
+        const sub = ch * Math.pow(2, n), comp = ch + n;
+        document.getElementById('vExFeat').textContent = `${n} feature${n > 1 ? 's' : ''}`;
+        document.getElementById('vExChan').textContent = `${ch} channel${ch > 1 ? 's' : ''}`;
+        document.getElementById('cSub').textContent = sub.toLocaleString();
+        document.getElementById('cComp').textContent = String(comp);
+        document.getElementById('cSave').textContent = `${(sub / comp).toFixed(1)}× fewer`;
+        document.getElementById('cNote').textContent = `Composition grows linearly (${ch} + ${n} = ${comp}), while inheritance explodes exponentially (${ch} × 2^${n} = ${sub.toLocaleString()})!`;
+      }
+      [ef, ec].forEach(el => el.addEventListener('input', updEx)); updEx();
+
+      const PILLARS = [
+        { label: 'Encapsulation', color: '#245d6d', title: 'Encapsulation — Guard your invariants',
+          def: 'Bundling data with the methods that validate and protect it.',
+          plain: 'Hide raw fields behind meaningful methods so impossible states (like a negative balance) can never exist.',
+          everyday: 'A car dashboard: you press the brake pedal instead of reaching into the engine to clamp discs.',
+          technical: '`private long balancePaise;` changed only via validated `deposit()` and `withdraw()` methods.',
+          breaks: ['Public mutable fields let any file set `balance = -999`.', 'Blind getters/setters scatter validation across 6 services.'],
+          fix: ['Make fields `private final` whenever possible.', 'Expose domain verbs (`withdraw`, `cancel`, `ship`) enforcing invariants in one place.'] },
+        { label: 'Abstraction', color: '#2b6848', title: 'Abstraction — Hide messy vendor details',
+          def: 'Exposing essential behavior while concealing complex implementation details.',
+          plain: 'Callers see *what* an object does, never the ugly HTTP, retry, or SQL plumbing underneath.',
+          everyday: 'A wall light switch hides wiring, transformers, and power-grid voltage.',
+          technical: '`PaymentGateway.charge(orderId, amt)` hides OAuth tokens, JSON parsing, and webhook retries.',
+          breaks: ['Vendor DTOs (`StripeCharge`) leak across 40 domain files.', 'Changing providers turns into a 3-week rewrite.'],
+          fix: ['Return neutral domain types (`PaymentResult`), never raw vendor objects.', 'Keep interfaces minimal and focused on caller needs.'] },
+        { label: 'Inheritance', color: '#a87122', title: 'Inheritance — Share a true "is-a" contract',
+          def: 'Defining a new class based on an existing parent class to specialize behavior.',
+          plain: 'Safe only when the child truly behaves like the parent everywhere — otherwise prefer composition!',
+          everyday: 'A Savings Account *is* a Bank Account — wait, does it allow overdrafts like Checking? Watch out!',
+          technical: '`extends` couples child tightly to parent internals (remember `CountingHashSet`!).',
+          breaks: ['Parent refactors silently break distant subclasses (fragile base class).', 'Mixing N optional features creates `2^N` subclass explosion.'],
+          fix: ['Keep inheritance shallow (1 level max).', 'Default to `implements` + composition (`has-a`) instead.'] },
+        { label: 'Polymorphism', color: '#464878', title: 'Polymorphism — One call, many behaviors',
+          def: 'Allowing different concrete types to respond uniquely to the same interface call.',
+          plain: 'Call `policy.apply(total)` without caring whether it is Flat, Percent, or VIP underneath.',
+          everyday: 'One USB-C port charging a phone, laptop, or headphones without separate wall sockets.',
+          technical: 'Dynamic dispatch executes `UpiPayment.charge()` or `CardPayment.charge()` seamlessly.',
+          breaks: ['Repeated `if (x instanceof ...)` chains across 8 classes.', 'Adding 1 new variant forces editing every switch block.'],
+          fix: ['Move type-specific logic into classes implementing a shared interface.'] },
+      ];
+      SDEngine.createExplorer('oopExplorer', PILLARS, (items, act) => {
+        const b = [[14, 18], [114, 18], [14, 110], [114, 110]];
+        let s = `<svg class="exp-svg" viewBox="0 0 220 202" aria-label="Four pillars of OOP">`;
+        items.forEach((it, i) => {
+          const [x, y] = b[i], on = i === act;
+          s += `<rect class="exp-hit" data-exp="${i}" x="${x}" y="${y}" width="92" height="74" rx="10" fill="${it.color}" opacity="${on ? 1 : 0.45}" stroke="${on ? '#161d26' : '#fff'}" stroke-width="${on ? 2.5 : 1.5}"/>`;
+          s += `<text class="exp-hit" data-exp="${i}" x="${x + 46}" y="${y + 42}" text-anchor="middle" font-size="9.6" font-weight="800" fill="#fff">${it.label}</text>`;
+        });
+        return s + `</svg>`;
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why does Effective Java advise "favor composition over inheritance"?', o: ['Inheritance is banned in Java 21', 'Composition combines behaviors linearly and safely without subclass explosion or fragile base-class bugs', 'Composition runs faster than CPU registers', 'Inheritance cannot hold private fields'], a: 1, ok: 'Exact! Holding interfaces as fields beats rigid multi-level `extends` trees.', no: 'Inheritance locks one parent at compile time; composition snaps interchangeable behaviors together.' },
+        { q: 'Why did `CountingHashSet extends HashSet` double-count when calling `addAll([a, b, c])`?', o: ['Java loops run twice in debug mode', '`HashSet.addAll()` internally called `add()`, triggering the overridden counter in both methods!', 'HashSet rejects duplicates by counting twice', 'Integers overflow'], a: 1, ok: 'Spot on! Classic fragile base-class bug — wrap a private `Set` using composition instead!', no: 'Subclassing a concrete class couples you to its internal self-calls.' },
+        { q: 'A `BankAccount` exposes `public long balance;`. Which OOP pillar is directly violated?', o: ['Polymorphism', 'Encapsulation — any caller can set negative balances bypassing validation rules!', 'Abstraction of TCP sockets', 'Inheritance'], a: 1, ok: 'Yes! Keep fields private and guard mutations inside validated domain methods.', no: 'Encapsulation hides raw state so only safe methods change it.' },
+        { q: 'When should you pick an `interface` over an `abstract class` in Java?', o: ['Never — abstract classes replace interfaces', 'By default for contracts/capabilities, since a class can implement multiple interfaces!', 'Only when you need mutable instance fields', 'Only for utility `main()` methods'], a: 1, ok: 'Exact! Reserve `abstract class` for tightly coupled families sharing real state.', no: 'Java allows only one `extends`, yet many `implements` interfaces!' },
+        { q: 'If you have 3 delivery channels and 4 independent toggleable features (retry, logging, HTML, priority), roughly how many combinations exist under naive inheritance?', o: ['7', '12', '48 (`3 × 2^4`)!', '3'], a: 2, ok: 'Spot on! Exponential `2^N` explosion vs. just `3 + 4 = 7` classes with composition!', no: 'Each binary feature doubles the combinations: `3 × 2^4 = 48`.' },
+        { q: 'What is the main smell of an "anemic domain model"?', o: ['Too many private constants', 'Classes full of public getters/setters with validation & rules scattered across external services', 'Using Java `record`s for money', 'Writing unit tests'], a: 1, ok: 'Yes! Put invariant-protecting behavior right beside the data it owns.', no: 'Anemic data bags leak invariants across every caller.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

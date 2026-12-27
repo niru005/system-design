@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 4.6: NoSQL Database Families | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="46">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>4.6 NoSQL families</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 4: Data Storage</a><span>/</span><span>Lesson 4.6</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 4.6 · Phase 4 Data Storage at Scale</div>
+          <h1>NoSQL database families</h1>
+          <p class="hero-lead">"NoSQL" is not one database — it means <strong>four very different engines</strong> built for specific access patterns where plain relational tables feel awkward or expensive. Pick a database by <em>how your app actually queries the data</em> — not by hype!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 22 minutes</span>
+            <span class="meta-pill">Builds on 4.1 &amp; 4.4</span>
+            <span class="meta-pill">MongoDB, Cassandra &amp; DDIA</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Tell the 4 NoSQL families apart: <strong>Key-Value</strong>, <strong>Document</strong>, <strong>Wide-Column</strong>, and <strong>Graph</strong>.</li>
+            <li>Recognize why relational SQL (PostgreSQL) is <em>still</em> the strongest default for orders, banking, and joins.</li>
+            <li>Match real workloads to the right family — and clearly explain <strong>what breaks</strong> when you pick the wrong one!</li>
+            <li>Design documents around <em>read access patterns</em> (embed vs. reference).</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Key-Value Store</strong><p>Giant distributed hash map: look up, set, or expire an opaque blob by its exact key in ~1 ms.</p><div class="v-ex">Redis, DynamoDB (simple mode), Valkey.</div></div>
+          <div class="vocab-card"><strong>Document Store</strong><p>Stores self-contained JSON/BSON documents with flexible schemas — great for nested objects read together.</p><div class="v-ex">MongoDB, Couchbase, Firestore.</div></div>
+          <div class="vocab-card"><strong>Wide-Column Store</strong><p>LSM-Tree rows partitioned by key and sorted by clustering key — built for massive write scale &amp; time-series!</p><div class="v-ex">Apache Cassandra, ScyllaDB, HBase.</div></div>
+          <div class="vocab-card"><strong>Graph Database</strong><p>Stores <em>nodes</em> and <em>edges</em> directly so 5-hop friend/fraud traversals skip expensive multi-table JOINs.</p><div class="v-ex">Neo4j, Amazon Neptune.</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="explorer">
+        <h2 class="sec-h" data-toc="Explore the 4 NoSQL families"><span class="sec-num">2</span>Click through all 4 NoSQL families</h2>
+        <div id="nosqlExplorer"></div>
+      </section>
+
+      <section class="sec" id="matcher">
+        <h2 class="sec-h" data-toc="Pick the right database"><span class="sec-num">3</span>Interactive: match the workload to the right database</h2>
+        <p>Nothing is preselected! Read the workload carefully, choose a database family from the dropdown, and check — every wrong pick tells you <strong>specifically what breaks</strong> with that choice instead of a generic error!</p>
+        <div class="calc-card" aria-label="NoSQL workload matcher">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="nmWork">Workload scenario</label><span id="vNmWork">Scenario 1</span></div>
+              <select id="nmWork">
+                <option value="sessions">1. User login sessions &amp; OTP codes (TTL 15 min, exact key lookup)</option>
+                <option value="catalog">2. Product catalog (shirts, laptops &amp; fridges have totally different specs)</option>
+                <option value="telemetry">3. IoT sensors firing 250,000 writes/sec sorted by device + timestamp</option>
+                <option value="fraud">4. Detect 4-hop ring fraud ("shared card → phone → address → account")</option>
+                <option value="ledger">5. Bank account transfers &amp; multi-item checkout orders (strict ACID!)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="nmPick">Your database choice</label><span>Choose first!</span></div>
+              <select id="nmPick">
+                <option value="" selected>-- Choose a database family --</option>
+                <option value="kv">Key-Value Store (e.g., Redis / Valkey)</option>
+                <option value="doc">Document Store (e.g., MongoDB)</option>
+                <option value="col">Wide-Column Store (e.g., Cassandra / ScyllaDB)</option>
+                <option value="graph">Graph Database (e.g., Neo4j)</option>
+                <option value="sql">Relational SQL (e.g., PostgreSQL)</option>
+              </select>
+            </div>
+            <button type="button" class="btn-solid" id="btnNmCheck" style="align-self:flex-start;">Check my choice</button>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="nmVerdict">Waiting…</div><div class="calc-big-lbl" id="nmSub">Select a database family on the left and press Check</div></div>
+            <div class="calc-note" id="nmFeedback">Picking intentionally — without a preselected default — helps build real design judgment!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="table">
+        <h2 class="sec-h" data-toc="Quick comparison table"><span class="sec-num">4</span>When SQL vs. NoSQL shines</h2>
+        <div class="tbl-wrap"><table class="ed-tbl">
+          <thead><tr><th>Family</th><th>Best for</th><th>Weak at</th><th>Example engines</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Relational SQL</strong></td><td>Orders, ledgers, complex joins, ad-hoc BI</td><td>Multi-million writes/sec without sharding</td><td>PostgreSQL, MySQL</td></tr>
+            <tr><td><strong>Key-Value</strong></td><td>Sessions, carts, rate-limit counters, hot caches</td><td>Filtering by inner fields, joins, multi-key ACID</td><td>Redis, Valkey, DynamoDB</td></tr>
+            <tr><td><strong>Document</strong></td><td>Product catalogs, CMS pages, user profiles</td><td>Deep cross-collection joins &amp; strict normalized schemas</td><td>MongoDB, Couchbase</td></tr>
+            <tr><td><strong>Wide-Column</strong></td><td>Chat history, IoT/metrics, audit events</td><td>Ad-hoc queries not matching the partition key</td><td>Cassandra, ScyllaDB</td></tr>
+            <tr><td><strong>Graph</strong></td><td>Fraud rings, social recommendations, IAM paths</td><td>Simple bulk analytics &amp; flat key-value caches</td><td>Neo4j, Amazon Neptune</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 NoSQL mistakes</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · UNBOUNDED ARRAY</span><h4>Embedded all 500,000 comments inside 1 MongoDB post document!</h4></div>
+            <p>MongoDB enforces a <strong>16 MB document size limit</strong> — viral posts suddenly crash writes!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Embed only small bounded lists (e.g., 3 shipping addresses). Store unbounded comments in a separate collection referencing <code>post_id</code>!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · ALLOW FILTERING</span><h4>Cassandra table queried by a non-partition column!</h4></div>
+            <p>Adding <code>ALLOW FILTERING</code> triggers a full cluster scan across every node — causing instant timeouts in production.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>In Wide-Column databases, design <strong>1 table per query pattern</strong> (denormalized!) or send flexible search to OpenSearch/Elasticsearch (Lesson 4.8).</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · KEY-VALUE ORDERS</span><h4>"Used Redis Key-Value as our primary store for checkout orders!"</h4></div>
+            <p>No joins, no range queries ("orders by Priya last month"), fragile ad-hoc indexing, and RAM-bound risk of losing paid orders on eviction!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use PostgreSQL as the source of truth for orders &amp; payments; keep Redis for sessions, hot caches, and carts.</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Default to <strong>PostgreSQL</strong> until a concrete scale or access-pattern gap justifies another engine!</li>
+            <li>Model NoSQL schemas around <strong>how your app reads</strong>, not theoretical normalization rules.</li>
+            <li>Use <strong>polyglot persistence</strong> thoughtfully (Postgres orders + Redis sessions + Search index).</li>
+            <li>Keep MongoDB documents bounded — never let arrays grow infinitely.</li>
+            <li>Verify real consistency guarantees (Redis async replication vs. DynamoDB strongly consistent reads).</li>
+            <li>Count operational burden: every extra DB type needs backups, monitoring, alerts &amp; hiring skill!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't choose NoSQL "because SQL can't scale" without actually hitting SQL limits.</li>
+            <li>Don't assume "NoSQL = zero schema" — your Java code still relies on strict field shapes!</li>
+            <li>Don't use <code>ALLOW FILTERING</code> in hot Cassandra paths.</li>
+            <li>Don't store financial orders solely in an in-memory Key-Value cache!</li>
+            <li>Don't use a Graph DB just for 1-hop foreign keys (Postgres JOINs handle 1–2 hops easily!).</li>
+            <li>Don't forget Postgres <code>JSONB</code> already covers many moderate flexible-attribute cases cleanly.</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>Key-Value</strong> (Redis): sub-ms exact key lookups, TTLs, sessions &amp; hot caches.</li>
+          <li><strong>Document</strong> (MongoDB): flexible nested aggregates — keep arrays bounded (&lt;16 MB)!</li>
+          <li><strong>Wide-Column</strong> (Cassandra/Scylla): LSM-Tree ultra-high writes partitioned by your exact query key.</li>
+          <li><strong>Graph</strong> (Neo4j): multi-hop relationship traversals (fraud rings, permissions, recommendations).</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A startup building a Slack-like chat app has 1 billion messages/month, always queried as "latest 50 messages in <code>channel_id</code>". Which database family fits best — and what is the primary key layout?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>A <strong>Wide-Column store (Cassandra / ScyllaDB)</strong> shines here! Partition key: <code>(channel_id, month_bucket)</code> to bound partition size cleanly; clustering key: <code>message_id DESC</code> (time-ordered) so the latest 50 messages sit right next to each other on disk for 1 sequential read!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://www.mongodb.com/docs/manual/core/data-modeling-introduction/" target="_blank" rel="noopener noreferrer"><strong>MongoDB — Data Modeling Intro</strong><span>Embedding vs. referencing &amp; 16 MB document design rules.</span></a>
+          <a class="ref-card" href="https://cassandra.apache.org/doc/latest/cassandra/architecture/storage_engine.html" target="_blank" rel="noopener noreferrer"><strong>Apache Cassandra — Storage Engine</strong><span>Partition keys, clustering order &amp; LSM write engine.</span></a>
+          <a class="ref-card" href="https://dataintensive.net/" target="_blank" rel="noopener noreferrer"><strong>Designing Data-Intensive Applications</strong><span>Chapter 2 — Relational vs. Document vs. Graph data models.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="4-5-consistent-hashing.html">← 4.5 Consistent hashing</a><a class="btn-solid" href="4-7-object-storage.html">4.7 Object storage (S3) →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+
+      SDEngine.createExplorer('nosqlExplorer', [
+        { label: 'Key-Value', title: 'Key-Value Store (Redis / Valkey)', def: 'Think of a gigantic distributed `HashMap<String, Bytes>` with optional expiry timers (TTL).', plain: 'Blazingly fast when you already know the exact key — zero query planner overhead.', everyday: ['Coat-check ticket: hand over ticket #42, instantly receive coat #42!'], technical: ['Login sessions, OTP codes, rate-limit counters, hot cached JSON blobs.'], breaks: ['Cannot search "all users in Pune" or join two tables cleanly.', 'In-memory eviction loses unsaved primary data if misused as a system of record!'], fix: ['Pair with PostgreSQL as source of truth; use Key-Value for speed & ephemeral state.'] },
+        { label: 'Document', title: 'Document Store (MongoDB)', def: 'Stores rich nested JSON/BSON records inside collections where different items can carry different fields.', plain: 'Reads an entire product/profile in 1 lookup without joining 6 tables.', everyday: ['One manila folder per product — shirt folder has size/color; fridge folder has voltage/liters.'], technical: ['Product catalogs, CMS articles, config blobs (often PostgreSQL `JSONB` suffices too!).'], breaks: ['Unbounded arrays blow past the 16 MB doc cap.', 'Cross-collection joins & multi-entity ACID transactions get slower than SQL.'], fix: ['Embed small bounded sub-objects; reference growing child records separately.'] },
+        { label: 'Wide-Column', title: 'Wide-Column (Cassandra / ScyllaDB)', def: 'Stores sparse rows sorted by `(partition_key, clustering_key)` on top of an LSM-Tree engine.', plain: 'Built for massive multi-region append-heavy write throughput with zero single leader!', everyday: ['Separate ledger notebook per smart meter, lines appended strictly by timestamp.'], technical: ['Discord chat history, IoT telemetry, audit trails at hundreds of thousands of writes/sec.'], breaks: ['Querying by any column outside your partition key forces slow full-cluster scans!'], fix: ['Model 1 denormalized table per query pattern before writing code.'] },
+        { label: 'Graph', title: 'Graph Database (Neo4j / Neptune)', def: 'Nodes and edges live as direct pointers — traversing 5 hops stays fast without 5 huge SQL JOINs!', plain: 'Unbeatable when the *connections between things* matter more than isolated rows.', everyday: ['Metro map tracing shortest transfer routes between stations.'], technical: ['Fraud rings (shared phone → card → IP), friend-of-friend feeds, complex IAM permissions.'], breaks: ['Overkill for flat CRUD lists or simple 1-hop foreign keys.', 'Harder to shard cleanly across many servers without cutting edges!'], fix: ['Use PostgreSQL recursive CTEs for tiny graphs; adopt Neo4j once multi-hop traversals dominate.'] },
+      ], (items, active) => {
+        const colors = ['#a87122', '#245d6d', '#464878', '#2b6848'];
+        const glyphs = ['{k → v}', '{ json }', 'pk | ck', '●—●—●'];
+        return `<svg viewBox="0 0 320 108" aria-label="4 NoSQL families">
+          ${items.map((it, i) => {
+            const x = 8 + i * 78, sel = i === active;
+            return `<g data-exp="${i}" style="cursor:pointer">
+              <rect x="${x}" y="16" width="70" height="74" rx="9" fill="${sel ? '#ffffff' : '#faf9f5'}" stroke="${sel ? colors[i] : '#d8d2c6'}" stroke-width="${sel ? 2.4 : 1.2}"/>
+              <text x="${x + 35}" y="46" text-anchor="middle" font-size="10.2" font-weight="800" fill="${sel ? colors[i] : '#4a525d'}">${glyphs[i]}</text>
+              <text x="${x + 35}" y="70" text-anchor="middle" font-size="7.4" font-weight="700" fill="#1c2128">${it.label}</text>
+            </g>`;
+          }).join('')}
+        </svg>`;
+      });
+
+      const wEl = document.getElementById('nmWork'), pEl = document.getElementById('nmPick');
+      const vEl = document.getElementById('nmVerdict'), sEl = document.getElementById('nmSub'), fEl = document.getElementById('nmFeedback');
+      const RULES = {
+        sessions: {
+          best: 'kv',
+          ok: 'Key-Value (Redis / Valkey) gives ~1 ms exact-key lookup plus native automatic TTL expiry for OTPs and sessions!',
+          wrong: {
+            doc: 'Document stores add extra disk/index overhead you do not need for simple expiring key→session blobs with zero complex filtering.',
+            col: 'Wide-Column excels at huge time-series histories, not tiny volatile OTP tokens that expire in 15 minutes (tombstones hurt Cassandra!).',
+            graph: 'Sessions have no multi-hop relationships — a Graph DB adds unnecessary traversal complexity and cost.',
+            sql: 'PostgreSQL works at small scale, but hitting disk for every API request\'s session check & deleting expired OTP rows adds avoidable write/vacuum load.'
+          }
+        },
+        catalog: {
+          best: 'doc',
+          ok: 'Document Store (MongoDB) — or PostgreSQL JSONB — holds varying product attributes cleanly in one self-contained record per item!',
+          wrong: {
+            kv: 'Key-Value hides product attributes inside opaque bytes — you cannot easily filter "shirts size M under ₹999" without scanning everything.',
+            col: 'Wide-Column struggles with flexible ad-hoc catalog filters unless you duplicate every filter combo into separate tables.',
+            graph: 'Products and attributes rarely need deep multi-hop traversals — Graph engines bring unnecessary operational burden here.',
+            sql: 'Plain rigid SQL tables struggle with 100 sparse category columns (EAV anti-pattern) — though Postgres `JSONB` is actually a great hybrid!'
+          }
+        },
+        telemetry: {
+          best: 'col',
+          ok: 'Wide-Column (Cassandra / ScyllaDB) uses an LSM-Tree write engine to absorb massive `(device_id, timestamp)` streams seamlessly across nodes!',
+          wrong: {
+            kv: 'Plain Key-Value lacks efficient sorted range scans per device ("give me readings between 2 PM and 4 PM").',
+            doc: 'Document stores hit B-Tree random write pressure and single-shard primary ceilings far earlier at 250K writes/sec.',
+            graph: 'Sensor streams are append-only time-series rows, not interconnected graphs — Graph DBs choke on this write rate.',
+            sql: 'Single-Primary PostgreSQL would need heavy partitioning/TimescaleDB + sharding to sustain 250K continuous writes/sec reliably.'
+          }
+        },
+        fraud: {
+          best: 'graph',
+          ok: 'Graph Database (Neo4j / Neptune) traverses 4-hop rings (`card → phone → address → account`) in milliseconds via direct edge pointers!',
+          wrong: {
+            kv: 'Key-Value requires your Java code to fire hundreds of manual sequential round trips to follow 4-hop links.',
+            doc: 'Document stores lack fast multi-collection deep graph traversal — recursive lookups explode in latency.',
+            col: 'Wide-Column cannot perform arbitrary multi-hop joins across entities at query time.',
+            sql: '4-level self-JOINs across millions of accounts/cards blow up intermediate row sets in relational engines.'
+          }
+        },
+        ledger: {
+          best: 'sql',
+          ok: 'Relational SQL (PostgreSQL) guarantees strict ACID transactions, foreign keys, exact decimal math, and rich ad-hoc order reporting!',
+          wrong: {
+            kv: 'DANGER: Key-Value stores lack multi-row ACID guarantees, JOINs, and ad-hoc range queries ("show Priya\'s orders last quarter"). Risk of corrupt/lost orders!',
+            doc: 'While MongoDB supports multi-doc transactions now, relational SQL remains far simpler, battle-tested, and strict for financial ledgers & reporting.',
+            col: 'Wide-Column databases are built for eventual consistency and single-partition writes — terrible fit for bank debit+credit ACID transfers!',
+            graph: 'Ledgers require rock-solid atomic balance constraints, not multi-hop path traversal.'
+          }
+        }
+      };
+      wEl.addEventListener('change', () => {
+        pEl.value = '';
+        vEl.textContent = 'Waiting…';
+        sEl.textContent = 'Pick a database family and press Check';
+        fEl.textContent = 'Read the new scenario carefully before choosing!';
+        document.getElementById('vNmWork').textContent = `Scenario ${wEl.selectedIndex + 1}`;
+      });
+      document.getElementById('btnNmCheck').addEventListener('click', () => {
+        const rule = RULES[wEl.value], pick = pEl.value;
+        if (!pick) {
+          vEl.textContent = 'Pick one first!';
+          sEl.textContent = 'No database family selected yet';
+          fEl.textContent = 'Choose one of the 5 options above, then press Check my choice.';
+          return;
+        }
+        if (pick === rule.best) {
+          vEl.textContent = 'Great fit ✓';
+          sEl.textContent = 'Matches the real access pattern cleanly';
+          fEl.innerHTML = SDEngine.fmt(rule.ok);
+        } else {
+          vEl.textContent = 'Mismatch ✕';
+          sEl.textContent = 'See specifically what breaks with that pick';
+          fEl.innerHTML = SDEngine.fmt(rule.wrong[pick]);
+        }
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why is a Key-Value store like Redis a poor primary database for checkout orders?', o: ['Redis is written in C', 'It lacks multi-row ACID guarantees, joins, range queries, and risks losing orders if memory eviction runs!', 'Redis rejects JSON', 'Keys must be numbers'], a: 1, ok: 'Exact! Keep Postgres as the durable source of truth for orders.', no: 'Key-Value excels at fast exact-key ephemeral data, not complex relational orders.' },
+        { q: 'What common MongoDB mistake crashes writes when a viral post collects 500,000 comments?', o: ['Using lowercase field names', 'Embedding an unbounded array of comments inside 1 document, hitting the 16 MB size cap!', 'Creating an index on `author_id`', 'Storing ISO dates'], a: 1, ok: 'Spot on! Separate growing child records into their own collection.', no: 'MongoDB limits each individual document to 16 MB.' },
+        { q: 'Which NoSQL family shines for 250,000 IoT sensor writes/sec always read by `(device_id, time range)`?', o: ['Graph Database', 'Wide-Column Store (Cassandra / ScyllaDB)!', 'Key-Value without range scans', 'Local CSV'], a: 1, ok: 'Yes! LSM-Tree append path + clustering key order fits time-series writes like a glove.', no: 'Wide-Column databases are built for huge partitioned sequential writes.' },
+        { q: 'Which workload genuinely benefits from a Graph Database like Neo4j?', o: ['Caching homepage HTML', 'Detecting 4-hop fraud rings across shared cards, phones, emails & devices!', 'Storing user OTP codes', 'Daily CSV payroll backup'], a: 1, ok: 'Exact! Multi-hop path traversal avoids huge relational self-JOIN blowups.', no: 'Use Graph DBs when relationships span 3+ hops.' },
+        { q: 'Why does Cassandra warn heavily against using `ALLOW FILTERING` on live production queries?', o: ['It deletes indexes', 'It triggers a full cluster scan across nodes instead of hitting one partition key!', 'It disables TLS', 'It converts rows to XML'], a: 1, ok: 'Spot on! Always model tables around your exact query partition key.', no: 'Without a partition key, Wide-Column engines must scan the whole cluster.' },
+        { q: 'What is the safest default starting database for most new web apps (users, orders, payments, settings)?', o: ['Spin up 4 different NoSQL engines on day 1', 'PostgreSQL (adding `JSONB` for light flexible fields, and Redis/Search only when actually needed)!', 'A Graph database only', 'Flat JSON files'], a: 1, ok: 'Yes! Postgres keeps complexity low while scaling remarkably far.', no: 'Earn each extra database type by hitting a real limitation first!' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

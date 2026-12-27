@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 2.10: Behavioral III — Chain of Responsibility (Java) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="210">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>2.10 Chain of Responsibility</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 2: LLD (Java)</a><span>/</span><span>Lesson 2.10</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 2.10 · Phase 2 LLD Foundations (Java)</div>
+          <h1>Behavioral III: Chain of Responsibility</h1>
+          <p class="hero-lead">Every real HTTP request passes through checkpoints — <strong>Body Limit → Rate Limit → Auth → Validation → Handler</strong>. Instead of nesting those checks inside every controller, <strong>Chain of Responsibility</strong> links tiny reusable filters where each either <em>short-circuits</em> early or passes control to <code>next</code>!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 18 minutes</span>
+            <span class="meta-pill">Builds on 2.4 &amp; 2.9</span>
+            <span class="meta-pill">Spring Filters · Netty Pipeline</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Turn deeply nested validation checks into a clean, reorderable middleware pipeline.</li>
+            <li>Explain why <strong>filter order matters</strong> (cheap RAM guards <em>before</em> expensive DB/crypto checks!).</li>
+            <li>Estimate CPU/DB load saved by short-circuiting abusive traffic early.</li>
+            <li>Spot missing <code>next.get()</code> calls and accidental order inversions in real pipelines.</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="why">
+        <h2 class="sec-h" data-toc="Why order saves your DB"><span class="sec-num">1</span>Why filter order saves your database</h2>
+        <p>Imagine <strong>Arjun's</strong> public API gets hit by a sudden bot flood sending 5,000 bad requests per second. If Auth + DB lookup runs <em>before</em> the IP Rate Limiter, PostgreSQL melts checking fake users! Putting the cheap in-memory Rate Limiter first drops 98% of spam in microseconds.</p>
+        <div class="calc-card" aria-label="Filter order CPU savings simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="flRps">Incoming spam flood (req/s)</label><span id="vRps">3,000 req/s</span></div>
+              <input type="range" id="flRps" min="200" max="10000" step="200" value="3000">
+            </div>
+            <div><div class="calc-row-top"><label for="flPct">% blocked by cheap Rate Limit</label><span id="vPct">90%</span></div>
+              <input type="range" id="flPct" min="20" max="98" step="2" value="90">
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="flSaved">2,700</div><div class="calc-big-lbl">DB/auth queries spared per second!</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="flReach">300 req/s</strong><span>reach Auth &amp; SQL (rate limit FIRST)</span></div>
+              <div class="calc-sub"><strong id="flBad">3,000 req/s</strong><span>hammer DB if placed LAST!</span></div>
+            </div>
+            <div class="calc-note">Cheap in-memory shields at the front of the chain keep expensive downstream layers completely calm.</div>
+            <p class="calc-disclaimer">Illustrative traffic model showing why short-circuit filter ordering matters.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Middleware / Filter</strong><p>One small link in a request pipeline handling one cross-cutting job (CORS, logging, auth, rate limit).</p><div class="v-ex">Java Servlet <code>Filter</code>, Spring Security chain, Express middleware.</div></div>
+          <div class="vocab-card"><strong>Short-circuit</strong><p>Returning an error response (<code>401</code>, <code>413</code>, <code>429</code>) immediately without calling downstream links.</p><div class="v-ex">Protects downstream Auth and PostgreSQL from wasted work.</div></div>
+          <div class="vocab-card"><strong>Cross-cutting concern</strong><p>Behavior needed across <em>every</em> endpoint (auth, tracing ID, logging, limits) — not specific to one feature.</p><div class="v-ex">Write once in a Filter instead of copy-pasting into 30 controllers!</div></div>
+          <div class="vocab-card"><strong>Pipeline order</strong><p>Sequence in which filters execute — cheap/stateless first, expensive/stateful last.</p><div class="v-ex">Size Cap → Rate Limit → JWT Verify → DB Role Check → Handler.</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Giant method vs. pipeline"><span class="sec-num">3</span>No giant nested validation function</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>✕ One giant nested method</h3>
+            <svg viewBox="0 0 320 82" aria-label="Nested validation">
+              <rect x="14" y="14" width="292" height="54" rx="7" fill="#f6e7e7" stroke="#9c3838" stroke-width="1.5"/>
+              <text x="160" y="34" text-anchor="middle" font-size="8" font-family="monospace" font-weight="700" fill="#8f2d2d">if (rateOk) { if (jwtOk) { if (valid) {</text>
+              <text x="160" y="48" text-anchor="middle" font-size="8" font-family="monospace" font-weight="700" fill="#8f2d2d">  handle(req); } } }</text>
+              <text x="160" y="61" text-anchor="middle" font-size="6.8" fill="#8f2d2d">Copy-pasted across 30 controllers — easy to miss #29!</text>
+            </svg>
+          </div>
+          <div class="cmp-card"><h3>✓ Chain of small focused filters</h3>
+            <svg viewBox="0 0 320 82" aria-label="Middleware pipeline">
+              <rect x="6" y="24" width="66" height="32" rx="6" fill="#e6eff1" stroke="#245d6d" stroke-width="1.4"/><text x="39" y="43" text-anchor="middle" font-size="7.2" font-weight="800" fill="#1c2128">RateLimit</text>
+              <line x1="72" y1="40" x2="88" y2="40" stroke="#2b6848" stroke-width="1.6"/>
+              <rect x="88" y="24" width="62" height="32" rx="6" fill="#f7eedc" stroke="#a87122" stroke-width="1.4"/><text x="119" y="43" text-anchor="middle" font-size="7.4" font-weight="800" fill="#1c2128">JWT Auth</text>
+              <line x1="150" y1="40" x2="166" y2="40" stroke="#2b6848" stroke-width="1.6"/>
+              <rect x="166" y="24" width="66" height="32" rx="6" fill="#eaebf3" stroke="#464878" stroke-width="1.4"/><text x="199" y="43" text-anchor="middle" font-size="7.2" font-weight="800" fill="#1c2128">Validate</text>
+              <line x1="232" y1="40" x2="248" y2="40" stroke="#2b6848" stroke-width="1.6"/>
+              <rect x="248" y="24" width="66" height="32" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="281" y="43" text-anchor="middle" font-size="7.2" font-weight="800" fill="#22593a">Handler</text>
+            </svg>
+          </div>
+        </div>
+        <div class="code-cmp">
+          <div class="code-box good" style="grid-column:1 / -1;">
+            <div class="code-box-head"><span>Java 21 — Composable FilterChain pipeline</span><span>Pipeline.java</span></div>
+            <pre>@FunctionalInterface
+public interface Filter {
+  Response handle(Request req, Supplier&lt;Response&gt; next);
+}
+
+Filter bodyCap   = (req, next) -&gt; req.bytes() &lt;= 1_000_000 ? next.get() : Response.status(413, "Too large");
+Filter rateLimit = (req, next) -&gt; limiter.allow(req.ip())  ? next.get() : Response.status(429, "Rate limited");
+Filter auth      = (req, next) -&gt; jwt.isValid(req.token()) ? next.get() : Response.status(401, "Unauthorized");
+
+// Build chain from back to front: bodyCap -> rateLimit -> auth -> handler!
+Supplier&lt;Response&gt; chain = () -&gt; handler.apply(req);
+for (int i = filters.size() - 1; i &gt;= 0; i--) {
+  final var f = filters.get(i); final var n = chain;
+  chain = () -&gt; f.handle(req, n);
+}</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch request pipeline"><span class="sec-num">4</span>Watch happy path vs. early 429 short-circuit</h2>
+        <div id="corPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 pipeline bugs</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · FORGOTTEN NEXT()</span><h4>Valid requests silently hang or return empty 200!</h4></div>
+            <p>A new developer writes a logging filter that records the request timestamp and returns <code>null</code> without calling <code>next.get()</code> — black-holing every API route!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Every filter must either <strong>return a clear rejection response</strong> (<code>401</code>/<code>429</code>) or <strong>call <code>next.get()</code></strong>! Test every filter with both pass and reject unit tests.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · EXPENSIVE LINK FIRST</span><h4>Password bcrypt/DB lookup runs on spam floods</h4></div>
+            <p>Putting <code>AuthFilter</code> before <code>RateLimitFilter</code> lets bots burn 100% CPU hashing passwords and exhausting DB connections.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always sort links from <strong>cheapest → most expensive</strong>: Size Cap → Rate Limit → Stateless JWT → DB Auth → Handler.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · MISSING SHORT-CIRCUIT</span><h4>Error returned yet handler still mutates DB!</h4></div>
+            <p>A filter writes <code>401</code> to the response buffer without returning early, letting execution fall through to <code>next.get()</code> anyway.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always <code>return</code> immediately right after rejecting a request!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Place cheap in-memory guards (body size, IP rate limit) <strong>first</strong> in the pipeline.</li>
+            <li>Keep each filter focused on one single cross-cutting concern (tracing, auth, rate limit).</li>
+            <li>Unit-test both the <em>pass-through</em> path and the <em>short-circuit</em> path of every link.</li>
+            <li>Always attach a <code>trace_id</code> early in the chain so rejected logs stay traceable too!</li>
+            <li>Return explicit HTTP statuses (<code>401</code>, <code>403</code>, <code>413</code>, <code>429</code>) when short-circuiting.</li>
+            <li>Document pipeline order clearly inside one single startup config file.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't copy-paste auth or rate-limit checks inside 30 individual controllers.</li>
+            <li>Don't put expensive DB lookups ahead of cheap in-memory filters.</li>
+            <li>Don't forget to <code>return</code> right after rejecting — never fall through to <code>next.get()</code>!</li>
+            <li>Don't bury business pricing logic inside generic global HTTP middleware.</li>
+            <li>Don't build circular chains linking Filter A back to Filter B!</li>
+            <li>Don't swallow exceptions inside middleware without structured logging.</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>Chain of Responsibility</strong> turns nested checks into tiny, reorderable, reusable filters.</li>
+          <li>Every link either <strong>short-circuits immediately</strong> or forwards to <code>next</code>.</li>
+          <li>Order matters deeply: put <strong>cheap shields first</strong> (Size → Rate → JWT → DB → Handler)!</li>
+          <li>Servlet <code>FilterChain</code>, Spring Security, and Netty pipelines all rely on this exact pattern.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Rank these 5 filters from <strong>first (1)</strong> to <strong>last (5)</strong> for a public API and explain your #1 and #5: (a) DB Role Check, (b) Request Size Cap, (c) Business Handler, (d) IP Rate Limit, (e) Stateless JWT Signature Check.</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><strong>1) Size Cap → 2) IP Rate Limit → 3) Stateless JWT Check → 4) DB Role Check → 5) Business Handler!</strong> #1 drops giant 100 MB spam payloads before parsing JSON or burning memory; #5 runs only once the request is small, under rate limit, authenticated, and authorized!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://refactoring.guru/design-patterns/chain-of-responsibility/java" target="_blank" rel="noopener noreferrer"><strong>Refactoring.Guru — Chain of Responsibility</strong><span>Visual pipeline examples in Java.</span></a>
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/index.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 Core API</strong><span>Functional interfaces powering clean filter chains.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="2-9-state-command.html">← 2.9 State &amp; Command</a><a class="btn-solid" href="2-mp-parking-lot.html">Mini Project: Parking Lot →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const rEl = document.getElementById('flRps'), pEl = document.getElementById('flPct');
+      function updFl() {
+        const rps = +rEl.value, pct = +pEl.value;
+        const saved = Math.round(rps * pct / 100), reach = rps - saved;
+        document.getElementById('vRps').textContent = `${rps.toLocaleString()} req/s`;
+        document.getElementById('vPct').textContent = `${pct}%`;
+        document.getElementById('flSaved').textContent = saved.toLocaleString();
+        document.getElementById('flReach').textContent = `${reach.toLocaleString()} req/s`;
+        document.getElementById('flBad').textContent = `${rps.toLocaleString()} req/s`;
+      }
+      [rEl, pEl].forEach(el => el.addEventListener('input', updFl)); updFl();
+
+      SDEngine.createSeqPlayer('corPlayer', {
+        lanes: [
+          { icon: '📱', name: 'Client', sub: 'HTTP request' },
+          { icon: '🚦', name: 'RateLimit', sub: 'Cheap RAM check' },
+          { icon: '🔐', name: 'AuthFilter', sub: 'JWT verify' },
+          { icon: '☕', name: 'Handler', sub: 'Business + SQL' },
+        ],
+        chapters: [
+          { label: 'Valid request (full chain)', steps: [
+            { from: 0, to: 1, pill: 'POST /orders', states: [['Sending', 'info'], ['Tokens left ✓', 'ok'], ['Idle', 'neutral'], ['Idle', 'neutral']], title: 'Rate limit passes in microseconds', body: 'In-memory token bucket confirms IP is under limit.', why: 'Cheap guard always sits first!', wireTitle: 'Link 1', wire: 'allow(ip) == true -> next.get()' },
+            { from: 1, to: 2, pill: 'next() → Auth', states: [['Waiting', 'neutral'], ['Passed ✓', 'ok'], ['JWT valid ✓', 'ok'], ['Idle', 'neutral']], title: 'Auth verifies JWT signature', body: 'Attaches verified `userId` to request context.', why: 'Handler never re-parses auth headers!', wireTitle: 'Link 2', wire: 'JWT sig OK -> userId=42 -> next.get()' },
+            { from: 2, to: 3, pill: 'next() → Handler', tone: 'ok', states: [['201 OK ✓', 'ok'], ['Done', 'ok'], ['Done', 'ok'], ['Order saved ✓', 'ok']], title: 'Handler focuses purely on business logic', body: 'Zero security boilerplate inside order code.', why: 'Matches Spring Security & Netty pipelines!', wireTitle: 'Response', wire: 'HTTP/2 201 Created' },
+          ]},
+          { label: 'Burst spam (429 short-circuit!)', steps: [
+            { from: 0, to: 1, pill: 'Spam #501/sec!', tone: 'bad', states: [['Blocked ✕', 'bad'], ['Bucket EMPTY!', 'bad'], ['0 work! ✓', 'ok'], ['0 load! ✓', 'ok']], title: 'Stopped instantly at Link 1!', body: 'RateLimit returns `429 Too Many Requests` without waking Auth or SQL!', why: 'Shields downstream layers effortlessly.', wireTitle: 'Short-circuit', wire: 'HTTP/2 429 Too Many Requests\nRetry-After: 10' },
+          ]},
+        ]
+      });
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why should a Rate Limiter usually sit BEFORE database-backed Auth?', o: ['Browsers prefer 429 over 401', 'To reject flood traffic in microseconds before wasting CPU/DB connections checking credentials', 'JWT requires rate limits first by RFC', 'SQL runs faster after 429'], a: 1, ok: 'Exact! Put the cheapest shields at the front of the chain.', no: 'Stopping floods cheaply shields both CPU and PostgreSQL!' },
+        { q: 'What happens when a link rejects a request?', o: ['It always crashes the JVM', 'It short-circuits and returns an error (`401`/`429`) immediately without calling downstream links', 'It forwards twice', 'It deletes cookies'], a: 1, ok: 'Spot on! Short-circuiting keeps downstream handlers shielded.', no: 'Rejected requests should never reach later handlers!' },
+        { q: 'Which real Java framework relies heavily on Chain of Responsibility?', o: ['`java.lang.Math`', 'Java Servlet `FilterChain` & Spring Security filter chain', '`HashMap`', '`StringBuilder`'], a: 1, ok: 'Yes! Web middleware pipelines are the #1 real-world example.', no: 'Servlet Filters and Spring Security chains run links in order!' },
+        { q: 'What bug happens if a logging filter forgets to call `next.get()`?', o: ['Requests run twice', 'Valid requests silently stop inside the filter and never reach the handler!', 'Logs encrypt themselves', 'TLS expires'], a: 1, ok: 'Exact! Every link must either reject explicitly or invoke `next`.', no: 'Forgetting `next.get()` black-holes every request behind that filter!' },
+        { q: 'Which filter should run FIRST for a public JSON upload API?', o: ['SQL foreign-key validation', 'Request Body Size Cap (`413 Too Large`)', 'Full PDF virus scan', 'Email notification'], a: 1, ok: 'Spot on! Rejecting 100 MB spam payloads before parsing protects RAM instantly.', no: 'Always put cheap size/rate checks ahead of expensive parsing or DB work.' },
+        { q: 'Why keep a `trace_id` filter near the front of the chain?', o: ['It disables auth', 'So even early `429`/`401` rejections carry a searchable log ID for debugging!', 'It speeds up TCP', 'It compresses JSON'], a: 1, ok: 'Yes! Attaching trace context early makes 2 AM debugging effortless.', no: 'Trace IDs let you correlate rejected and successful requests cleanly.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

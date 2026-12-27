@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Phase 7 Capstone: Distributed Unique-ID &amp; Config Lease Service | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="7mp">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>Capstone: ID &amp; Lease Service</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 7: Distributed Systems</a><span>/</span><span>Capstone</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Phase 7 Capstone · Consensus + Leases + Fencing + IDs</div>
+          <h1>Capstone: Unique-ID &amp; Config Lease Service</h1>
+          <p class="hero-lead">Combine <strong>every Phase 7 pillar</strong> into one production-grade distributed blueprint: a CP lease coordinator (<strong>Raft/etcd or Postgres</strong>) assigning unique Snowflake <strong><code>workerId</code> slots</strong>, monotonic <strong>fencing tokens</strong> enforced via <strong><code>WHERE last_token &lt;= :incoming</code></strong>, <strong>clock-rollback guards</strong>, safe crash/recovery, and deterministic concurrency + failure-injection testing!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 28 minutes</span>
+            <span class="meta-pill">Combines 7.1–7.8</span>
+            <span class="meta-pill">API + Java + Failure Tests</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Design clean REST/gRPC contracts for <strong>register, renew, mint, and fenced config update</strong>.</li>
+            <li>Enforce <strong>worker-ID leases + early monotonic self-fencing + grace window</strong> preventing duplicate IDs!</li>
+            <li>Reject zombie config overwrites atomically using <strong><code>WHERE last_token &lt;= :incoming</code></strong>.</li>
+            <li>Verify everything with <strong>failure-injection tests</strong> (GC pause, rollback, split-brain, crash recovery!).</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="arch">
+        <h2 class="sec-h" data-toc="Architecture & API contracts"><span class="sec-num">1</span>System blueprint &amp; API contracts</h2>
+        <div class="cmp-card" style="margin-bottom:0.9rem;">
+          <svg viewBox="0 0 640 120" aria-label="Unique ID and Config Lease Service architecture">
+            <rect x="10" y="34" width="124" height="52" rx="7" fill="#e6eff1" stroke="#245d6d" stroke-width="1.6"/><text x="72" y="54" text-anchor="middle" font-size="8.2" font-weight="800" fill="#1a4c59">ID Worker Pods</text><text x="72" y="68" text-anchor="middle" font-size="6.5" fill="#245d6d">Snowflake + rollback check</text>
+            <line x1="134" y1="60" x2="174" y2="60" stroke="#a87122" stroke-width="1.8"/>
+            <rect x="174" y="24" width="144" height="72" rx="7" fill="#f7eedc" stroke="#a87122" stroke-width="1.8"/><text x="246" y="46" text-anchor="middle" font-size="8.2" font-weight="800" fill="#7a4f12">CP Lease Store</text><text x="246" y="61" text-anchor="middle" font-size="6.6" fill="#4f3915">Raft 3/5 nodes (etcd/PG)</text><text x="246" y="75" text-anchor="middle" font-size="6.5" font-weight="700" fill="#a87122">worker_id · ttl · fence_tok</text>
+            <line x1="318" y1="60" x2="360" y2="60" stroke="#2b6848" stroke-width="1.8"/>
+            <rect x="360" y="28" width="136" height="64" rx="7" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.8"/><text x="428" y="49" text-anchor="middle" font-size="8.1" font-weight="800" fill="#22593a">Config Storage DB</text><text x="428" y="64" text-anchor="middle" font-size="6.5" fill="#22593a">WHERE last_token &lt;= :in</text><text x="428" y="77" text-anchor="middle" font-size="6.3" fill="#3a6b4e">Allows retries, blocks stale!</text>
+            <line x1="496" y1="60" x2="526" y2="60" stroke="#464878" stroke-width="1.6" stroke-dasharray="3 2"/>
+            <rect x="526" y="34" width="104" height="52" rx="7" fill="#eaebf3" stroke="#464878" stroke-width="1.6"/><text x="578" y="54" text-anchor="middle" font-size="7.8" font-weight="800" fill="#464878">OTel Traces</text><text x="578" y="68" text-anchor="middle" font-size="6.4" fill="#464878">trace_id + metrics</text>
+          </svg>
+        </div>
+        <div class="tbl-wrap"><table class="ed-tbl">
+          <thead><tr><th>Endpoint</th><th>Request</th><th>Response &amp; guarantee</th></tr></thead>
+          <tbody>
+            <tr><td><code>POST /v1/leases/register</code></td><td><code>{ podId }</code></td><td><code>201 { workerId: 7, fencingToken: "42", ttlSec: 30 }</code></td></tr>
+            <tr><td><code>POST /v1/leases/renew</code></td><td><code>{ workerId: 7, fencingToken: "42" }</code></td><td><code>200 { renewDeadlineMs }</code> (or <code>409</code> if expired/reassigned!)</td></tr>
+            <tr><td><code>POST /v1/ids/next</code></td><td><em>(local fast path!)</em></td><td><code>200 { id: "1849203847192831" }</code> (<strong>JSON string!</strong>)</td></tr>
+            <tr><td><code>PUT /v1/configs/{key}</code></td><td><code>{ value, fencingToken: "42" }</code></td><td><code>200</code> if <code>last_token &lt;= 42</code>; <code>409 STALE_TOKEN</code> if older!</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section class="sec" id="sim">
+        <h2 class="sec-h" data-toc="Failure-injection simulator"><span class="sec-num">2</span>Interactive: inject real distributed faults &amp; verify safety!</h2>
+        <div class="calc-card" aria-label="Capstone lease and fencing failure-injection lab">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="cp7Fault">Inject fault scenario</label><span id="vCp7F">Normal healthy</span></div>
+              <select id="cp7Fault">
+                <option value="ok" selected>1. Normal healthy operation (lease renewed every 10s)</option>
+                <option value="gc">2. Pod X GC pause (45s) → lease expires → Pod Y takes #7!</option>
+                <option value="rollback">3. NTP clock rollback (-2,000 ms) on Pod X!</option>
+                <option value="retry">4. Current owner retries PUT config w/ SAME token 42</option>
+                <option value="partition">5. Minority partition cuts Pod X from Raft lease store</option>
+              </select>
+            </div>
+            <button type="button" class="btn-out" id="btnCp7Reset" style="align-self:flex-start;">Reset to Normal Healthy</button>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="cp7State">Healthy ✓</div><div class="calc-big-lbl" id="cp7Sub">Zero duplicate IDs · Zero stale overwrites</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="cp7Dupes">0 dupes</strong><span>Duplicate IDs emitted</span></div>
+              <div class="calc-sub"><strong id="cp7Stale">0 stale</strong><span>Zombie config overwrites</span></div>
+            </div>
+            <div class="calc-note" id="cp7Note">Lease renewed smoothly with monotonic self-fencing 5s before server expiry!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Java implementation"><span class="sec-num">3</span>Core Java implementation: register, fence &amp; rollback guard</h2>
+        <div class="code-cmp">
+          <div class="code-box good">
+            <div class="code-box-head"><span>Worker Lease + Rollback Guard</span><span>LeaseIdGenerator.java</span></div>
+            <pre>record Lease(int workerId, long token, long validUntilMono) {}
+
+public synchronized String nextId() {
+  Lease l = activeLease.get();
+  if (l == null || monoNow() &gt; l.validUntilMono())
+    throw new LeaseExpiredException("Re-register before minting!");
+  long now = clock.millis();
+  if (now &lt; lastTs) {
+    if (lastTs - now &lt;= 5) now = waitNextMs(lastTs);
+    else throw new ClockRollbackException("Rollback: " + (lastTs - now) + "ms");
+  }
+  seq = (now == lastTs) ? (seq + 1) &amp; 4095 : 0;
+  if (now == lastTs &amp;&amp; seq == 0) now = waitNextMs(lastTs + 1);
+  lastTs = now;
+  return Long.toUnsignedString(((now - EPOCH) &lt;&lt; 22) | (l.workerId() &lt;&lt; 12) | seq);
+}</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>Fenced Config Upsert (retry-safe + new keys!)</span><span>ConfigRepo.java</span></div>
+            <pre>public boolean upsertConfig(String key, String val, long token) {
+  // Handles new keys AND allows same-token retry (&lt;=); rejects &lt;!
+  int rows = jdbc.update("""
+      INSERT INTO configs (cfg_key, val, last_token)
+      VALUES (?, ?, ?)
+      ON CONFLICT (cfg_key) DO UPDATE
+        SET val = EXCLUDED.val, last_token = EXCLUDED.last_token
+        WHERE configs.last_token &lt;= EXCLUDED.last_token
+      """, key, val, token);
+  return rows == 1; // false -> return 409 STALE_TOKEN!
+}</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="mindset">
+        <h2 class="sec-h" data-toc="Think like an operator"><span class="sec-num">4</span>Test suite &amp; operator mindset</h2>
+        <div class="mindset-card">
+          <div class="mindset-head">
+            <span class="mh-dot" style="background:#9c3838"></span><span class="mh-dot" style="background:#a87122"></span><span class="mh-dot" style="background:#2b6848"></span>
+            <span class="mh-url">ci-test-suite · Chaos &amp; Concurrency Verification</span>
+          </div>
+          <div class="mindset-mock">
+            <div class="mm-box"><strong>Test 1 · Burst Dupes</strong><span>16 threads × 10K IDs → Set.size() == 160K ✓</span></div>
+            <div class="mm-box"><strong>Test 2 · Rollback</strong><span>Inject -2s clock → throws ClockRollback ✓</span></div>
+            <div class="mm-box"><strong>Test 3 · Fence Gate</strong><span>Token 41 rejected; retry 42 OK; 43 advances ✓</span></div>
+            <div class="mm-box"><strong>Test 4 · Split-Brain</strong><span>Kill 2/5 Raft nodes OK; 3/5 halts writes ✓</span></div>
+          </div>
+          <div class="q-acc">
+            <details><summary>How do you test clock rollback cleanly in JUnit without messing with your laptop's OS clock?</summary><p>Inject a <code>Clock</code> / <code>LongSupplier</code> interface! Step time forward to <code>1000</code>, call <code>nextId()</code>, step time backward to <code>998</code> (waits cleanly!) and then backward to <code>-1000</code> (assert throws <code>ClockRollbackException</code>!).</p></details>
+            <details><summary>After Pod X crashes hard, what protects Pod Y from colliding immediately upon grabbing <code>workerId = 7</code>?</summary><p>Two layers: (1) Pod X's self-fencing local monotonic deadline stops minting <strong>5s early</strong> before server expiry, AND (2) the Lease Store enforces a short <strong>grace period</strong> after expiry before assigning <code>workerId = 7</code> to Pod Y!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch full crash & recovery"><span class="sec-num">5</span>Trace crash → grace window → reassignment → zombie fenced!</h2>
+        <div id="mp7Player"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">6</span>Failure lab: 3 capstone regressions to block in CI</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · UNQUOTED JSON LONG</span><h4>Returned <code>{ "id": 1849203847192831 }</code> without quotes!</h4></div>
+            <p>Browser JS clients silently rounded the lowest digits above <code>2^53 - 1</code>.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always serialize IDs and fencing tokens as JSON strings (<code>"1849203847192831"</code>)!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · STRICT '&lt;' FENCING CHECK</span><h4>Current owner retried a timed-out config PUT and got rejected as <code>409</code>!</h4></div>
+            <p>Using <code>last_token &lt; :in</code> broke idempotent retries from the valid active lease holder.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use <strong><code>WHERE last_token &lt;= :in</code></strong> so retries of the exact same valid token pass cleanly while older tokens fail!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · REUSING WORKER ID IMMEDIATELY</span><h4>Reassigned <code>workerId = 7</code> 0 ms after expiry while old pod was still winding down!</h4></div>
+            <p>Tiny clock skew between lease server and old pod opened a narrow overlap window.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Renew early (e.g., at 1/3 TTL), self-fence locally 5s early, and wait a grace window on the server before reassigning!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Capstone Do's and Don'ts"><span class="sec-num">7</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Return 64-bit Snowflake IDs &amp; fencing tokens as <strong>JSON strings</strong>!</li>
+            <li>Enforce fencing tokens atomically at storage using <strong><code>WHERE last_token &lt;= :incoming</code></strong>!</li>
+            <li>Guard generators with both <strong>clock-rollback handling</strong> and <strong>early monotonic lease self-fencing</strong>!</li>
+            <li>Wait a grace window before reassigning an expired <code>workerId</code>!</li>
+            <li>Write deterministic CI tests with injected clocks, <code>CountDownLatch</code> bursts &amp; fault injection!</li>
+            <li>Propagate W3C <code>traceparent</code> across register/renew/config calls for instant debugging!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't hardcode <code>workerId</code> inside autoscaling container configs!</li>
+            <li>Don't skip <code>seq == 0</code> next-ms waiting when >4,096 IDs/ms hit a single worker!</li>
+            <li>Don't run a 2-node lease store expecting split-brain-free quorum failover!</li>
+            <li>Don't allow writes on a minority partition of the CP lease store!</li>
+            <li>Don't swallow <code>ClockRollbackException</code> and continue minting potentially duplicate IDs!</li>
+            <li>Don't skip considering 128-bit UUIDv7 when simple ops beat 64-bit compactness!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">8</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="done">
+        <h2 class="sec-h" data-toc="Phase 7 complete"><span class="sec-num">9</span>Phase 7 complete!</h2>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Explain in 2 sentences how your Capstone handles a <strong>simultaneous 45-second GC pause on Pod X</strong> AND a <strong>2-second backward NTP clock jump</strong> — guaranteeing 0 duplicate IDs AND 0 stale config overwrites!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Pod X stops minting IDs locally once its monotonic lease deadline expires (5s early) and throws <code>ClockRollbackException</code> on any backward jump &gt; 5 ms, while the lease store waits a grace window before reassigning <code>workerId = 7</code> to Pod Y with a higher fencing token. Any delayed config write from Pod X arrives with the older token and is atomically rejected by Postgres via <code>WHERE last_token &lt;= :incoming</code>!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html" target="_blank" rel="noopener noreferrer"><strong>Kleppmann — Distributed Locking</strong><span>Fencing tokens &amp; GC-pause safety.</span></a>
+          <a class="ref-card" href="https://raft.github.io/" target="_blank" rel="noopener noreferrer"><strong>Raft Consensus</strong><span>CP lease coordinator fundamentals.</span></a>
+          <a class="ref-card" href="https://dataintensive.net/" target="_blank" rel="noopener noreferrer"><strong>DDIA (Kleppmann)</strong><span>The complete Phase 7 textbook companion.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="7-8-bloom-filters-hyperloglog.html">← 7.8 Bloom Filters &amp; HyperLogLog</a><a class="btn-solid" href="8-1-capacity-math.html">Continue to 8.1 (Capacity math) →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const fEl = document.getElementById('cp7Fault');
+      function upd() {
+        const f = fEl.value;
+        document.getElementById('vCp7F').textContent = f === 'ok' ? 'Normal healthy' : f === 'gc' ? 'GC Pause (45s!)' : f === 'rollback' ? 'NTP Rollback -2s' : f === 'retry' ? 'Same-Token Retry' : 'Minority Partition';
+        const map = {
+          ok: ['Healthy ✓', 'Lease active · fencingToken=42', '0 dupes', '0 stale', 'Renewing every 10s with 5s early monotonic self-fence buffer!'],
+          gc: ['Contained ✓', 'Pod X self-fenced; Pod Y got #7 (token=43)', '0 dupes', '0 stale', 'GC pause expired Pod X\'s local monotonic deadline -> refused nextId()! Pod X\'s late config PUT (42 < 43) rejected by SQL!'],
+          rollback: ['Blocked Safely ✓', 'ClockRollbackException thrown!', '0 dupes', '0 stale', '2,000 ms rollback exceeds 5 ms drift tolerance -> generator refuses to mint until clock recovers or new slot assigned!'],
+          retry: ['Allowed (IDEMP) ✓', 'Same valid token 42 passed <=', '0 dupes', '0 stale', 'WHERE last_token <= 42 allows Pod X\'s legitimate retry cleanly without breaking safety!'],
+          partition: ['Minority Halted ✓', 'CP Raft store refuses lease renew on minority', '0 dupes', '0 stale', 'Pod X cannot renew -> self-fences safely once local deadline passes while majority serves cleanly!'],
+        };
+        const [st, sub, dp, sl, note] = map[f];
+        document.getElementById('cp7State').textContent = st;
+        document.getElementById('cp7Sub').textContent = sub;
+        document.getElementById('cp7Dupes').textContent = dp;
+        document.getElementById('cp7Stale').textContent = sl;
+        document.getElementById('cp7Note').textContent = note;
+      }
+      fEl.addEventListener('change', upd);
+      document.getElementById('btnCp7Reset').addEventListener('click', () => { fEl.value = 'ok'; upd(); });
+      upd();
+
+      SDEngine.createSeqPlayer('mp7Player', {
+        lanes: [
+          { icon: '🧟', name: 'Pod X', sub: 'worker=7, tok=42' },
+          { icon: '🧭', name: 'Raft Leases', sub: '3/5 quorum' },
+          { icon: '🆕', name: 'Pod Y', sub: 'Reassigned #7' },
+          { icon: '🐘', name: 'Config DB', sub: 'last_token <= in' },
+        ],
+        chapters: [
+          { label: 'Full crash + reassignment + fence', steps: [
+            { from: 0, to: 1, pill: 'Pod X freezes → TTL expires', tone: 'bad', dropAt: 0.65, states: [['GC paused!', 'bad'], ['Grace wait...', 'warn'], ['Idle', 'neutral'], ['tok = 42', 'info']], title: 'Step 1: Pod X dies/freezes; grace window elapses', body: 'Lease store waits its safety grace buffer before reassigning `workerId = 7`.', why: 'Prevents narrow skew overlap between old and new owners.', wireTitle: 'Lease', wire: 'workerId=7 expired -> grace complete -> ready' },
+            { from: 1, to: 2, pill: 'Grant worker=7, token=43 ✓', tone: 'ok', states: [['Still paused', 'bad'], ['Owner: Y (tok 43)', 'ok'], ['Minting safely!', 'ok'], ['tok = 42', 'info']], title: 'Step 2: Pod Y gets fresh token 43 and updates config', body: 'Config DB advances `last_token = 43`.', why: 'Cluster recovers automatically with zero duplicates!', wireTitle: 'PUT Config', wire: 'UPDATE configs SET last_token=43 WHERE last_token<=43 -> 1 row ✓' },
+            { from: 0, to: 3, pill: 'Zombie PUT (tok=42) → 409!', tone: 'ok', states: [['Self-fenced ✓', 'ok'], ['Owner: Y', 'ok'], ['Healthy ✓', 'ok'], ['REJECTED 42<43 ✓', 'ok']], title: 'Step 3: Zombie Pod X rejected everywhere!', body: 'Refuses `nextId()` locally AND Postgres rejects its delayed token-42 config write cleanly.', why: 'Defense-in-depth at both ID minting AND storage write!', wireTitle: 'Blocked', wire: 'PUT tok=42 -> 0 rows -> 409 STALE_TOKEN' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why does the Capstone serialize both Snowflake IDs and fencing tokens as JSON **strings**?', o: ['Shorter JSON', 'JavaScript rounds unquoted integers above `2^53 - 1`, corrupting the last digits!', 'Required by SQL', 'Faster TLS'], a: 1, ok: 'Exact! Keeps every bit intact across web/mobile clients.', no: '64-bit longs exceed JS\'s safe 53-bit integer precision.' },
+        { q: 'Why use `WHERE last_token <= :incoming` on `PUT /v1/configs/{key}`?', o: ['Rejects older zombie tokens (`<`) while allowing legitimate retries of the *same* active token (`==`)!', 'Disables locking', 'Accepts all tokens', 'Skips indexes'], a: 0, ok: 'Spot on! Exact Kleppmann-safe retry semantics.', no: 'Strict `<` would break idempotent retries from the valid owner.' },
+        { q: 'How does the Capstone test clock rollback deterministically inside JUnit?', o: ['Mutate laptop OS time', 'Inject a mock/fake `Clock` returning a smaller millisecond timestamp and assert `ClockRollbackException`!', 'Use `Thread.sleep(5000)`', 'Skip testing rollback'], a: 1, ok: 'Yes! Fast, safe, zero-flake CI unit tests.', no: 'Never alter host OS clocks in automated tests.' },
+        { q: 'Why combine early monotonic self-fencing (5s before expiry) WITH a server-side grace period before reassigning `workerId`?', o: ['Double defense against brief clock/GC overlap so two pods never emit IDs with the same `workerId`!', 'Uses less CPU', 'Avoids DNS lookups', 'Speeds compaction'], a: 0, ok: 'Exact! Eliminates narrow boundary overlap races.', no: 'Safety buffers dramatically lower stale-worker overlap risk.' },
+        { q: 'If 3 out of 5 nodes in the Raft lease store crash, what SHOULD happen to new lease registrations?', o: ['Keep issuing leases from 2 nodes', 'Safely refuse (`503`) until majority quorum (`>= 3`) returns!', 'Assign `workerId = 0` to everyone', 'Switch to random ints'], a: 1, ok: 'Spot on! CP behavior prevents two sides assigning the same `workerId`!', no: 'Minority partitions must never hand out exclusive ID slots.' },
+        { q: 'How does the `nextId()` API stay blazingly fast (~microseconds) without hitting etcd/Raft on every single ID?', o: ['Each pod holds a leased `workerId` slot and mints locally in RAM until its lease needs renewal every ~10s!', 'Caches only 1 ID', 'Skips uniqueness', 'Uses UDP broadcasts'], a: 0, ok: 'Yes! Coordination happens only on infrequent lease register/renew — NOT on the hot ID mint path!', no: 'That\'s the entire genius of Snowflake worker leases!' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

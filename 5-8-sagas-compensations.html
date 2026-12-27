@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 5.8: Distributed Sagas &amp; Compensating Actions | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="58">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>5.8 Distributed Sagas</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 5: Async &amp; Microservices</a><span>/</span><span>Lesson 5.8</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 5.8 · Phase 5 Async Systems &amp; Microservices</div>
+          <h1>Distributed Sagas &amp; compensations</h1>
+          <p class="hero-lead">Inside a single PostgreSQL database, <code>ROLLBACK</code> effortlessly undoes a failed checkout. Across <strong>three separate microservices</strong> — Order, Payment, and Inventory — each owns its own database, so there is <em>no single SQL rollback!</em> A <strong>Saga</strong> breaks the flow into local transactions paired with <strong>compensating actions</strong> (like issuing a refund) — AND introduces two tricky real-world headaches you must handle: <strong>failing refunds</strong> and <strong>other users seeing a half-finished Saga!</strong></p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 25 minutes</span>
+            <span class="meta-pill">Builds on 5.4 &amp; 5.5</span>
+            <span class="meta-pill">Microservices.io — Saga</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Compare <strong>Choreography</strong> (events) vs. <strong>Orchestration</strong> (central coordinator) Sagas.</li>
+            <li>Design <strong>compensating actions</strong> (and understand why they are <em>semantic</em> undos, not true SQL rollbacks!).</li>
+            <li>Handle the scariest edge case: <strong>what happens when the REFUND itself fails!</strong></li>
+            <li>Protect other users from seeing a <strong>half-finished Saga</strong> using pending states / semantic locks!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="sim">
+        <h2 class="sec-h" data-toc="Interactive Saga simulator"><span class="sec-num">1</span>Interactive: test happy path, stock failure &amp; REFUND failure!</h2>
+        <p>Booking a holiday manually uses the exact same idea: Book Flight → Book Hotel → Book Taxi. If the hotel is sold out, you can't press <code>Ctrl+Z</code> on the airline's database — you call to <strong>cancel the flight</strong> (a <em>compensating action</em>). Try all 3 scenarios below, <strong>including making the refund itself fail!</strong></p>
+        <div class="calc-card" aria-label="Interactive Saga and failed compensation simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="sgScenario">Saga execution outcome</label><span id="vSgSc">Happy path</span></div>
+              <select id="sgScenario">
+                <option value="ok" selected>1. Happy path (Order → Pay → Reserve Stock → Confirm)</option>
+                <option value="stock_fail">2. Step 3 fails (Out of stock!) → Refund succeeds ✓</option>
+                <option value="refund_fail">3. Step 3 fails AND Refund fails!! (Compensation failure)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="sgLock">Isolation protection for other users</label><span id="vSgLk">Semantic lock ON</span></div>
+              <select id="sgLock">
+                <option value="on" selected>ON (status = PENDING / RESERVED during Saga)</option>
+                <option value="off">OFF (shows CONFIRMED early — dirty read risk!)</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="sgState">COMPLETED ✓</div><div class="calc-big-lbl">Final Saga &amp; customer outcome</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="sgOrder">CONFIRMED</strong><span>Order DB state</span></div>
+              <div class="calc-sub"><strong id="sgPay">CHARGED</strong><span>Payment DB state</span></div>
+              <div class="calc-sub"><strong id="sgInv">RESERVED</strong><span>Inventory DB state</span></div>
+              <div class="calc-sub"><strong id="sgAlert">None</strong><span>Manual ops alert</span></div>
+            </div>
+            <div class="calc-note" id="sgNote">All 3 local DB transactions succeeded! Notice semantic lock kept other users from seeing a misleading half-finished state mid-flight.</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Compensating action</strong><p>A <em>new forward transaction</em> that semantically reverses an earlier committed step (e.g., issuing a refund, releasing held stock).</p><div class="v-ex">Users may still see both "Charged ₹2,500" and "Refunded ₹2,500"!</div></div>
+          <div class="vocab-card"><strong>Pivot transaction</strong><p>The go/no-go step inside a Saga. Everything before is compensatable; everything after is <strong>retried until it succeeds!</strong></p><div class="v-ex">Once shipped, you don't cancel — you retry notifications until done!</div></div>
+          <div class="vocab-card"><strong>Semantic lock</strong><p>Marking an in-flight row as <code>PENDING_CONFIRM</code> or <code>HOLDING</code> so other users/jobs know the Saga isn't finished yet!</p><div class="v-ex">Prevents dirty reads of half-baked orders!</div></div>
+          <div class="vocab-card"><strong>Manual reconciliation queue</strong><p>Where exhausted failed compensations (like a failed refund!) land for immediate automated retry + human ops rescue.</p><div class="v-ex">Never silently swallow a failed refund!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Choreography vs. Orchestration"><span class="sec-num">3</span>Choreography is not Orchestration</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>Choreography (event dance, no boss)</h3>
+            <svg viewBox="0 0 320 92" aria-label="Event choreography saga">
+              <rect x="10" y="30" width="76" height="32" rx="6" fill="#e6eff1" stroke="#245d6d"/><text x="48" y="49" text-anchor="middle" font-size="7.4" font-weight="800" fill="#1a4c59">Order Svc</text>
+              <line x1="86" y1="46" x2="122" y2="46" stroke="#245d6d" stroke-width="1.6"/>
+              <rect x="122" y="30" width="76" height="32" rx="6" fill="#f7eedc" stroke="#a87122"/><text x="160" y="49" text-anchor="middle" font-size="7.4" font-weight="800" fill="#7a4f12">Payment Svc</text>
+              <line x1="198" y1="46" x2="234" y2="46" stroke="#a87122" stroke-width="1.6"/>
+              <rect x="234" y="30" width="76" height="32" rx="6" fill="#e6f0ea" stroke="#2b6848"/><text x="272" y="49" text-anchor="middle" font-size="7.4" font-weight="800" fill="#22593a">Inventory</text>
+              <text x="160" y="82" text-anchor="middle" font-size="6.6" fill="#626872">Each listens to Kafka events &amp; emits the next event!</text>
+            </svg>
+            <p><strong>Decoupled &amp; simple for 2–3 steps!</strong> Gets super hard to trace ("who starts refunds?") once flows reach 6+ services.</p>
+          </div>
+          <div class="cmp-card"><h3>Orchestration (central coordinator)</h3>
+            <svg viewBox="0 0 320 92" aria-label="Orchestrated saga coordinator">
+              <rect x="104" y="8" width="112" height="28" rx="6" fill="#161d26"/><text x="160" y="25" text-anchor="middle" font-size="7.4" font-weight="800" fill="#eef2f6">Order Saga Orchestrator</text>
+              <line x1="130" y1="36" x2="54" y2="56" stroke="#245d6d" stroke-width="1.5"/>
+              <line x1="160" y1="36" x2="160" y2="56" stroke="#a87122" stroke-width="1.5"/>
+              <line x1="190" y1="36" x2="266" y2="56" stroke="#2b6848" stroke-width="1.5"/>
+              <rect x="14" y="56" width="80" height="26" rx="5" fill="#e6eff1" stroke="#245d6d"/><text x="54" y="72" text-anchor="middle" font-size="7.1" font-weight="700" fill="#1a4c59">1. Create Order</text>
+              <rect x="120" y="56" width="80" height="26" rx="5" fill="#f7eedc" stroke="#a87122"/><text x="160" y="72" text-anchor="middle" font-size="7.1" font-weight="700" fill="#7a4f12">2. Charge Card</text>
+              <rect x="226" y="56" width="80" height="26" rx="5" fill="#e6f0ea" stroke="#2b6848"/><text x="266" y="72" text-anchor="middle" font-size="7.1" font-weight="700" fill="#22593a">3. Reserve Stock</text>
+            </svg>
+            <p><strong>Crystal-clear state machine!</strong> One durable place tracks step progress, retries, timeouts, and compensation order (e.g., Temporal / DB table).</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="isolation">
+        <h2 class="sec-h" data-toc="Half-finished Sagas (dirty reads)"><span class="sec-num">4</span>The hidden Saga gap: other users seeing a half-finished Saga!</h2>
+        <p>Traditional ACID gives you <strong>I (Isolation)</strong> — nobody sees an uncommitted transaction halfway done. Sagas <strong>do NOT have isolation!</strong> Right after Step 2 commits ("Card charged!"), <em>before</em> Step 3 checks stock, another request — like Priya opening "My Orders" or an Admin revenue dashboard — can see that half-finished order!</p>
+        <div class="callout"><strong class="cl">4 practical countermeasures to hide half-finished Sagas</strong>
+          <ul style="margin:0.4rem 0 0 1.2rem;">
+            <li><strong>Semantic lock:</strong> Set explicit intermediate statuses (<code>PENDING_PAYMENT</code>, <code>VERIFYING_STOCK</code>) — UI shows "Confirming your order…" instead of "Confirmed!"</li>
+            <li><strong>Order actions safely (commutativity):</strong> Reserve stock <em>before</em> charging the card whenever possible — releasing stock is instant and invisible, whereas refunding a credit card costs fees and confuses users!</li>
+            <li><strong>Pessimistic view:</strong> Exclude <code>PENDING_*</code> orders from financial revenue reports until state reaches <code>CONFIRMED</code>!</li>
+            <li><strong>Reread value:</strong> Re-check version/status right before acting on any record touched by a concurrent Saga.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch Saga & failed refund"><span class="sec-num">5</span>Watch a Saga compensate — and rescue a FAILED refund!</h2>
+        <div id="sgPlayer"></div>
+        <div class="code-cmp" style="margin-top:1.1rem;">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Lies &amp; loses customer refund!</span><span>BadSaga.java</span></div>
+            <pre>if (!inventory.reserve(order)) {
+  try { payments.refund(order.chargeId()); }
+  catch (Exception e) { log.warn("refund err", e); }
+  order.setStatus(CANCELLED); // ← Priya NEVER refunded!
+}</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ Durable REFUND_PENDING + idempotent retry!</span><span>SafeSaga.java</span></div>
+            <pre>if (!inventory.reserve(order)) {
+  // Atomic state + Outbox task carrying deterministic key!
+  order.setStatus(REFUND_PENDING);
+  outbox.enqueue("REFUND", order.id(), "refund:" + order.id());
+  // Only mark CANCELLED after Payment confirms refund!
+}</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">6</span>Failure lab: 3 Saga disasters</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · NON-IDEMPOTENT REFUND</span><h4>Refund retry timed out — customer refunded ₹5,000 for a ₹2,500 order!</h4></div>
+            <p>Compensating actions MUST be retried until they succeed — without idempotency keys, retries double-refund!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Every compensating action must carry a deterministic idempotency key like <code>refund:order-91</code> (Lesson 5.4) so infinite retries are 100% safe!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · CHARGING BEFORE RESERVING</span><h4>Sold-out flash sale item triggers 20,000 instant credit card refunds!</h4></div>
+            <p>Payment fees, 3–5 day bank settlement delays, and angry users flood support!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Run the cheapest, easiest-to-undo step first: <strong>reserve inventory (TTL 5 min) → charge card → confirm reservation!</strong></p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · FORGETTING COMPENSATION FAILURE</span><h4><code>refund()</code> threw <code>503</code> → catch block logged a warning and marked order <code>CANCELLED</code>!</h4></div>
+            <p>Order says "Cancelled", yet Priya's bank still kept her ₹2,500 forever!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Mark order <code>REFUND_PENDING</code> (never <code>CANCELLED</code> until refund confirms!), retry with full jitter, and page Ops via DLQ/reconciliation if retries exhaust!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">7</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Reserve inventory <strong>before</strong> charging the card whenever possible.</li>
+            <li>Make every Saga step <strong>and</strong> every compensating action <strong>strictly idempotent</strong>!</li>
+            <li>Use explicit <strong>semantic lock states</strong> (<code>PENDING</code>, <code>REFUND_PENDING</code>, <code>CONFIRMED</code>) so half-finished Sagas never mislead users or reports.</li>
+            <li>Prefer <strong>Orchestration</strong> once a workflow grows past 3 services or branches.</li>
+            <li>Retry failed compensations persistently — and escalate unresolvable failures to a <strong>reconciliation / Ops queue</strong>!</li>
+            <li>Persist Saga state durably (DB table / workflow engine) so orchestrator crashes resume cleanly.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't pretend a Saga gives full SQL-style Isolation — design around visible intermediate states!</li>
+            <li>Don't mark an order <code>CANCELLED</code> / <code>REFUNDED</code> until the refund actually confirms!</li>
+            <li>Don't use 2-Phase Commit (2PC) across external HTTP payment gateways or internet microservices.</li>
+            <li>Don't hide compensating steps in silent catch blocks with zero alerts!</li>
+            <li>Don't split a workflow into a Saga if it fits cleanly inside <strong>one modular-monolith PostgreSQL transaction</strong>!</li>
+            <li>Don't forget deadlines on reserved stock (release automatically after 5–10 min if payment never completes!).</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">8</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">9</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>A <strong>Saga</strong> trades cross-service SQL locks for local commits + <strong>idempotent compensating actions</strong>!</li>
+          <li><strong>No Isolation:</strong> prevent dirty reads with <strong>semantic lock states</strong> (<code>PENDING_CONFIRM</code>) and keep pending rows out of revenue totals.</li>
+          <li><strong>Always reserve stock before charging</strong> whenever possible — releasing stock beats refunding cards!</li>
+          <li>If a <strong>refund fails</strong>, keep state <code>REFUND_PENDING</code>, retry persistently with an idempotency key, and escalate to Ops if exhausted!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Priya books a flight (<code>₹6,000</code>), hotel (<code>₹4,000</code>), and airport cab (<code>₹800</code>) across 3 independent partner APIs. The cab booking fails after the flight &amp; hotel already confirmed. Should the Orchestrator cancel the flight immediately, or retry the cab first? What if Priya opens "My Trips" right in the middle?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><strong>Retry cab first!</strong> Canceling a ₹6,000 flight incurs airline penalty fees over an ₹800 cab — a classic pivot/retryable choice (find another cab provider or let Priya pay separately!). While in flight, keep the trip status in a <strong>semantic lock</strong> (<code>BOOKING_IN_PROGRESS</code> / <code>ACTION_NEEDED</code>) so she never sees a premature "All Confirmed" banner!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://microservices.io/patterns/data/saga.html" target="_blank" rel="noopener noreferrer"><strong>Microservices.io — Saga Pattern</strong><span>Choreography, Orchestration, compensations &amp; isolation countermeasures.</span></a>
+          <a class="ref-card" href="https://dataintensive.net/" target="_blank" rel="noopener noreferrer"><strong>Designing Data-Intensive Applications</strong><span>Chapter 7 &amp; 9 — why 2PC hurts availability &amp; distributed consensus context.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="5-7-circuit-breakers-bulkheads.html">← 5.7 Circuit breakers &amp; shedding</a><a class="btn-solid" href="5-mp-order-pipeline.html">Mini project: Order pipeline →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const sEl = document.getElementById('sgScenario'), lEl = document.getElementById('sgLock');
+      function upd() {
+        const sc = sEl.value, lk = lEl.value === 'on';
+        document.getElementById('vSgSc').textContent = sc === 'ok' ? 'Happy path' : sc === 'stock_fail' ? 'Stock fail + refund' : 'REFUND FAILS!!';
+        document.getElementById('vSgLk').textContent = lk ? 'Semantic lock ON' : 'OFF (dirty read!)';
+
+        if (sc === 'ok') {
+          document.getElementById('sgState').textContent = 'COMPLETED ✓';
+          document.getElementById('sgOrder').textContent = 'CONFIRMED';
+          document.getElementById('sgPay').textContent = 'CHARGED';
+          document.getElementById('sgInv').textContent = 'RESERVED';
+          document.getElementById('sgAlert').textContent = 'None';
+          document.getElementById('sgNote').textContent = lk
+            ? 'Clean! Intermediate steps stayed PENDING_CONFIRM so other users & revenue reports never saw a half-finished order.'
+            : 'Lucky this time — happy path finished, though dashboards briefly counted the unconfirmed order mid-flight!';
+        } else if (sc === 'stock_fail') {
+          document.getElementById('sgState').textContent = 'COMPENSATED ✓';
+          document.getElementById('sgOrder').textContent = 'CANCELLED';
+          document.getElementById('sgPay').textContent = 'REFUNDED ✓';
+          document.getElementById('sgInv').textContent = 'OUT OF STOCK';
+          document.getElementById('sgAlert').textContent = 'Low (info)';
+          document.getElementById('sgNote').textContent = lk
+            ? 'Step 3 failed → Saga safely fired idempotent refund (refund:order-91) → customer got money back & saw "Out of stock" cleanly!'
+            : 'DIRTY READ WARNING: Without semantic lock, Priya briefly saw "Order CONFIRMED!" before it suddenly flipped to "Cancelled & Refunded"!';
+        } else {
+          document.getElementById('sgState').textContent = 'OPS RESCUE ⚠️';
+          document.getElementById('sgOrder').textContent = 'REFUND_PENDING';
+          document.getElementById('sgPay').textContent = 'STILL CHARGED!';
+          document.getElementById('sgInv').textContent = 'OUT OF STOCK';
+          document.getElementById('sgAlert').textContent = 'PAGE ON-CALL!';
+          document.getElementById('sgNote').textContent =
+            'CRITICAL: Compensation (refund) failed! Saga does NOT lie and mark CANCELLED — it stays REFUND_PENDING, retries with idempotency key refund:order-91, and pages Ops via DLQ/reconciliation so the customer\'s money is NEVER forgotten!';
+        }
+      }
+      [sEl, lEl].forEach(el => el.addEventListener('change', upd)); upd();
+
+      SDEngine.createSeqPlayer('sgPlayer', {
+        lanes: [
+          { icon: '🧭', name: 'Orchestrator', sub: 'Saga state' },
+          { icon: '💳', name: 'Payment Svc', sub: 'Idempotent' },
+          { icon: '📦', name: 'Inventory', sub: 'Stock DB' },
+          { icon: '🚨', name: 'Ops / DLQ', sub: 'Reconciliation' },
+        ],
+        chapters: [
+          { label: 'Stock fails → Refund FAILS → Rescue!', steps: [
+            { from: 0, to: 1, pill: 'Charge ₹2,500 (ok)', tone: 'ok', states: [['PENDING_CONFIRM', 'info'], ['CHARGED ✓', 'ok'], ['Idle', 'neutral'], ['Clear (0)', 'ok']], title: 'Step 1: Order stays PENDING_CONFIRM (semantic lock!)', body: 'Card charged cleanly, yet Order is NOT shown as Confirmed yet.', why: 'Prevents other users from seeing a half-finished order!', wireTitle: 'Saga log', wire: 'order=91 · state=PAYMENT_CAPTURED · visible="Confirming..."' },
+            { from: 0, to: 2, pill: 'Reserve SKU-42 → FAIL!', tone: 'bad', states: [['COMPENSATING', 'warn'], ['CHARGED', 'warn'], ['0 stock! ✕', 'bad'], ['Clear (0)', 'ok']], title: 'Step 2: Inventory out of stock!', body: 'Cannot roll back Payment DB — Orchestrator triggers compensating refund!', why: 'Compensating action is a NEW forward API call.', wireTitle: 'Decision', wire: 'Step 3 failed -> run compensate(refund, key="refund:91")' },
+            { from: 0, to: 1, pill: 'Refund (key=refund:91) → 503!', tone: 'bad', dropAt: 0.72, states: [['REFUND_PENDING!', 'bad'], ['Gateway DOWN ✕', 'bad'], ['0 stock', 'neutral'], ['Clear (0)', 'ok']], title: 'Step 3: The refund ITSELF fails (503)!', body: 'Do NOT mark order CANCELLED and swallow the error — money is still held!', why: 'Keep explicit `REFUND_PENDING` state and retry with the exact same idempotency key!', wireTitle: 'Retry exhausted', wire: 'refund:91 failed 5/5 -> status=REFUND_PENDING' },
+            { from: 0, to: 3, pill: 'Escalate + keep retrying!', tone: 'warn', states: [['REFUND_PENDING', 'warn'], ['Retrying w/ key', 'info'], ['0 stock', 'neutral'], ['ALERT! Ops ticket', 'bad']], title: 'Step 4: Paged Ops + DLQ ensures zero lost refunds', body: 'Background reconciliation retries `refund:91` safely once Payment recovers — or finance resolves manually.', why: 'Every customer gets their money back 100% of the time!', wireTitle: 'Ops alert', wire: 'Reconciliation #91: REFUND_PENDING · amount=2500 · key=refund:91' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why must a Saga use "compensating actions" instead of a simple SQL `ROLLBACK`?', o: ['SQL forbids ROLLBACK', 'Each microservice owns its own independent database and earlier local commits have already finished!', 'Kafka deletes logs', 'Java lacks try/catch'], a: 1, ok: 'Exact! Once Service B commits, only a new forward action (like a refund) can undo it semantically.', no: 'There is no shared lock/transaction spanning separate service databases.' },
+        { q: 'What problem does a **semantic lock** (`PENDING_CONFIRM` status) solve inside a Saga?', o: ['TLS encryption', 'Stops other users & dashboards from seeing a misleading half-finished Saga as "Confirmed"!', 'B-Tree speed', 'DNS caching'], a: 1, ok: 'Spot on! Sagas lack ACID Isolation — explicit pending states protect UX and reporting.', no: 'Other readers can observe already-committed intermediate Saga steps.' },
+        { q: 'What should an Orchestrator do if the compensating `refund()` call ALSO fails with `503`?', o: ['Mark the order `CANCELLED` anyway', 'Keep state `REFUND_PENDING`, keep retrying persistently with an idempotency key, and escalate to Ops/DLQ if retries exhaust!', 'Delete the order row', 'Ignore the exception'], a: 1, ok: 'Yes! Never pretend a customer was refunded when their card is still charged!', no: 'Failed compensations require durable tracking, idempotent retries, and Ops alerting.' },
+        { q: 'Why is "Reserve Stock → Charge Card → Confirm" usually better than "Charge Card → Reserve Stock"?', o: ['Uses less RAM', 'Releasing an inventory hold is instant & invisible, whereas refunding cards incurs fees, delays & unhappy customers!', 'Skips idempotency', 'Removes Kafka'], a: 1, ok: 'Exact! Put the cheapest, most easily reversible step before the painful step!', no: 'Order Saga steps to minimize painful customer-visible compensations.' },
+        { q: 'Why MUST every compensating action (`refund`, `releaseStock`) be strictly idempotent?', o: ['To compress JSON', 'Because compensations are retried until they succeed — without an idempotency key, a retry double-refunds the user!', 'To speed DNS', 'To enable HTTP/3'], a: 1, ok: 'Spot on! Retry safety is mandatory for backward recovery.', no: 'Use deterministic keys like `refund:order-91` on every compensating call.' },
+        { q: 'When is **Orchestration** generally preferred over pure event **Choreography**?', o: ['For 1 tiny webhook', 'When a Saga spans 4+ services, branches, timeouts, and needs one crystal-clear place to inspect progress & recovery!', 'When you have zero databases', 'Never'], a: 1, ok: 'Yes! A single orchestrator state machine avoids spaghetti event debugging.', no: 'Choreography shines for 2–3 simple steps; orchestration scales cleanly to complex flows.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

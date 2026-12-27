@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 6.6: LLD — Elevator Dispatch System | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="66">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>6.6 LLD: Elevator System</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 6: LLD &amp; Concurrency</a><span>/</span><span>Lesson 6.6</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 6.6 · Phase 6 LLD Mastery in Java</div>
+          <h1>LLD: Elevator Dispatch System</h1>
+          <p class="hero-lead">If a 20-floor office elevator served buttons in naive <strong>FIFO</strong> order (floor 2 → 19 → 3 → 18 → 4), riders would bounce up and down forever burning electricity and tempers! Design a clean, extensible elevator controller using the <strong>Strategy pattern</strong>, <strong><code>LOOK</code> scheduling</strong> with dual <code>TreeSet</code> queues, and explicit <strong><code>MAINTENANCE</code> / overload states</strong>.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 22 minutes</span>
+            <span class="meta-pill">Builds on 2.8, 2.9 &amp; 6.2</span>
+            <span class="meta-pill">LOOK Algorithm + Strategy</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Model <strong><code>HallRequest</code></strong> (up/down) vs. <strong><code>CarRequest</code></strong> (destination floor inside car) cleanly.</li>
+            <li>Compare naive <strong>FIFO</strong> vs. <strong><code>SCAN</code></strong> vs. <strong><code>LOOK</code></strong> scheduling (and why <code>LOOK</code> beats <code>SCAN</code>!).</li>
+            <li>Maintain separate sorted <strong><code>upStops</code> / <code>downStops</code> <code>TreeSet</code>s</strong> so direction reverses only when exhausted!</li>
+            <li>Guard <strong><code>MAINTENANCE</code></strong> and <strong>weight-limit overload</strong> inside your <code>DispatchStrategy</code>!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="sim">
+        <h2 class="sec-h" data-toc="Live LOOK vs. FIFO simulator"><span class="sec-num">1</span>Interactive: compare total floors traveled — FIFO vs. LOOK!</h2>
+        <p>Start at <strong>Floor 5</strong> with pending requests at floors <code>[12, 2, 9, 15, 4]</code>. Switch between naive FIFO and <strong>LOOK</strong> scheduling below to see how much wasted vertical travel disappears immediately:</p>
+        <div class="calc-card" aria-label="Elevator LOOK vs FIFO scheduling simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="elAlgo">Scheduling algorithm</label><span id="vElAl">LOOK (smart sweep!)</span></div>
+              <select id="elAlgo">
+                <option value="fifo">Naive FIFO (bounce wildly: 5 → 12 → 2 → 9 → 15 → 4)</option>
+                <option value="look" selected>LOOK (sweep UP then DOWN: 5 → 9 → 12 → 15 → 4 → 2)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="elCars">Healthy elevators available</label><span id="vElCars">3 cars</span></div>
+              <input type="range" id="elCars" min="1" max="5" value="3">
+            </div>
+            <div><div class="calc-row-top"><label for="elMaint">Car B status</label><span id="vElMt">In Service</span></div>
+              <select id="elMaint">
+                <option value="ok" selected>In Service (all cars eligible)</option>
+                <option value="maint">MAINTENANCE (dispatcher skips Car B!)</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="elDist">23 floors</div><div class="calc-big-lbl">Total floors traveled by Car</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="elSeq">9→12→15→4→2</strong><span>Stop order</span></div>
+              <div class="calc-sub"><strong id="elPool">3 eligible</strong><span>Cars accepting calls</span></div>
+            </div>
+            <div class="calc-note" id="elNote">LOOK sweeps up to 15 (highest actual stop — does NOT waste travel to empty floor 20!), then smoothly reverses down to 4 and 2!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong><code>HallRequest</code> vs. <code>CarRequest</code></strong><p><em>Hall:</em> floor + direction (UP/DOWN) pressed in the lobby — dispatched to the best car. <em>Car:</em> destination floor pressed inside a specific car.</p><div class="v-ex">Separate types prevent muddying dispatcher vs. car logic!</div></div>
+          <div class="vocab-card"><strong><code>LOOK</code> algorithm</strong><p>Moves in one direction serving every stop along the way, then reverses at the <em>highest requested floor</em> (not the top roof!).</p><div class="v-ex">More efficient than classic <code>SCAN</code> on quiet top floors!</div></div>
+          <div class="vocab-card"><strong>Dual <code>TreeSet</code> queues</strong><p><code>upStops</code> (ascending) and <code>downStops</code> (descending) auto-deduplicate repeated button presses in O(log F)!</p><div class="v-ex">Pressing Floor 9 ten times still stops only ONCE!</div></div>
+          <div class="vocab-card"><strong><code>DispatchStrategy</code></strong><p>Pluggable interface choosing which elevator wins a <code>HallRequest</code> (nearest idle/same-direction car, skipping <code>MAINTENANCE</code>/full!).</p><div class="v-ex">Swap morning-rush vs. off-peak strategies with zero edits!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Java LOOK queue logic"><span class="sec-num">3</span>Class design (UML) &amp; dual-<code>TreeSet</code> LOOK car</h2>
+        <div class="cmp-card" style="margin-bottom:0.9rem;">
+          <svg viewBox="0 0 600 100" aria-label="Elevator system UML diagram">
+            <rect x="14" y="14" width="150" height="40" rx="6" fill="#161d26"/><text x="89" y="31" text-anchor="middle" font-size="7.4" font-weight="800" fill="#eef2f6">ElevatorController</text><text x="89" y="45" text-anchor="middle" font-size="6.3" fill="#b7c4d1">submit(HallRequest)</text>
+            <line x1="164" y1="34" x2="210" y2="34" stroke="#245d6d" stroke-width="1.5"/>
+            <rect x="210" y="14" width="176" height="40" rx="6" fill="#e6eff1" stroke="#245d6d" stroke-width="1.5"/><text x="298" y="29" text-anchor="middle" font-size="6.8" fill="#245d6d">&laquo;interface&raquo; DispatchStrategy</text><text x="298" y="43" text-anchor="middle" font-size="7.2" font-weight="800" fill="#1c2128">+ select(cars, req)</text>
+            <line x1="386" y1="34" x2="424" y2="34" stroke="#2b6848" stroke-width="1.5"/>
+            <rect x="424" y="10" width="162" height="50" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="505" y="27" text-anchor="middle" font-size="7.5" font-weight="800" fill="#22593a">ElevatorCar</text><text x="505" y="40" text-anchor="middle" font-size="6.3" fill="#22593a">upStops / downStops TreeSets</text><text x="505" y="52" text-anchor="middle" font-size="6.1" fill="#22593a">state · floor · weightKg</text>
+            <rect x="210" y="66" width="176" height="24" rx="5" fill="#f7eedc" stroke="#a87122"/><text x="298" y="81" text-anchor="middle" font-size="6.9" font-weight="700" fill="#7a4f12">NearestCarStrategy (skips MAINT!)</text>
+          </svg>
+        </div>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Bounces wildly &amp; duplicates stops!</span><span>BadElevator.java</span></div>
+            <pre>Queue&lt;Integer&gt; q = new LinkedList&lt;&gt;();
+// Pressing 9 five times inserts 5 copies!
+// Goes 5 → 12 → 2 → 9 → 15 → 4 (48 floors wasted!)</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ Clean LOOK direction-safe queues!</span><span>ElevatorCar.java</span></div>
+            <pre>private final TreeSet&lt;Integer&gt; upStops   = new TreeSet&lt;&gt;();
+private final TreeSet&lt;Integer&gt; downStops = new TreeSet&lt;&gt;(reverseOrder());
+
+synchronized Integer nextStop() {
+  if (dir == UP) {
+    if (!upStops.isEmpty())   return upStops.pollFirst();
+    if (!downStops.isEmpty()) { dir = DOWN; return downStops.pollFirst(); }
+  } else {
+    if (!downStops.isEmpty()) return downStops.pollFirst();
+    if (!upStops.isEmpty())   { dir = UP; return upStops.pollFirst(); }
+  }
+  dir = IDLE; return null;
+}</pre>
+          </div>
+        </div>
+        <div class="callout"><strong class="cl">Subtle bug to catch · Don't put floor 3 into <code>upStops</code> when currently at floor 7!</strong>If the car is moving <code>UP</code> at floor 7 and someone inside presses floor <code>3</code>, it MUST go into <strong><code>downStops</code></strong> (for the return sweep) — otherwise <code>upStops.pollFirst()</code> immediately yanks the car backward! Always route relative to <code>currentFloor</code>!</div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch smart dispatch"><span class="sec-num">4</span>Watch <code>NearestCarStrategy</code> route around <code>MAINTENANCE</code></h2>
+        <div id="elPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 elevator LLD mistakes</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · OVERLOADED CAR STOPPING</span><h4>Full elevator (800/800 kg) still assigned to new lobby hall requests!</h4></div>
+            <p>Doors open at every floor even though zero passengers can board, stalling everyone.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Expose <code>isOverloaded()</code> / <code>canAcceptHallCall()</code> on each car so <code>DispatchStrategy</code> skips full cars and routes hall calls to another healthy elevator!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · STARVING TOP/BOTTOM FLOORS</span><h4>Continuous requests between floors 4–8 keep Car A trapped forever!</h4></div>
+            <p>Strict nearest-car assignment ignores a rider waiting 3 minutes on floor 19.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Factor <strong>wait-time aging</strong> into the dispatcher score (or reserve idle zone zoning) so waiting riders never starve!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · IGNORING MAINTENANCE</span><h4>Floor 5 call assigned to Car B — which is locked in <code>MAINTENANCE</code>!</h4></div>
+            <p>Riders stand forever waiting for a stopped elevator.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Filter <code>state != MAINTENANCE</code> inside the dispatcher AND drain/reassign any pending hall calls whenever a car enters maintenance!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Separate <strong><code>HallRequest</code></strong> (lobby) from <strong><code>CarRequest</code></strong> (inside elevator).</li>
+            <li>Use <strong><code>TreeSet</code></strong> for <code>upStops</code> / <code>downStops</code> — automatic sorting AND deduplication!</li>
+            <li>Route new stops relative to <code>currentFloor</code> (below → <code>downStops</code>; above → <code>upStops</code>).</li>
+            <li>Keep car selection pluggable via <strong><code>DispatchStrategy</code></strong>.</li>
+            <li>Skip cars in <code>MAINTENANCE</code>, <code>EMERGENCY</code>, or at max weight capacity.</li>
+            <li>Synchronize access to a car's stop sets (multiple buttons + dispatcher touch them concurrently!).</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't use naive FIFO queues for physical elevator sweeps.</li>
+            <li>Don't forget direction check: a car moving UP at floor 8 shouldn't claim a floor-3 hall call as "nearest"!</li>
+            <li>Don't send cars all the way to empty roof floor 20 (prefer <code>LOOK</code> over blind <code>SCAN</code>!).</li>
+            <li>Don't mix UI/button rendering code inside the scheduling controller class.</li>
+            <li>Don't forget emergency stop + weight sensor safety overrides!</li>
+            <li>Don't leave orphaned hall requests stuck on a car that just entered maintenance!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong><code>LOOK</code></strong> sweeps strictly between the lowest and highest <em>actual</em> requested floors — far better than FIFO or blind <code>SCAN</code>!</li>
+          <li>Separate <strong><code>upStops</code> and <code>downStops</code> <code>TreeSet</code>s</strong> sort and deduplicate automatically.</li>
+          <li>Always check <strong>direction, capacity/weight, and <code>MAINTENANCE</code></strong> inside <code>DispatchStrategy</code>.</li>
+          <li>Route new stops relative to <code>currentFloor</code> so a car never reverses abruptly mid-sweep!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Car A is at Floor 6 moving <strong>UP</strong> toward Floor 14. Car B is <strong>IDLE</strong> at Floor 2. Someone at Floor 4 presses <strong>UP</strong>. Which car should <code>NearestCarStrategy</code> pick, and why?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Pick <strong>Car B (IDLE at Floor 2, distance 2!)</strong>. Even though Car A is physically closer (distance 2), Car A already passed Floor 4 moving UP — it would have to finish sweeping to 14 and reverse all the way back down to 4 (~18 floors total!). Always include <em>direction penalty</em> in elevator distance scoring!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://refactoring.guru/design-patterns/strategy/java" target="_blank" rel="noopener noreferrer"><strong>Refactoring.Guru — Strategy (Java)</strong><span>Pluggable elevator dispatch strategies cleanly separated from car state.</span></a>
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 — Concurrency &amp; Locks</strong><span>Thread-safe stop queues updated by hall &amp; car buttons.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="6-5-lld-lru-cache-java.html">← 6.5 LLD: LRU Cache</a><a class="btn-solid" href="6-7-lld-movie-booking-bookmyshow.html">6.7 LLD: Movie Booking →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const aEl = document.getElementById('elAlgo'), cEl = document.getElementById('elCars'), mEl = document.getElementById('elMaint');
+      function upd() {
+        const algo = aEl.value, cars = +cEl.value, maint = mEl.value === 'maint';
+        const eligible = Math.max(1, maint && cars > 1 ? cars - 1 : cars);
+        document.getElementById('vElAl').textContent = algo === 'fifo' ? 'FIFO (naive)' : 'LOOK (smart sweep)';
+        document.getElementById('vElCars').textContent = `${cars} car${cars > 1 ? 's' : ''}`;
+        document.getElementById('vElMt').textContent = maint ? 'MAINTENANCE' : 'In Service';
+        document.getElementById('elPool').textContent = `${eligible} eligible`;
+        if (algo === 'fifo') {
+          // 5 -> 12 (7) -> 2 (10) -> 9 (7) -> 15 (6) -> 4 (11) = 41 floors!
+          document.getElementById('elDist').textContent = '41 floors!';
+          document.getElementById('elSeq').textContent = '12→2→9→15→4';
+          document.getElementById('elNote').textContent = 'Naive FIFO zigzags wildly: |12-5|+|2-12|+|9-2|+|15-9|+|4-15| = 41 floors! Nearly double LOOK.';
+        } else {
+          // 5 -> 9 (4) -> 12 (3) -> 15 (3) -> 4 (11) -> 2 (2) = 23 floors!
+          document.getElementById('elDist').textContent = '23 floors ✓';
+          document.getElementById('elSeq').textContent = '9→12→15→4→2';
+          document.getElementById('elNote').textContent = `LOOK travels just 23 floors (saves 44% vs FIFO!) — and dispatcher routes around ${maint ? 'Car B (MAINTENANCE) using ' : ''}${eligible} eligible car(s)!`;
+        }
+      }
+      [aEl, cEl, mEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createSeqPlayer('elPlayer', {
+        lanes: [
+          { icon: '🛎️', name: 'Lobby Fl 4', sub: 'HallRequest UP' },
+          { icon: '🧠', name: 'Dispatcher', sub: 'NearestCar' },
+          { icon: '🛗', name: 'Car B (Fl 4)', sub: 'MAINTENANCE' },
+          { icon: '🛗', name: 'Car C (Fl 2)', sub: 'IDLE ✓' },
+        ],
+        chapters: [
+          { label: 'Skip MAINTENANCE → assign Car C', steps: [
+            { from: 0, to: 1, pill: 'HallCall(floor=4, UP)', tone: 'info', states: [['Waiting', 'info'], ['Scoring cars', 'info'], ['MAINTENANCE ✕', 'bad'], ['IDLE @ Fl 2', 'ok']], title: 'Step 1: Lobby submits typed HallRequest', body: 'Dispatcher inspects all cars and filters out ineligible ones (`MAINTENANCE` / overloaded).', why: 'Never strand riders waiting on an out-of-service car!', wireTitle: 'Score', wire: 'Car B: SKIP (MAINTENANCE) · Car C: IDLE dist=2 ✓' },
+            { from: 1, to: 3, pill: 'assign(floor=4)', tone: 'ok', states: [['Car C coming!', 'ok'], ['Dispatched ✓', 'ok'], ['Skipped ✕', 'bad'], ['Moving UP → 4', 'ok']], title: 'Step 2: Car C adds Floor 4 to upStops TreeSet', body: 'Deduplicates automatically if someone presses the button 8 more times!', why: 'Clean separation of lobby dispatch vs. car motion.', wireTitle: 'TreeSet', wire: 'Car C.upStops.add(4) -> [4]' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why does the `LOOK` elevator algorithm beat naive `SCAN`?', o: ['It skips odd floors', '`LOOK` reverses at the highest *requested* floor instead of traveling all the way to an empty top roof!', 'It ignores weight limits', 'It uses FIFO'], a: 1, ok: 'Exact! Saves pointless trips to unrequested top/bottom floors.', no: '`LOOK` looks ahead to see if any requests remain before reversing.' },
+        { q: 'Why use two `TreeSet<Integer>` queues (`upStops`, `downStops`) inside each elevator car?', o: ['To compress JSON', 'They keep stops sorted in sweep order AND automatically deduplicate repeated button presses in O(log F)!', 'To disable locking', 'Because arrays cannot hold ints'], a: 1, ok: 'Spot on! Pressing Floor 10 five times still schedules only one clean stop.', no: '`TreeSet` gives both order and uniqueness cleanly.' },
+        { q: 'Car A is moving UP at Floor 7 and a rider inside presses Floor 3. Where MUST Floor 3 be inserted?', o: ['Inside `upStops`', 'Delete it', 'Inside `downStops` (so the car finishes UP before reversing cleanly down to 3!)', 'Inside a global FIFO queue'], a: 2, ok: 'Yes! Always route relative to `currentFloor` so the car never yanks backward mid-sweep.', no: 'Adding a lower floor to `upStops` breaks sweep direction!' },
+        { q: 'Car A is at Floor 6 moving UP toward 14. Car B is IDLE at Floor 2. Who should take a Floor-4 UP call?', o: ['Car B (IDLE at Floor 2 — Car A already passed Floor 4 going UP!)', 'Car A always', 'Neither', 'Random car'], a: 0, ok: 'Exact! Physical distance alone ignores direction penalties.', no: 'Car A would have to travel to 14 and return all the way down to 4.' },
+        { q: 'What happens if an elevator enters `MAINTENANCE` while holding 3 pending `HallRequest`s?', o: ['Nothing — riders figure it out', 'The dispatcher must reassign those 3 unserved lobby calls to healthy cars immediately!', 'Lock the entire building', 'Throw `OutOfMemoryError`'], a: 1, ok: 'Spot on! Never strand already-accepted lobby calls on a disabled car.', no: 'Drain & re-dispatch pending hall calls whenever a car goes offline.' },
+        { q: 'Why separate `HallRequest` from `CarRequest` in your class model?', o: ['Because lobby buttons need a direction (UP/DOWN) & dispatch strategy, while inside-car buttons already belong to 1 specific car!', 'Java forbids one class', 'For faster HTTP', 'To use `volatile`'], a: 0, ok: 'Yes! Clean SRP domain modeling right from Phase 2.', no: 'They carry different data and route through different responsibilities.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

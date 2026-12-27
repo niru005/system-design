@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 6.4: LLD — Thread-Safe Rate Limiter in Java | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="64">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>6.4 LLD: Rate Limiter (Java)</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 6: LLD &amp; Concurrency</a><span>/</span><span>Lesson 6.4</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 6.4 · Phase 6 LLD Mastery in Java</div>
+          <h1>LLD: Thread-safe Rate Limiter in Java</h1>
+          <p class="hero-lead">In Phase 3.7 we designed Rate Limiting across distributed Redis pods. Now zoom <em>inside one Java JVM</em>: how do you write a clean, extensible, <strong>race-free per-user Rate Limiter</strong> using the <strong>Strategy pattern</strong>, <strong>monotonic clocks</strong>, and <strong><code>ConcurrentHashMap.compute()</code></strong> — without leaking RAM on millions of old user keys?</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 22 minutes</span>
+            <span class="meta-pill">Builds on 2.8, 3.7 &amp; 6.1</span>
+            <span class="meta-pill">Strategy + Lock-per-Key</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Structure a pluggable <strong><code>RateLimiter</code> interface</strong> swapping <code>TokenBucket</code> vs. <code>SlidingWindowLog</code> cleanly.</li>
+            <li>Make check-and-consume <strong>atomic per user</strong> with <code>ConcurrentHashMap.compute()</code>!</li>
+            <li>Use <strong><code>System.nanoTime()</code></strong> (never <code>currentTimeMillis()</code>!) so NTP clock jumps can't grant infinite tokens.</li>
+            <li>Evict idle user buckets so inactive clients don't leak heap forever!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="sim">
+        <h2 class="sec-h" data-toc="Live Token Bucket simulator"><span class="sec-num">1</span>Interactive: click Send Request and watch tokens drain &amp; refill!</h2>
+        <p>Test a real in-memory Token Bucket right here (<strong>capacity = 5 tokens</strong>, <strong>refill = 1 token/sec</strong>). Fire 6 rapid clicks — see the first 5 allow (<code>200 OK</code>) and the 6th reject cleanly (<code>429</code>)! Wait a couple seconds and click again to watch monotonic refill:</p>
+        <div class="calc-card" aria-label="Interactive live token bucket simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="rlCap">Bucket capacity (burst)</label><span id="vRlCap">5 tokens</span></div>
+              <input type="range" id="rlCap" min="2" max="10" value="5">
+            </div>
+            <div><div class="calc-row-top"><label for="rlRate">Refill rate (steady)</label><span id="vRlRate">1 token/s</span></div>
+              <input type="range" id="rlRate" min="1" max="5" value="1">
+            </div>
+            <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+              <button type="button" class="btn-solid" id="btnRlSend">Send 1 Request</button>
+              <button type="button" class="btn-out" id="btnRlBurst">Send Burst (×4)</button>
+              <button type="button" class="btn-out" id="btnRlReset">Reset Bucket</button>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="rlTokens">5.0 / 5</div><div class="calc-big-lbl">Tokens currently inside bucket</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="rlOk">0</strong><span>Allowed (200 OK)</span></div>
+              <div class="calc-sub"><strong id="rlDeny">0</strong><span>Blocked (429)</span></div>
+            </div>
+            <div class="calc-note" id="rlLog">Bucket starts full at 5 tokens. Click "Send 1 Request" or "Send Burst (×4)" to test live refill math!</div>
+            <p class="calc-disclaimer">Uses browser <code>performance.now()</code> monotonic clock — mirroring Java's <code>System.nanoTime()</code>!</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Strategy pattern</strong><p><code>interface RateLimiter { boolean allow(String key); }</code> — lets callers swap Token Bucket, Sliding Window, or Leaky Bucket with zero edits!</p><div class="v-ex">Matches Open/Closed Principle (Lesson 2.4)!</div></div>
+          <div class="vocab-card"><strong>Monotonic clock</strong><p>Clock guaranteed to tick strictly forward (<code>System.nanoTime()</code>) — immune to wall-clock NTP adjustments backward!</p><div class="v-ex"><code>elapsed = Math.max(0, now - last)</code>!</div></div>
+          <div class="vocab-card"><strong><code>compute(key, fn)</code></strong><p><code>ConcurrentHashMap</code> method holding a tiny <strong>per-bin lock</strong> while running refill + decrement atomically for that user!</p><div class="v-ex">User A never blocks User B — way faster than global <code>synchronized</code>!</div></div>
+          <div class="vocab-card"><strong>Bucket eviction</strong><p>Removing idle user keys older than e.g. 10 min (or capping map size with LRU/Caffeine) so memory stays bounded!</p><div class="v-ex">Prevents bots sending random keys from OOMing the JVM!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Thread-safe Java code"><span class="sec-num">3</span>Class design (UML) &amp; atomic Java implementation</h2>
+        <div class="cmp-card" style="margin-bottom:0.9rem;">
+          <svg viewBox="0 0 600 102" aria-label="RateLimiter UML class diagram">
+            <rect x="200" y="6" width="200" height="38" rx="6" fill="#e6eff1" stroke="#245d6d" stroke-width="1.6"/><text x="300" y="21" text-anchor="middle" font-size="7.2" fill="#245d6d">&laquo;interface&raquo; RateLimiter</text><text x="300" y="35" text-anchor="middle" font-size="8" font-weight="800" fill="#1c2128">+ allow(key: String): boolean</text>
+            <line x1="250" y1="44" x2="135" y2="62" stroke="#245d6d" stroke-width="1.3" stroke-dasharray="4 2"/>
+            <line x1="350" y1="44" x2="465" y2="62" stroke="#245d6d" stroke-width="1.3" stroke-dasharray="4 2"/>
+            <rect x="20" y="62" width="230" height="32" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="135" y="75" text-anchor="middle" font-size="7.6" font-weight="800" fill="#22593a">TokenBucketLimiter</text><text x="135" y="87" text-anchor="middle" font-size="6.4" fill="#22593a">CHM&lt;String, Bucket&gt; · LongSupplier clock</text>
+            <rect x="350" y="62" width="230" height="32" rx="6" fill="#f7eedc" stroke="#a87122" stroke-width="1.5"/><text x="465" y="75" text-anchor="middle" font-size="7.6" font-weight="800" fill="#7a4f12">SlidingWindowLogLimiter</text><text x="465" y="87" text-anchor="middle" font-size="6.4" fill="#7a4f12">Exact timestamp Deque (more RAM!)</text>
+          </svg>
+        </div>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Races + NTP clock bug + memory leak!</span><span>BadLimiter.java</span></div>
+            <pre>Bucket b = map.get(userId); // Race! Two threads create 2 buckets!
+long now = System.currentTimeMillis(); // Can jump backwards!
+if (b.tokens &gt;= 1) { b.tokens--; return true; } // Non-atomic!</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ Atomic per-key + monotonic clock!</span><span>TokenBucketLimiter.java</span></div>
+            <pre>public boolean allow(String key) {
+  boolean[] ok = { false };
+  buckets.compute(key, (k, b) -> {
+    long now = clock.getAsLong(); // System::nanoTime (injectable!)
+    if (b == null) b = new Bucket(capacity, now);
+    double refilled = Math.min(capacity,
+        b.tokens + (now - b.lastNs) * tokensPerNs);
+    if (refilled &gt;= 1.0) { ok[0] = true; return new Bucket(refilled - 1.0, now); }
+    return new Bucket(refilled, now); // Immutable record!
+  });
+  return ok[0];
+}</pre>
+          </div>
+        </div>
+        <div class="callout"><strong class="cl">Pro tip · Inject the clock for instant deterministic unit tests!</strong>Notice <code>LongSupplier clock</code> (defaulting to <code>System::nanoTime</code>)! Never put <code>Thread.sleep(2000)</code> inside JUnit tests — inject a fake clock and advance time instantly in 1 millisecond!</div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch concurrent refill race"><span class="sec-num">4</span>Watch two threads hit the exact last token simultaneously</h2>
+        <div id="rlPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 rate-limiter LLD bugs</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · UNBOUNDED KEY MAP</span><h4>Bot hits API with 10 million fake API keys — JVM dies with OOM!</h4></div>
+            <p>Creating a permanent <code>Bucket</code> per unique string fills heap until crash.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Store buckets inside a bounded cache (e.g., Caffeine <code>expireAfterAccess</code> + <code>maximumSize</code>) or run periodic idle cleanup!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · WALL CLOCK JUMP</span><h4>NTP adjusts clock backward by 5s → refill delta turns negative!</h4></div>
+            <p>Negative elapsed time <em>subtracts</em> tokens or causes weird lockouts when using <code>currentTimeMillis()</code>.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always measure durations with <strong><code>System.nanoTime()</code></strong> and clamp <code>Math.max(0L, now - last)</code>!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · FLOATING-POINT ROUNDING</span><h4>Wait — why did <code>lastNs</code> overwrite lose fractional refill tokens?</h4></div>
+            <p>If you update <code>lastNs = now</code> when <code>0.4</code> tokens accrued and <code>refilled &lt; 1</code>, saving <code>refilled</code> cleanly keeps that <code>0.4</code> fractional credit!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use <code>double</code> tokens (or store fractional remainder) and update <code>lastNs = now</code> together — never reset tokens to integer floor!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Design behind a clean <strong><code>RateLimiter</code> interface</strong> (Strategy pattern).</li>
+            <li>Use <strong><code>ConcurrentHashMap.compute()</code></strong> with immutable <code>Bucket</code> records for atomic per-key updates!</li>
+            <li>Use <strong><code>System.nanoTime()</code></strong> injected via <code>LongSupplier</code> for clock safety &amp; fast JUnit tests.</li>
+            <li>Bound/expire inactive user keys so memory cannot grow infinitely.</li>
+            <li>Remember in-memory limiters work per JVM pod — use Redis Lua (Phase 3.7) for global cluster limits!</li>
+            <li>Return clear <code>Retry-After</code> seconds so polite clients back off cleanly.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't wrap the entire rate limiter in one global <code>synchronized</code> method (blocks User B behind User A!).</li>
+            <li>Don't use <code>System.currentTimeMillis()</code> to compute refill durations.</li>
+            <li>Don't put <code>Thread.sleep()</code> inside unit tests when a fake clock runs in 0 ms!</li>
+            <li>Don't forget <code>compute()</code> callbacks must stay tiny and non-blocking (no HTTP/DB calls inside!).</li>
+            <li>Don't forget floating-point fractional tokens when updating <code>lastNs</code>!</li>
+            <li>Don't forget invalid config guards (<code>capacity &lt;= 0</code> or <code>rate &lt;= 0</code> → throw <code>IllegalArgumentException</code>!).</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><code>RateLimiter</code> Strategy interface cleanly separates algorithm choice from callers.</li>
+          <li><code>ConcurrentHashMap.compute()</code> updates <code>refill + decrement</code> atomically per key without locking unrelated users!</li>
+          <li>Always use an injectable <strong>monotonic clock</strong> (<code>System.nanoTime()</code>) for durations &amp; deterministic tests.</li>
+          <li>Evict idle user buckets to stop unbounded heap growth!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Now you deploy <strong>5 Java API pods</strong> behind a Load Balancer, each running your in-memory <code>TokenBucketLimiter(10 req/min)</code>. How many requests/min can one clever user sneak through — and how do you fix it?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Up to <strong><code>5 × 10 = 50 req/min</code></strong> (each pod only tracks its own local map!). Fix: centralize state inside <strong>Redis using an atomic Lua script</strong> (Phase 3.7), or accept slight local-cache approximation (sync periodically) if ultra-low latency beats exactness!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 — ConcurrentHashMap</strong><span>Atomic per-key <code>compute()</code> &amp; bin locking semantics.</span></a>
+          <a class="ref-card" href="https://refactoring.guru/design-patterns/strategy/java" target="_blank" rel="noopener noreferrer"><strong>Refactoring.Guru — Strategy (Java)</strong><span>Swapping rate-limiting algorithms cleanly.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="6-3-pools-completablefuture-vthreads.html">← 6.3 Pools, CompletableFuture &amp; Loom</a><a class="btn-solid" href="6-5-lld-lru-cache-java.html">6.5 LLD: O(1) LRU Cache (Java) →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const capEl = document.getElementById('rlCap'), rateEl = document.getElementById('rlRate');
+      let tokens = 5, lastMs = performance.now(), okCnt = 0, denyCnt = 0;
+      function refill() {
+        const cap = +capEl.value, rate = +rateEl.value;
+        const now = performance.now();
+        tokens = Math.min(cap, tokens + ((now - lastMs) / 1000) * rate);
+        lastMs = now;
+        return cap;
+      }
+      function paint(msg) {
+        const cap = +capEl.value;
+        document.getElementById('vRlCap').textContent = `${cap} tokens`;
+        document.getElementById('vRlRate').textContent = `${rateEl.value} token/s`;
+        document.getElementById('rlTokens').textContent = `${tokens.toFixed(1)} / ${cap}`;
+        document.getElementById('rlOk').textContent = String(okCnt);
+        document.getElementById('rlDeny').textContent = String(denyCnt);
+        if (msg) document.getElementById('rlLog').textContent = msg;
+      }
+      function hit(count) {
+        refill();
+        let a = 0, d = 0;
+        for (let i = 0; i < count; i++) {
+          if (tokens >= 1) { tokens -= 1; okCnt++; a++; }
+          else { denyCnt++; d++; }
+        }
+        paint(d === 0 ? `Allowed ${a} request(s) — 200 OK! Remaining: ${tokens.toFixed(1)}.` : `Allowed ${a}, BLOCKED ${d} with 429 Too Many Requests! Wait ~${(1 / +rateEl.value).toFixed(1)}s for next token.`);
+      }
+      document.getElementById('btnRlSend').addEventListener('click', () => hit(1));
+      document.getElementById('btnRlBurst').addEventListener('click', () => hit(4));
+      document.getElementById('btnRlReset').addEventListener('click', () => { tokens = +capEl.value; lastMs = performance.now(); okCnt = 0; denyCnt = 0; paint('Bucket refilled to full capacity!'); });
+      [capEl, rateEl].forEach(el => el.addEventListener('input', () => { tokens = Math.min(tokens, +capEl.value); paint(); }));
+      setInterval(() => { refill(); paint(); }, 250);
+      paint();
+
+      SDEngine.createSeqPlayer('rlPlayer', {
+        lanes: [
+          { icon: '🧵', name: 'Req Thread A', sub: 'user = priya' },
+          { icon: '🗂️', name: 'CHM Bin Lock', sub: 'compute("priya")' },
+          { icon: '🧵', name: 'Req Thread B', sub: 'user = priya' },
+        ],
+        chapters: [
+          { label: 'Atomic last-token arbitration', steps: [
+            { from: 0, to: 1, pill: 'compute("priya") → locks bin', tone: 'ok', states: [['Allowed 200 ✓', 'ok'], ['tokens: 1.0 → 0.0', 'ok'], ['Waiting bin...', 'info']], title: 'Step 1: Thread A locks ONLY Priya\'s map bin', body: 'Refills monotonically, sees `1.0 >= 1`, consumes it, stores new immutable `Bucket(0.0, now)`.', why: 'User Rohan in another bin runs 100% in parallel!', wireTitle: 'CHM compute', wire: 'Thread A: refilled=1.0 -> ALLOW -> store(0.0)' },
+            { from: 2, to: 1, pill: 'compute("priya") → sees 0.0!', tone: 'warn', states: [['Done!', 'ok'], ['tokens: 0.0', 'warn'], ['Blocked 429! ✓', 'warn']], title: 'Step 2: Thread B sees updated 0.0 → cleanly returns 429!', body: 'Zero double-spend of the last token even when both requests arrive on the same microsecond.', why: 'Check + refill + decrement ran strictly atomically!', wireTitle: 'CHM compute', wire: 'Thread B: refilled=0.0 -> DENY (429)' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why should an in-memory Token Bucket use `System.nanoTime()` instead of `System.currentTimeMillis()`?', o: ['It returns a String', 'Wall-clock `currentTimeMillis()` can jump backward on NTP sync, causing negative elapsed times!', '`nanoTime()` is shared across servers', 'It skips locks'], a: 1, ok: 'Exact! Always use monotonic clocks for elapsed-time math.', no: 'Only `nanoTime()` is guaranteed monotonic within a JVM.' },
+        { q: 'Why is `ConcurrentHashMap.compute(key, fn)` better than marking `allow()` as `synchronized`?', o: ['`compute()` only locks one map bin so unrelated users run in parallel instead of queuing behind a single global lock!', 'It disables garbage collection', 'It persists to disk', 'It syncs across Kubernetes pods'], a: 0, ok: 'Spot on! Fine-grained locking keeps throughput high across thousands of users.', no: 'A global `synchronized` method bottlenecks ALL users together.' },
+        { q: 'What happens if you never evict idle user keys from your in-memory Rate Limiter map?', o: ['Nothing — Java deletes unused keys automatically', 'Tokens turn negative', 'Bot traffic with millions of unique keys leaks heap until `OutOfMemoryError`!', 'HTTP becomes UDP'], a: 2, ok: 'Yes! Always bound memory with TTL expiry or a max-size LRU cache (Caffeine).', no: 'Strong map references stay alive forever unless evicted.' },
+        { q: 'Why inject a `LongSupplier clock` into your `TokenBucketLimiter` constructor?', o: ['To encrypt timestamps', 'To run fast deterministic JUnit tests by advancing fake time without slow `Thread.sleep()`!', 'To disable retries', 'To share across pods'], a: 1, ok: 'Exact! Clean testable LLD design.', no: 'Injectable clocks make time-dependent unit tests instant & zero-flake.' },
+        { q: 'If 4 Java pods each run a local `10 req/min` limiter behind a round-robin load balancer, how many requests/min can one client achieve?', o: ['10 req/min', '2.5 req/min', '0 req/min', 'Up to ~40 req/min (because each pod only sees its own local counter!)'], a: 3, ok: 'Spot on! Use shared Redis + atomic Lua (Lesson 3.7) for strict cluster-wide limits.', no: 'Local JVM maps do not share state across pods!' },
+        { q: 'What should `compute()` do if a caller passes `capacity <= 0` at construction time?', o: ['Fail fast with `IllegalArgumentException` in the constructor!', 'Silently allow everything', 'Hang forever', 'Return `null`'], a: 0, ok: 'Yes! Always validate invariants loudly at object construction.', no: 'Never leave a rate limiter silently misconfigured.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

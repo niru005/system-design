@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Phase 2 Mini Project: Parking Lot System (Java) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="2mp">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>Mini Project: Parking Lot</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 2</a><span>/</span><span>Mini project</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Phase 2 Mini Project · Putting 2.1–2.10 Together</div>
+          <h1>Parking Lot System (Java 21)</h1>
+          <p class="hero-lead">The #1 classic Low-Level Design interview — built step by step from scratch! Combine <strong>UML composition (◆)</strong>, <strong>immutable Java <code>record</code> Tickets</strong>, <strong>Strategy pricing</strong>, <strong>DIP payment interface</strong>, <strong>State-guarded ticket reuse checks</strong>, and <strong>atomic spot claiming</strong> so two gates never assign the same spot!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 30 minutes</span>
+            <span class="meta-pill">Phase 2 Capstone</span>
+            <span class="meta-pill">OOP + SOLID + 4 Patterns + UML</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>Architecture checklist</h3>
+          <ul class="goals-list">
+            <li><code>ParkingLot ◆— ParkingFloor ◆— ParkingSpot</code> (clean composition).</li>
+            <li>Immutable <code>Ticket</code> Java <code>record</code> + exact <code>Instant entryTime</code>.</li>
+            <li>Pluggable <code>PricingStrategy</code>, <code>SpotAllocation</code> &amp; <code>PaymentGateway</code> (OCP + DIP!).</li>
+            <li>Atomic <code>compareAndSet</code> claiming so Gate 1 &amp; Gate 2 never double-assign <code>A-1</code>!</li>
+            <li>Ticket lifecycle state (<code>ACTIVE → PAID → EXITED</code>) stops exit-ticket reuse!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="reqs">
+        <h2 class="sec-h" data-toc="Requirements & mapping"><span class="sec-num">1</span>Requirements mapped straight to Phase 2 concepts</h2>
+        <div class="tbl-wrap"><table class="ed-tbl">
+          <thead><tr><th>Requirement</th><th>Phase 2 Concept Used</th><th>Why it fits cleanly</th></tr></thead>
+          <tbody>
+            <tr><td>Multiple floors &amp; spots (Bike, Car, EV, Truck)</td><td>UML Composition ◆ (2.3)</td><td>Deleting a floor owns &amp; removes its spots</td></tr>
+            <tr><td>Issue ticket with entry time &amp; plate</td><td>Immutable Java <code>record</code> (2.5)</td><td>Safe to read across gates with zero mutation bugs</td></tr>
+            <tr><td>Hourly / Weekend Cap / Peak Surge pricing</td><td>Strategy Pattern + OCP (2.4, 2.8)</td><td>Swap or add rules with zero edits to exit flow</td></tr>
+            <tr><td>UPI / Card / Cash / Fake test payment</td><td>DIP + Adapter (2.4, 2.7)</td><td>Unit-test exit billing offline in milliseconds</td></tr>
+            <tr><td>Stop two gates issuing spot <code>A-1</code></td><td>Atomic <code>compareAndSet</code> (2.5)</td><td>Prevents check-then-act race conditions</td></tr>
+            <tr><td>Stop scanning a paid ticket twice</td><td>State Enum Guard (2.9)</td><td>Only <code>ACTIVE → PAID → EXITED</code> allowed</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section class="sec" id="uml">
+        <h2 class="sec-h" data-toc="UML Class Diagram"><span class="sec-num">2</span>UML class architecture (composition + interfaces)</h2>
+        <div class="cmp-card" style="margin-bottom:0.9rem;">
+          <h3>Parking Lot static structure</h3>
+          <svg viewBox="0 0 640 164" aria-label="Parking Lot UML class diagram">
+            <rect x="14" y="18" width="136" height="58" rx="8" fill="#e6eff1" stroke="#245d6d" stroke-width="1.6"/>
+            <text x="82" y="38" text-anchor="middle" font-size="9.5" font-weight="800" fill="#1c2128">ParkingLot</text>
+            <line x1="14" y1="45" x2="150" y2="45" stroke="#245d6d" stroke-width="1"/>
+            <text x="24" y="59" font-size="7.2" font-family="monospace" fill="#1c2128">+ park(v): Ticket</text>
+            <text x="24" y="70" font-size="7.2" font-family="monospace" fill="#1c2128">+ exit(t): Receipt</text>
+
+            <polygon points="150,47 160,41 170,47 160,53" fill="#1c2128"/>
+            <line x1="170" y1="47" x2="210" y2="47" stroke="#1c2128" stroke-width="1.5"/>
+            <text x="190" y="39" text-anchor="middle" font-size="7" font-weight="800" fill="#a87122">1..*</text>
+
+            <rect x="210" y="22" width="118" height="50" rx="8" fill="#f7eedc" stroke="#a87122" stroke-width="1.5"/>
+            <text x="269" y="42" text-anchor="middle" font-size="9" font-weight="800" fill="#1c2128">ParkingFloor</text>
+            <text x="269" y="58" text-anchor="middle" font-size="7.1" fill="#7a4f12">number, spots</text>
+
+            <polygon points="328,47 338,41 348,47 338,53" fill="#1c2128"/>
+            <line x1="348" y1="47" x2="386" y2="47" stroke="#1c2128" stroke-width="1.5"/>
+            <text x="367" y="39" text-anchor="middle" font-size="7" font-weight="800" fill="#a87122">1..*</text>
+
+            <rect x="386" y="18" width="122" height="58" rx="8" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/>
+            <text x="447" y="38" text-anchor="middle" font-size="9" font-weight="800" fill="#1c2128">ParkingSpot</text>
+            <line x1="386" y1="45" x2="508" y2="45" stroke="#2b6848" stroke-width="1"/>
+            <text x="396" y="59" font-size="7" font-family="monospace" fill="#22593a">tryClaim(v): bool</text>
+            <text x="396" y="70" font-size="7" font-family="monospace" fill="#22593a">release(): void</text>
+
+            <rect x="530" y="22" width="96" height="50" rx="8" fill="#fff" stroke="#464878" stroke-width="1.4"/>
+            <text x="578" y="42" text-anchor="middle" font-size="8.6" font-weight="800" fill="#1c2128">Ticket</text>
+            <text x="578" y="56" text-anchor="middle" font-size="6.8" fill="#464878">&laquo;record&raquo; immutable</text>
+            <line x1="508" y1="47" x2="530" y2="47" stroke="#464878" stroke-width="1.3" stroke-dasharray="3 2"/>
+
+            <line x1="82" y1="76" x2="82" y2="108" stroke="#245d6d" stroke-width="1.4" stroke-dasharray="3 2"/>
+            <rect x="14" y="108" width="176" height="44" rx="7" fill="#eaebf3" stroke="#464878" stroke-width="1.5"/>
+            <text x="102" y="126" text-anchor="middle" font-size="7.4" font-weight="800" fill="#464878">&laquo;interface&raquo; PricingStrategy</text>
+            <text x="102" y="140" text-anchor="middle" font-size="7" fill="#626872">Hourly · WeekendCap · PeakSurge</text>
+
+            <line x1="126" y1="76" x2="290" y2="108" stroke="#245d6d" stroke-width="1.4" stroke-dasharray="3 2"/>
+            <rect x="216" y="108" width="184" height="44" rx="7" fill="#eaebf3" stroke="#464878" stroke-width="1.5"/>
+            <text x="308" y="126" text-anchor="middle" font-size="7.4" font-weight="800" fill="#464878">&laquo;interface&raquo; SpotAllocation</text>
+            <text x="308" y="140" text-anchor="middle" font-size="7" fill="#626872">NearestEntry · EVFirst</text>
+
+            <line x1="140" y1="76" x2="500" y2="108" stroke="#245d6d" stroke-width="1.4" stroke-dasharray="3 2"/>
+            <rect x="426" y="108" width="198" height="44" rx="7" fill="#fff" stroke="#2b6848" stroke-width="1.5"/>
+            <text x="525" y="126" text-anchor="middle" font-size="7.4" font-weight="800" fill="#2b6848">&laquo;interface&raquo; PaymentGateway</text>
+            <text x="525" y="140" text-anchor="middle" font-size="7" fill="#626872">UPI · Card · Cash · Fake (tests!)</text>
+          </svg>
+        </div>
+        <div class="callout"><strong class="cl">Subtle bug · Never truncate seconds when billing!</strong>Always bill using <code>Duration.between(entry, exit)</code> (exact seconds + nanos!). Using <code>toHours()</code> alone lets someone park 59 minutes for ₹0 or 1 hr 59 min for 1 hr! Round up cleanly: <code>long billableHrs = Math.max(1, (secs + 3599) / 3600);</code>.</div>
+      </section>
+
+      <section class="sec" id="calc">
+        <h2 class="sec-h" data-toc="Live Pricing Strategy calc"><span class="sec-num">3</span>Interactive: swap PricingStrategy at runtime</h2>
+        <div class="calc-card" aria-label="Parking fee strategy calculator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="pkType">Vehicle type</label><span id="vType">Car (Sedan)</span></div>
+              <select id="pkType">
+                <option value="20">Bike / Two-wheeler (₹20/hr base)</option>
+                <option value="50" selected>Car / Sedan (₹50/hr base)</option>
+                <option value="80">EV Car + Charging (₹80/hr base)</option>
+                <option value="120">Truck / Large (₹120/hr base)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="pkStrat">PricingStrategy implementation</label><span id="vStrat">Hourly</span></div>
+              <select id="pkStrat">
+                <option value="hourly" selected>HourlyPricing (base × ceil hrs)</option>
+                <option value="weekend">WeekendFlatCap (max ₹250 / day for cars)</option>
+                <option value="surge">PeakSurgePricing (1.5× mall rush!)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="pkMins">Duration parked</label><span id="vMins">145 min</span></div>
+              <input type="range" id="pkMins" min="15" max="600" step="5" value="145">
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="pkFee">₹150</div><div class="calc-big-lbl">Total fee calculated by active Strategy</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="pkBillHrs">3 hrs</strong><span>billed (ceil from seconds!)</span></div>
+              <div class="calc-sub"><strong id="pkPaise">15000</strong><span>exact paise (integer!)</span></div>
+            </div>
+            <div class="calc-note" id="pkNote">145 min rounds UP to 3 billable hours — zero lost revenue from truncation!</div>
+            <p class="calc-disclaimer">Simplified demo rates illustrating pluggable Strategy math + exact integer paise billing.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Entry, Exit & Gate Race"><span class="sec-num">4</span>Watch: two gates race for spot A-1 + exit flow!</h2>
+        <div id="mp2Player"></div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Java 21 core code"><span class="sec-num">5</span>Clean Java 21 implementation (Before vs. After)</h2>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Before — Check-then-act race!</span><span>NaiveSpot.java</span></div>
+            <pre>if (!spot.isOccupied()) {
+  // Gate 2 sneaks in RIGHT HERE!
+  spot.setOccupied(true);
+  return issueTicket(spot);
+}
+// Billing bug: drops 59 minutes!
+long fee = Duration.between(in, out).toHours() * 50;</pre>
+            <div class="code-box-note">Two gates issue spot <code>A-1</code> simultaneously, and short stays bill ₹0!</div>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ After — Atomic CAS + ceil Duration</span><span>ParkingSpot.java</span></div>
+            <pre>public record Ticket(String id, String spotId,
+  String plate, VehicleType type, Instant entry) {}
+
+public boolean tryClaim(VehicleType v) {
+  return allowed == v &amp;&amp; occupied.compareAndSet(false, true);
+}
+long billableHours(Duration d) {
+  long secs = Math.max(1, d.getSeconds() + (d.getNano() &gt; 0 ? 1 : 0));
+  return (secs + 3599) / 3600;
+}</pre>
+            <div class="code-box-note">Indivisible claim + exact seconds rounding + immutable ticket record!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">6</span>Failure lab: 3 real Parking Lot edge cases</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">EDGE 1 · PAYMENT FAILS AT EXIT</span><h4>Barrier releases spot <code>A-1</code> before UPI succeeds!</h4></div>
+            <p>Calling <code>spot.release()</code> before <code>payment.charge()</code> lets a driver exit free when their card declines.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Order matters: charge first → transition ticket <code>ACTIVE → PAID</code> → open barrier → release spot <code>A-1</code>! On failure, keep ticket <code>ACTIVE</code> and allow retry with idempotency key.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">EDGE 2 · REUSED TICKET ATTACK</span><h4>Scanning an already-paid ticket at Exit Gate 2</h4></div>
+            <p>Driver shares a photo of a paid ticket with a friend to open the exit barrier twice.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Track atomic ticket status (<code>ACTIVE → PAID → EXITED</code>). Second scan immediately returns <code>409 Already used</code>!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">EDGE 3 · SPOT NEVER FREED</span><h4>Car crashes or gate sensor fails to report exit</h4></div>
+            <p>A phantom occupied spot stays locked in RAM for days, slowly shrinking lot capacity.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Provide an admin reconciliation API + persist active tickets in PostgreSQL so server restarts don't wipe who is parked inside!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Review checklist"><span class="sec-num">7</span>LLD review checklist</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Solid LLD</h3><ul>
+            <li>Atomic spot claim (<code>compareAndSet</code> or DB row lock) prevents double assignment.</li>
+            <li>Exact integer paise + ceiling <code>Duration</code> seconds/nanos prevents billing leaks.</li>
+            <li><code>PricingStrategy</code>, <code>SpotAllocation</code> &amp; <code>PaymentGateway</code> sit behind clean interfaces.</li>
+            <li>Immutable <code>Ticket</code> record with explicit <code>ACTIVE → PAID → EXITED</code> state tracking.</li>
+            <li>Charge card <em>before</em> opening barrier or releasing the spot!</li>
+            <li>Test edge cases: lot full, 59-second stay, concurrent gates, declined payment, reused ticket.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Common interview traps</h3><ul>
+            <li>Check-then-act race: <code>if (!isOccupied()) setOccupied(true);</code> without locking.</li>
+            <li>Using <code>double</code> for money or <code>Duration.toHours()</code> (truncation bug!).</li>
+            <li>Hardcoding pricing rules inside <code>ParkingLot.exit()</code> with a giant <code>switch</code>.</li>
+            <li>Storing tickets only in volatile RAM with zero persistence note for restarts.</li>
+            <li>Allowing already-<code>EXITED</code> tickets to open the barrier a second time.</li>
+            <li>Jumping straight to Kafka/Redis before modeling clean core classes first!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">8</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="done">
+        <h2 class="sec-h" data-toc="Phase 2 complete"><span class="sec-num">9</span>Phase 2 complete &amp; reading</h2>
+        <div class="takeaways"><h3>What you mastered in Phase 2</h3><ul>
+          <li>HLD vs. LLD, 4 OOP pillars, composition over inheritance, UML arrows &amp; Java 21 immutable <code>record</code>s.</li>
+          <li>All 5 SOLID principles + 11 classic patterns with real <em>Before → After</em> Java 21 code!</li>
+          <li>Next up: <strong>Phase 3 — Horizontal Scaling, Load Balancing, Caching, Eviction, CDNs &amp; Rate Limiting!</strong></li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A mall adds <strong>EV fast-charging spots</strong> that can <em>also</em> accept normal cars only when all regular car spots are full (charging a small idle surcharge!). Using Phase 2 patterns, name the 2 interfaces you would update and explain why <code>ParkingLot.park()</code> barely changes!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Implement a new <strong><code>SpotAllocation</code> strategy</strong> (<code>FallbackEvStrategy</code>: try regular car spots first, then empty EV spots) and a new <strong><code>PricingStrategy</code></strong> decorator/implementation adding the surcharge. Because <code>ParkingLot</code> depends strictly on both interfaces (DIP + Strategy!), core parking logic stays untouched!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://refactoring.guru/design-patterns" target="_blank" rel="noopener noreferrer"><strong>Refactoring.Guru — Pattern Catalog</strong><span>Every pattern we combined inside Parking Lot.</span></a>
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/atomic/AtomicBoolean.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 — AtomicBoolean</strong><span>Lock-free atomic <code>compareAndSet</code> explained.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="2-10-chain-of-responsibility.html">← 2.10 Chain of Responsibility</a><a class="btn-solid" href="3-1-horizontal-vs-vertical.html">Continue to Phase 3 (Scaling) →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const tEl = document.getElementById('pkType'), sEl = document.getElementById('pkStrat'), mEl = document.getElementById('pkMins');
+      function upd() {
+        const base = +tEl.value, strat = sEl.value, mins = +mEl.value;
+        const hrs = Math.max(1, Math.ceil((mins * 60) / 3600));
+        let fee = base * hrs;
+        if (strat === 'weekend') fee = Math.min(fee, base <= 20 ? 100 : (base <= 50 ? 250 : 400));
+        if (strat === 'surge') fee = Math.round(fee * 1.5);
+        document.getElementById('vType').textContent = tEl.options[tEl.selectedIndex].text.split(' (')[0];
+        document.getElementById('vStrat').textContent = strat === 'hourly' ? 'Hourly' : (strat === 'weekend' ? 'WeekendCap' : 'PeakSurge');
+        document.getElementById('vMins').textContent = `${mins} min`;
+        document.getElementById('pkFee').textContent = `₹${fee}`;
+        document.getElementById('pkBillHrs').textContent = `${hrs} hr${hrs > 1 ? 's' : ''}`;
+        document.getElementById('pkPaise').textContent = String(fee * 100);
+        document.getElementById('pkNote').textContent = `${mins} min rounds UP to ${hrs} billable hour(s) using exact seconds — zero silent ₹0 rounding leaks!`;
+      }
+      [tEl, sEl, mEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createSeqPlayer('mp2Player', {
+        lanes: [
+          { icon: '🚗', name: 'Gate 1', sub: 'Car KA-01' },
+          { icon: '🚙', name: 'Gate 2', sub: 'Car KA-02' },
+          { icon: '🅿', name: 'ParkingLot', sub: 'Atomic spots' },
+          { icon: '💳', name: 'PayGW + Fee', sub: 'Strategy + DIP' },
+        ],
+        chapters: [
+          { label: 'Two gates race for spot A-1!', steps: [
+            { from: 0, to: 2, pill: 'tryClaim(A-1)', tone: 'ok', states: [['Winner! ✓', 'ok'], ['Racing...', 'warn'], ['CAS: F→T ✓', 'ok'], ['Idle', 'neutral']], title: 'Gate 1 wins atomic compareAndSet!', body: '`occupied.compareAndSet(false, true)` flips `A-1` to occupied in one indivisible operation!', why: 'Eliminates double-booking race!', wireTitle: 'Gate 1 result', wire: 'CAS(false -> true) == true\nIssued Ticket(id="T-901", spot="A-1")' },
+            { from: 1, to: 2, pill: 'tryClaim(A-1) — FAIL', tone: 'bad', states: [['Parked at A-1 ✓', 'ok'], ['Tries A-2 / FULL', 'warn'], ['Already true!', 'bad'], ['Idle', 'neutral']], title: 'Gate 2 safely sees A-1 taken!', body: 'Gate 2 moves cleanly to `A-2` or returns `LOT_FULL`.', why: 'Two cars never get the exact same physical spot!', wireTitle: 'Gate 2 result', wire: 'CAS(false -> true) == false\n-> Try next spot or LOT_FULL' },
+          ]},
+          { label: 'Exit, Strategy fee & Release', steps: [
+            { from: 0, to: 3, pill: 'charge(T-901, 145 min)', states: [['At exit gate', 'info'], ['Idle', 'neutral'], ['Spot A-1 busy', 'warn'], ['Strategy: ₹150', 'ok']], title: 'Strategy prices ticket from exact Duration', body: 'Computes ₹150 (15000 paise) and calls `PaymentGateway.charge()` *before* opening barrier.', why: 'Zero pricing math hardcoded inside `ParkingLot`!', wireTitle: 'Payment', wire: 'billableHrs = ceil(8700s / 3600) = 3\ncharge(15000 paise) -> PAID ✓' },
+            { from: 3, to: 2, pill: 'markPaid + release(A-1)', dashed: true, tone: 'ok', states: [['Barrier OPEN ✓', 'ok'], ['Idle', 'neutral'], ['Spot A-1 FREE ✓', 'ok'], ['Receipt sent ✓', 'ok']], title: 'Ticket closed & spot released atomically', body: 'Status moves `ACTIVE → PAID → EXITED`; spot `A-1` returns to free pool immediately.', why: 'Scanning the paid ticket again gets blocked cleanly!', wireTitle: 'Release', wire: 'ticket.status = EXITED (reuse blocked!)\nspot A-1: occupied = false ✓' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why is `if (!spot.isOccupied()) { spot.setOccupied(true); }` unsafe with 2 concurrent entry gates?', o: ['Booleans cannot be read twice', 'Check-then-act race: both gates read `false` together and assign the exact same spot twice!', 'Java rejects setters in entry gates', 'Tickets expire in 1 ms'], a: 1, ok: 'Exact! Use atomic `compareAndSet(false, true)` or a lock/transaction.', no: 'Two threads can both pass the `if` before either flips the flag!' },
+        { q: 'Which pattern lets the lot switch cleanly between Hourly, Weekend Cap, and Peak Surge pricing?', o: ['Singleton', 'Strategy (`PricingStrategy` interface)', 'Facade', 'Decorator'], a: 1, ok: 'Spot on! Strategy keeps each pricing rule swappable and OCP-clean.', no: 'Strategy swaps interchangeable algorithms cleanly at runtime.' },
+        { q: 'What happens if you bill parking using `Duration.toHours()` instead of rounding up from seconds?', o: ['Drivers get charged twice', 'Someone parked 59 min pays ₹0 and 1 hr 59 min pays for only 1 hr — silent revenue leakage!', 'Timestamps flip to UTC', 'Java throws ArithmeticException'], a: 1, ok: 'Yes! Always compute ceiling hours from exact seconds + nanos.', no: 'Integer truncation drops partial minutes silently!' },
+        { q: 'Which order is safest at Exit Gate 1?', o: ['Release spot → Open barrier → Charge card', 'Charge card → Mark ticket PAID/EXITED → Open barrier → Release spot!', 'Delete ticket → Charge later', 'Open barrier first always'], a: 1, ok: 'Spot on! Never free the spot or open the barrier before payment succeeds.', no: 'Always verify payment & transition state *before* opening exit.' },
+        { q: 'Which UML arrow sits between `ParkingFloor` and `ParkingSpot`?', o: ['Dashed realization', 'Filled diamond ◆ Composition (deleting a floor removes its spots)', 'Hollow diamond ◇ Aggregation', 'Dependency'], a: 1, ok: 'Exact! Physical spots belong strictly to their floor.', no: 'Filled ◆ = strong whole-part ownership.' },
+        { q: 'Why use an interface for `PaymentGateway` inside the Parking Lot?', o: ['UPI requires interfaces in Java', 'DIP lets unit tests use a fast fake lambda and swap UPI/Card/Cash with zero edits to exit flow!', 'Interfaces remove rounding errors', 'Faster TCP handshakes'], a: 1, ok: 'Yes! Clean SOLID testability right out of the box.', no: 'Depending on interfaces decouples domain rules from vendor SDKs.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 6.5: LLD — O(1) Thread-Safe LRU Cache in Java | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="65">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>6.5 LLD: LRU Cache (Java)</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 6: LLD &amp; Concurrency</a><span>/</span><span>Lesson 6.5</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 6.5 · Phase 6 LLD Mastery in Java</div>
+          <h1>LLD: O(1) thread-safe LRU Cache in Java</h1>
+          <p class="hero-lead">The #1 most-asked LLD coding question in Java interviews! Combine a <strong><code>HashMap</code></strong> (O(1) key lookup) with a <strong>doubly-linked list</strong> (O(1) move-to-front &amp; tail eviction) using <strong>sentinel dummy <code>head</code>/<code>tail</code> nodes</strong> — and wrap both inside <strong>one lock</strong> because <code>ConcurrentHashMap</code> alone <em>cannot</em> keep the map and linked list consistent!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 24 minutes</span>
+            <span class="meta-pill">Builds on 3.5 &amp; 6.2</span>
+            <span class="meta-pill">HashMap + DLL + ReentrantLock</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Explain why <strong>sentinel <code>head</code>/<code>tail</code> dummy nodes</strong> wipe out 90% of null-pointer bugs!</li>
+            <li>Trace <strong><code>get()</code> and <code>put()</code> in strict O(1)</strong> (and remember: evicting updates <strong>BOTH</strong> the list AND the map!).</li>
+            <li>Prove why <strong><code>ConcurrentHashMap</code> + unsynchronized DLL corrupts pointers</strong> (always guard both with 1 lock!).</li>
+            <li>Know Java's built-in shortcut: <code>LinkedHashMap(cap, 0.75f, true)</code> + <code>removeEldestEntry</code>!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="sim">
+        <h2 class="sec-h" data-toc="Interactive LRU simulator"><span class="sec-num">1</span>Interactive: watch O(1) HashMap + doubly-linked list live!</h2>
+        <p><strong>Capacity = 3 slots.</strong> Click <code>put</code> or <code>get</code> below — watch the exact MRU → LRU order update, AND notice how evicting the oldest node removes it from <strong>both</strong> the list AND the map:</p>
+        <div class="calc-card" aria-label="Interactive O(1) LRU Cache simulator">
+          <div class="calc-left">
+            <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+              <button type="button" class="btn-solid" data-lru="put:A">put(A)</button>
+              <button type="button" class="btn-solid" data-lru="put:B">put(B)</button>
+              <button type="button" class="btn-solid" data-lru="put:C">put(C)</button>
+              <button type="button" class="btn-solid" data-lru="put:D">put(D)</button>
+              <button type="button" class="btn-out" data-lru="get:A">get(A)</button>
+              <button type="button" class="btn-out" data-lru="get:B">get(B)</button>
+              <button type="button" class="btn-out" data-lru="reset">Reset</button>
+            </div>
+            <div id="lruViz" style="background:#faf9f5;border:1px solid var(--border);border-radius:10px;padding:0.75rem;"></div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="lruSize">0 / 3</div><div class="calc-big-lbl">Current cache occupancy</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="lruHits">0</strong><span>Cache hits</span></div>
+              <div class="calc-sub"><strong id="lruEvicts">0</strong><span>Evictions</span></div>
+            </div>
+            <div class="calc-note" id="lruLog">Try: put(A), put(B), put(C), get(A), put(D)! Notice B gets evicted (NOT A!) because get(A) promoted A to MRU head!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Sentinel dummy nodes</strong><p>Permanent empty <code>head</code> and <code>tail</code> nodes bracketing the list so every real node always has non-null <code>prev</code> and <code>next</code>!</p><div class="v-ex">Zero <code>if (node == head)</code> special cases!</div></div>
+          <div class="vocab-card"><strong>MRU / LRU ends</strong><p><strong>Most Recently Used</strong> sits right after <code>head</code>; <strong>Least Recently Used</strong> sits right before <code>tail</code> — evicted in O(1)!</p><div class="v-ex"><code>tail.prev</code> is always the next eviction victim!</div></div>
+          <div class="vocab-card"><strong>Compound invariant</strong><p><code>map.size() == list.length</code> and every map value points to a live node inside the list — requires <strong>1 lock</strong> guarding BOTH!</p><div class="v-ex">Two separate locks or CHM alone breaks this invariant!</div></div>
+          <div class="vocab-card"><strong><code>LinkedHashMap</code></strong><p>Java's standard library class supporting access-order mode (<code>accessOrder = true</code>) + <code>removeEldestEntry()</code> out of the box!</p><div class="v-ex">Still NOT thread-safe without wrapping in a lock!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Complete safe Java code"><span class="sec-num">3</span>Visual pointer map &amp; safe O(1) Java code</h2>
+        <div class="cmp-card" style="margin-bottom:0.9rem;">
+          <svg viewBox="0 0 600 108" aria-label="LRU HashMap plus sentinel doubly-linked list">
+            <rect x="14" y="14" width="128" height="78" rx="7" fill="#e6eff1" stroke="#245d6d" stroke-width="1.5"/>
+            <text x="78" y="30" text-anchor="middle" font-size="7.8" font-weight="800" fill="#1a4c59">HashMap&lt;K, Node&gt;</text>
+            <text x="78" y="48" text-anchor="middle" font-size="7.2" fill="#1c2128">"A" → Node(A)</text>
+            <text x="78" y="63" text-anchor="middle" font-size="7.2" fill="#1c2128">"C" → Node(C)</text>
+            <text x="78" y="78" text-anchor="middle" font-size="7.2" fill="#1c2128">"B" → Node(B)</text>
+            <rect x="176" y="32" width="60" height="40" rx="6" fill="#e4e0d7" stroke="#8b8f96"/><text x="206" y="55" text-anchor="middle" font-size="7.4" font-weight="800" fill="#4a525d">HEAD</text>
+            <rect x="256" y="32" width="76" height="40" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.6"/><text x="294" y="49" text-anchor="middle" font-size="7.8" font-weight="800" fill="#22593a">A (MRU)</text><text x="294" y="62" text-anchor="middle" font-size="6.1" fill="#22593a">prev/next</text>
+            <rect x="352" y="32" width="70" height="40" rx="6" fill="#faf9f5" stroke="#245d6d" stroke-width="1.4"/><text x="387" y="49" text-anchor="middle" font-size="7.8" font-weight="800" fill="#1c2128">C</text><text x="387" y="62" text-anchor="middle" font-size="6.1" fill="#626872">prev/next</text>
+            <rect x="442" y="32" width="76" height="40" rx="6" fill="#f6e5e5" stroke="#9c3838" stroke-width="1.6"/><text x="480" y="49" text-anchor="middle" font-size="7.8" font-weight="800" fill="#8f2d2d">B (LRU)</text><text x="480" y="62" text-anchor="middle" font-size="6.1" fill="#8f2d2d">evict next!</text>
+            <rect x="534" y="32" width="54" height="40" rx="6" fill="#e4e0d7" stroke="#8b8f96"/><text x="561" y="55" text-anchor="middle" font-size="7.4" font-weight="800" fill="#4a525d">TAIL</text>
+            <line x1="236" y1="52" x2="256" y2="52" stroke="#245d6d" stroke-width="1.5"/>
+            <line x1="332" y1="52" x2="352" y2="52" stroke="#245d6d" stroke-width="1.5"/>
+            <line x1="422" y1="52" x2="442" y2="52" stroke="#245d6d" stroke-width="1.5"/>
+            <line x1="518" y1="52" x2="534" y2="52" stroke="#245d6d" stroke-width="1.5"/>
+            <line x1="142" y1="52" x2="176" y2="52" stroke="#a87122" stroke-width="1.4" stroke-dasharray="3 2"/>
+            <text x="380" y="96" text-anchor="middle" font-size="6.9" font-weight="700" fill="#626872">Both structures guarded by 1 ReentrantLock — capacity == 1 works seamlessly with HEAD ⇄ A ⇄ TAIL!</text>
+          </svg>
+        </div>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ BROKEN — Corrupts DLL pointers &amp; leaks map!</span><span>BadLru.java</span></div>
+            <pre>// CHM does NOT protect the doubly-linked list!
+Map&lt;K, Node&gt; map = new ConcurrentHashMap&lt;&gt;();
+// Bug 1: forgot to check capacity &lt;= 0
+// Bug 2: evicted tail.prev from list, FORGOT map.remove(old.k)!
+// Bug 3: concurrent unlink() creates cycles / NPE!</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ SAFE O(1) LRU with sentinel head/tail + lock!</span><span>ThreadSafeLru.java</span></div>
+            <pre>public V get(K key) {
+  lock.lock();
+  try {
+    Node&lt;K,V&gt; n = map.get(key);
+    if (n == null) return null;
+    unlink(n); insertAfterHead(n); // Promote to MRU!
+    return n.val;
+  } finally { lock.unlock(); }
+}
+public void put(K key, V val) {
+  lock.lock();
+  try {
+    if (map.containsKey(key)) {
+      Node&lt;K,V&gt; n = map.get(key); n.val = val;
+      unlink(n); insertAfterHead(n); return;
+    }
+    if (map.size() == capacity) {
+      Node&lt;K,V&gt; victim = tail.prev;
+      unlink(victim); map.remove(victim.key); // BOTH!
+    }
+    Node&lt;K,V&gt; fresh = new Node&lt;&gt;(key, val);
+    map.put(key, fresh); insertAfterHead(fresh);
+  } finally { lock.unlock(); }
+}</pre>
+          </div>
+        </div>
+        <div class="callout"><strong class="cl">Subtle detail · <code>get()</code> MUTATES the linked list!</strong>Many beginners try using a <code>ReadWriteLock</code> thinking <code>get()</code> is a read — <strong>NO!</strong> In an LRU cache, <code>get()</code> moves the hit node to the MRU head (writing <code>prev</code>/<code>next</code> pointers!), so it needs an <strong>exclusive lock</strong>! (At huge read QPS, shard into 16 independent LRU segments!)</div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch pointer rewiring"><span class="sec-num">4</span>Watch exact sentinel pointer rewiring on <code>put(D)</code></h2>
+        <div id="lruPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 classic LRU bugs</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · FORGETTING map.remove(victim.key)</span><h4>Evicted node from list, left ghost entry in <code>HashMap</code>!</h4></div>
+            <p>Map grows infinitely leaking RAM, and a later <code>get()</code> returns the evicted dead node and corrupts list pointers!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Every <code>Node</code> must store its own <code>key</code> field so eviction does <code>unlink(victim); map.remove(victim.key);</code> in O(1)!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · capacity == 0</span><h4><code>put()</code> tries to evict <code>tail.prev</code> — which is the sentinel <code>head</code>!</h4></div>
+            <p>Deleting the dummy sentinel destroys the entire linked list and throws <code>NullPointerException</code>!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Validate <code>if (capacity &lt;= 0) throw new IllegalArgumentException();</code> right inside the constructor!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · FORGETTING unlink() BEFORE RE-INSERT</span><h4>Moved an existing node to head without unlinking its old neighbors first!</h4></div>
+            <p>Creates a silent cycle inside the doubly-linked list, causing infinite loops or corrupted evictions.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always call <code>unlink(n)</code> first, then <code>insertAfterHead(n)</code> — encapsulated cleanly in two 4-line private helpers!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Use <strong>sentinel dummy <code>head</code> &amp; <code>tail</code> nodes</strong> so <code>unlink</code>/<code>insert</code> are 4 null-free lines!</li>
+            <li>Store <code>key</code> inside each DLL <code>Node</code> so eviction calls <code>map.remove(victim.key)</code> in O(1).</li>
+            <li>Guard <strong>both</strong> map &amp; list under <strong>one exclusive <code>ReentrantLock</code></strong> (always unlock in <code>finally</code>!).</li>
+            <li>Shard into N striped LRU buckets when single-lock contention becomes hot under 64 cores!</li>
+            <li>Know the stdlib shortcut: <code>new LinkedHashMap&lt;&gt;(cap, 0.75f, true)</code> wrapped in a lock.</li>
+            <li>Validate <code>capacity &gt; 0</code> in the constructor!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't use <code>ConcurrentHashMap</code> thinking it automatically makes an LRU cache thread-safe!</li>
+            <li>Don't use a <code>ReadWriteLock</code> read-lock for <code>get()</code> — LRU <code>get()</code> mutates pointers!</li>
+            <li>Don't use Java's <code>LinkedList.remove(node)</code> — that scans in <strong>O(N)</strong> instead of O(1)!</li>
+            <li>Don't forget to handle updating an <em>already existing</em> key (must update value AND promote to MRU without evicting!).</li>
+            <li>Don't store huge unbounded values without considering byte-weight limits or TTL expiry.</li>
+            <li>Don't skip writing a multi-threaded stress test verifying <code>map.size() &lt;= capacity</code>!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong><code>HashMap</code> + custom doubly-linked list</strong> delivers true <strong>O(1)</strong> <code>get</code>, <code>put</code>, and eviction!</li>
+          <li><strong>Sentinel <code>head</code>/<code>tail</code> nodes</strong> eliminate null checks completely.</li>
+          <li><strong>1 exclusive lock</strong> must protect BOTH map and list — <code>get()</code> mutates order, and <code>ConcurrentHashMap</code> alone corrupts pointers!</li>
+          <li>To scale past one lock under heavy QPS, <strong>stripe into 16 independent LRU shards</strong> by <code>hash(key) % 16</code>.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Explain why <code>java.util.LinkedList</code> CANNOT be used to build an O(1) LRU cache even when paired with a <code>HashMap&lt;K, V&gt;</code> — and how a custom <code>Node</code> class fixes it!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><code>LinkedList.remove(Object)</code> searches linearly from the head in <strong>O(N)</strong> because callers don't hold a pointer to Java's internal node wrapper! Writing your own tiny <code>Node(key, val, prev, next)</code> stored as the <code>HashMap</code> value lets <code>unlink(node)</code> rewire neighbors in strictly <strong>O(1)</strong>!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/LinkedHashMap.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 — LinkedHashMap</strong><span>Access-order mode &amp; <code>removeEldestEntry()</code> official Javadoc.</span></a>
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 — ReentrantLock</strong><span>Protecting compound map + doubly-linked list invariants.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="6-4-lld-rate-limiter-java.html">← 6.4 LLD: Rate Limiter</a><a class="btn-solid" href="6-6-lld-elevator-system.html">6.6 LLD: Elevator System →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const CAP = 3;
+      let list = []; // index 0 = MRU, end = LRU
+      let hits = 0, evicts = 0;
+      function paintLru(msg) {
+        const viz = document.getElementById('lruViz');
+        viz.innerHTML = `<div style="font-size:0.75rem;font-weight:700;color:#626872;margin-bottom:0.4rem;">MRU (head.next) ──────────────── LRU (tail.prev)</div>
+          <div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;">
+            <span style="padding:0.25rem 0.5rem;border-radius:6px;background:#e4e0d7;font-size:0.72rem;font-weight:800;">HEAD</span>
+            ${list.length === 0 ? '<span style="font-size:0.76rem;color:#8b8f96;">[ empty ]</span>' : list.map(k => `<span style="padding:0.35rem 0.7rem;border-radius:7px;background:#245d6d;color:#fff;font-size:0.82rem;font-weight:800;">${k}</span>`).join('<span>⇄</span>')}
+            <span style="padding:0.25rem 0.5rem;border-radius:6px;background:#e4e0d7;font-size:0.72rem;font-weight:800;">TAIL</span>
+          </div>`;
+        document.getElementById('lruSize').textContent = `${list.length} / ${CAP}`;
+        document.getElementById('lruHits').textContent = String(hits);
+        document.getElementById('lruEvicts').textContent = String(evicts);
+        if (msg) document.getElementById('lruLog').textContent = msg;
+      }
+      document.querySelectorAll('[data-lru]').forEach(btn => btn.addEventListener('click', () => {
+        const act = btn.dataset.lru;
+        if (act === 'reset') { list = []; hits = 0; evicts = 0; paintLru('Cache cleared!'); return; }
+        const [op, k] = act.split(':');
+        const idx = list.indexOf(k);
+        if (op === 'get') {
+          if (idx >= 0) { hits++; list.splice(idx, 1); list.unshift(k); paintLru(`get(${k}): HIT! Unlinked & promoted ${k} to MRU head.`); }
+          else paintLru(`get(${k}): MISS — key not found in HashMap.`);
+        } else {
+          if (idx >= 0) { list.splice(idx, 1); list.unshift(k); paintLru(`put(${k}): Updated existing key & promoted ${k} to MRU head (no eviction!).`); }
+          else {
+            let msg = `put(${k}): Inserted at MRU head.`;
+            if (list.length === CAP) { const v = list.pop(); evicts++; msg = `put(${k}): Full! Evicted LRU tail (${v}) from BOTH list AND HashMap, then inserted ${k} at head.`; }
+            list.unshift(k); paintLru(msg);
+          }
+        }
+      }));
+      paintLru();
+
+      SDEngine.createSeqPlayer('lruPlayer', {
+        lanes: [
+          { icon: '☕', name: 'put(D)', sub: 'Cap = 3 full' },
+          { icon: '🗺️', name: 'HashMap', sub: '{A, C, B}' },
+          { icon: '🔗', name: 'DLL List', sub: 'H⇄A⇄C⇄B⇄T' },
+        ],
+        chapters: [
+          { label: 'Evict victim B + insert D in O(1)', steps: [
+            { from: 0, to: 2, pill: 'victim = tail.prev (B)', tone: 'warn', states: [['Need 1 slot', 'warn'], ['{A,C,B}', 'info'], ['tail.prev = B', 'warn']], title: 'Step 1: Locate LRU victim directly via tail.prev', body: 'No traversal needed — `tail.prev` finds oldest key `B` in O(1)!', why: 'Sentinel `tail` guarantees `tail.prev` is always safe when `size > 0`.', wireTitle: 'Unlink', wire: 'C.next = tail; tail.prev = C;' },
+            { from: 0, to: 1, pill: 'map.remove(victim.key="B")', tone: 'bad', states: [['Removing B', 'warn'], ['{A,C} ✓', 'ok'], ['H⇄A⇄C⇄T', 'ok']], title: 'Step 2: Remove B from HashMap too!', body: 'Crucial! Because `Node` stores `key`, we delete `B` from `map` in O(1) — zero ghost entries!', why: 'Maintains exact invariant: `map.size() == list.length`.', wireTitle: 'Map', wire: 'map.remove("B"); // size now 2' },
+            { from: 0, to: 2, pill: 'insertAfterHead(D) + map.put(D)', tone: 'ok', states: [['Done O(1)!', 'ok'], ['{D,A,C} ✓', 'ok'], ['H⇄D⇄A⇄C⇄T ✓', 'ok']], title: 'Step 3: Insert D right after dummy HEAD!', body: 'Final order: `D` (MRU) → `A` → `C` (LRU). Both structures stay 100% consistent under `ReentrantLock`.', why: 'Pure O(1) time regardless of whether capacity is 3 or 3,000,000!', wireTitle: 'Insert', wire: 'map.put("D", nodeD); H⇄D⇄A⇄C⇄T' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why does a production LRU cache pair a `HashMap` with a custom doubly-linked list?', o: ['To sort keys alphabetically', '`HashMap` gives O(1) lookup and the DLL gives O(1) move-to-front + tail eviction!', 'To replace garbage collection', 'To encrypt values'], a: 1, ok: 'Exact! Together every `get` and `put` runs in constant O(1) time.', no: 'Neither structure alone achieves O(1) lookup AND O(1) recency reordering.' },
+        { q: 'Why does using `ConcurrentHashMap` with an unsynchronized doubly-linked list FAIL under concurrency?', o: ['CHM is slower', 'CHM only protects individual map buckets — concurrent threads still corrupt shared `prev`/`next` list pointers!', 'CHM forbids `null` keys only', 'Java refuses to compile it'], a: 1, ok: 'Spot on! Protect BOTH map and list with one exclusive lock.', no: 'Compound multi-structure invariants always require a single lock covering both.' },
+        { q: 'Why can\'t you use a `ReadWriteLock` read-lock inside an LRU cache\'s `get()` method?', o: ['Read locks are illegal on maps', 'Because LRU `get()` *mutates* the linked list by moving the hit node to the MRU head!', 'Read locks slow reads', 'Only `put()` exists'], a: 1, ok: 'Yes! Moving a node rewrites `prev`/`next` pointers — a write operation!', no: 'Two concurrent "readers" mutating DLL pointers race violently.' },
+        { q: 'Why must each doubly-linked list `Node` store its own `key` field?', o: ['For debugging logs only', 'To sort strings', 'So eviction via `tail.prev` can execute `map.remove(victim.key)` in O(1)!', 'To satisfy `equals()`'], a: 2, ok: 'Exact! Without `victim.key`, you couldn\'t delete the evicted entry from the `HashMap`!', no: 'Evicting from the list alone leaks ghost keys inside the map forever.' },
+        { q: 'What problem do sentinel dummy `head` and `tail` nodes eliminate?', o: ['Lock contention', 'Network timeouts', 'Hash collisions', 'All `if (node == head)` / `null` boundary special cases during `unlink()` and `insert()`!'], a: 3, ok: 'Spot on! Every real node always sits strictly between two non-null neighbors.', no: 'Dummy sentinels turn pointer manipulation into 4 clean null-free lines.' },
+        { q: 'When scaling a thread-safe LRU cache across 64 CPU cores, how do you cut lock contention?', o: ['Shard into e.g. 16 independent LRU caches (`hash(key) % 16`), each with its own lock!', 'Remove all locks', 'Switch to `LinkedList`', 'Set capacity to 0'], a: 0, ok: 'Yes! Lock striping cuts contention by 16× cleanly (Caffeine uses even smarter striped buffers!).', no: 'Splitting one global lock into N independent shards multiplies throughput.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

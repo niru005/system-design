@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 5.6: Microservices, Service Discovery, gRPC &amp; GraphQL | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="56">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>5.6 Microservices, gRPC &amp; GraphQL</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 5: Async &amp; Microservices</a><span>/</span><span>Lesson 5.6</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 5.6 · Phase 5 Async Systems &amp; Microservices</div>
+          <h1>Microservices, discovery, gRPC &amp; GraphQL</h1>
+          <p class="hero-lead">A well-structured <strong>modular monolith</strong> beats a messy fleet of 25 premature microservices every day of the week. Splitting turns a <strong>10-nanosecond Java method call</strong> into a flaky network hop! Learn <em>when</em> splitting truly pays off (not just team size!), how services locate each other (<strong>Service Discovery</strong>), and how to pick between <strong>REST, gRPC, and GraphQL</strong>.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 25 minutes</span>
+            <span class="meta-pill">Builds on 0.8 REST &amp; 5.1–5.5</span>
+            <span class="meta-pill">gRPC &amp; GraphQL Official Docs</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Decide cleanly between a <strong>modular monolith</strong> vs. <strong>microservices</strong> using boundaries, scaling needs <em>and</em> team structure.</li>
+            <li>Explain how <strong>Service Discovery</strong> (DNS / Kubernetes Services / Consul) replaces hardcoded IPs.</li>
+            <li>Compare <strong>REST (JSON)</strong>, <strong>gRPC (HTTP/2 + Protobuf)</strong>, and <strong>GraphQL (client-shaped queries)</strong>!</li>
+            <li>Avoid the #1 nightmare: a <strong>distributed monolith</strong> sharing one database across services!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="why">
+        <h2 class="sec-h" data-toc="Food truck vs. food court"><span class="sec-num">1</span>When to split — and why team size alone never decides!</h2>
+        <p>Think of a <strong>food truck</strong> (modular monolith) vs. a <strong>food court</strong> (microservices). One food truck with 4 chefs working calmly inside clear stations — prep, grill, plating, cashier — moves wildly fast. Turning a 5-person food truck into 12 separate stalls where chefs have to walkie-talkie every tomato slice across the courtyard slows everyone down!</p>
+        <p><strong>Crucial judgment:</strong> Never split strictly because you hit "X engineers." Three real factors decide together:</p>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>1. Clear domain boundaries</strong><p>If Checkout, Fraud, and Shipping constantly edit the same tables in lockstep, splitting creates painful coordination instead of speed. <em>Wait until seams are clear!</em></p><div class="v-ex">Bad split = "distributed monolith" needing simultaneous deploys.</div></div>
+          <div class="vocab-card"><strong>2. Very different scaling needs</strong><p>Even a small 6-person team may split out <strong>Video Transcoding</strong> (huge GPU/CPU spikes) from the lightweight Auth/Billing API!</p><div class="v-ex">Scale 1 heavy worker without cloning the entire monolith!</div></div>
+          <div class="vocab-card"><strong>3. Team autonomy</strong><p>Once multiple independent teams step on each other's deploy queues and release cycles, separate services let each team ship safely on its own schedule.</p><div class="v-ex">Requires own CI/CD, observability, on-call &amp; DB ownership!</div></div>
+          <div class="vocab-card"><strong>API Gateway / BFF</strong><p>A single front door handling auth, TLS, rate limits &amp; routing — or a Backend-for-Frontend tailored for mobile vs. web screens.</p><div class="v-ex">Mobile makes 1 call instead of 5 internal service calls!</div></div>
+          <div class="vocab-card"><strong>Distributed monolith</strong><p>Services deployed separately yet sharing one DB schema or forced to release in lockstep — all network pain, zero speed!</p><div class="v-ex">Rename 1 SQL column → 6 teams break at once.</div></div>
+          <div class="vocab-card"><strong>Over- / under-fetching</strong><p><em>Over:</em> API sends 40 unused JSON fields to a phone. <em>Under:</em> UI must fire 4 sequential API calls to draw 1 screen.</p><div class="v-ex">The exact problem GraphQL &amp; BFFs were invented to solve!</div></div>
+        </div>
+        <div class="calc-card" aria-label="Synchronous chain availability and latency calculator" style="margin-top:1.1rem;">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="msHops">Required synchronous service hops</label><span id="vMsHops">6 services</span></div>
+              <input type="range" id="msHops" min="1" max="12" value="6">
+            </div>
+            <div><div class="calc-row-top"><label for="msSla">Each service's uptime SLA</label><span id="vMsSla">99.5%</span></div>
+              <select id="msSla">
+                <option value="0.99">99.0% (~7.2 hrs down/month each)</option>
+                <option value="0.995" selected>99.5% (~3.6 hrs down/month each)</option>
+                <option value="0.999">99.9% (~43 min down/month each)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="msLat">Avg network + processing per hop</label><span id="vMsLat">35 ms</span></div>
+              <input type="range" id="msLat" min="10" max="120" step="5" value="35">
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="msAvail">97.04%</div><div class="calc-big-lbl">Combined end-to-end availability!</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="msDown">21.3 hrs/mo</strong><span>Expected downtime / month</span></div>
+              <div class="calc-sub"><strong id="msTotalLat">210 ms</strong><span>Sequential total latency</span></div>
+              <div class="calc-sub"><strong id="msErrRate">2.96%</strong><span>Requests failing!</span></div>
+              <div class="calc-sub"><strong id="msVerdict">Too fragile ⚠️</strong><span>Chain health</span></div>
+            </div>
+            <div class="calc-note" id="msNote">Even when every individual service promises 99.5% uptime, chaining 6 synchronously multiplies downtime nearly 6×! Decouple non-critical steps via async queues/events!</div>
+            <p class="calc-disclaimer">Independent serial failure math: combined = SLA^hops; sequential latency = hops × avg hop ms (parallel fan-out lowers latency but keeps error multiplication!).</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="discovery">
+        <h2 class="sec-h" data-toc="Service discovery"><span class="sec-num">2</span>Service Discovery: how pods find each other when IPs vanish</h2>
+        <p>In containers and Kubernetes, pods die, restart, and auto-scale constantly — their IP address changes every deploy! Hardcoding <code>http://10.0.4.19:8080</code> breaks within hours. <strong>Service Discovery</strong> gives every logical service a stable name (like <code>http://payments-service</code>) backed by a live registry of healthy pod IPs.</p>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>Client-side discovery (e.g., Eureka / Consul)</h3>
+            <svg viewBox="0 0 320 92" aria-label="Client side service discovery">
+              <rect x="14" y="32" width="76" height="30" rx="6" fill="#e6eff1" stroke="#245d6d"/><text x="52" y="50" text-anchor="middle" font-size="7.3" font-weight="800" fill="#1a4c59">Order Pod</text>
+              <line x1="90" y1="38" x2="128" y2="24" stroke="#a87122" stroke-width="1.4" stroke-dasharray="3 2"/>
+              <rect x="128" y="10" width="90" height="26" rx="6" fill="#f7eedc" stroke="#a87122"/><text x="173" y="26" text-anchor="middle" font-size="7" font-weight="700" fill="#7a4f12">Registry (Consul)</text>
+              <line x1="90" y1="54" x2="216" y2="62" stroke="#2b6848" stroke-width="1.8"/>
+              <rect x="216" y="48" width="90" height="30" rx="6" fill="#e6f0ea" stroke="#2b6848"/><text x="261" y="66" text-anchor="middle" font-size="7.2" font-weight="800" fill="#22593a">Payment Pods</text>
+            </svg>
+            <p>Caller queries registry, caches live healthy IPs locally, and load-balances itself.</p>
+          </div>
+          <div class="cmp-card"><h3>Server-side / DNS (Kubernetes default!)</h3>
+            <svg viewBox="0 0 320 92" aria-label="Kubernetes server-side DNS service discovery">
+              <rect x="14" y="32" width="72" height="30" rx="6" fill="#e6eff1" stroke="#245d6d"/><text x="50" y="50" text-anchor="middle" font-size="7.3" font-weight="800" fill="#1a4c59">Order Pod</text>
+              <line x1="86" y1="47" x2="118" y2="47" stroke="#245d6d" stroke-width="1.6"/>
+              <rect x="118" y="24" width="84" height="44" rx="6" fill="#eaebf3" stroke="#464878" stroke-width="1.5"/><text x="160" y="43" text-anchor="middle" font-size="6.9" font-weight="800" fill="#464878">K8s Service DNS</text><text x="160" y="55" text-anchor="middle" font-size="6.1" fill="#464878">payments-svc</text>
+              <line x1="202" y1="38" x2="232" y2="28" stroke="#2b6848" stroke-width="1.5"/>
+              <line x1="202" y1="56" x2="232" y2="68" stroke="#2b6848" stroke-width="1.5"/>
+              <rect x="232" y="14" width="74" height="26" rx="5" fill="#e6f0ea" stroke="#2b6848"/><text x="269" y="30" text-anchor="middle" font-size="7" font-weight="700" fill="#22593a">Pay Pod 1</text>
+              <rect x="232" y="54" width="74" height="26" rx="5" fill="#e6f0ea" stroke="#2b6848"/><text x="269" y="70" text-anchor="middle" font-size="7" font-weight="700" fill="#22593a">Pay Pod 2</text>
+            </svg>
+            <p>App just calls <code>http://payments-svc</code>; Kubernetes routes transparently to healthy pods (remember DNS caching gotchas!).</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="explorer">
+        <h2 class="sec-h" data-toc="REST vs. gRPC vs. GraphQL"><span class="sec-num">3</span>Explore REST vs. gRPC vs. GraphQL</h2>
+        <div id="apiExplorer"></div>
+      </section>
+
+      <section class="sec" id="classifier">
+        <h2 class="sec-h" data-toc="Pick the right protocol"><span class="sec-num">4</span>Interactive: pick REST, gRPC, or GraphQL</h2>
+        <div id="protoClf"></div>
+        <div class="code-cmp" style="margin-top:1.1rem;">
+          <div class="code-box good">
+            <div class="code-box-head"><span>gRPC contract (compact binary!)</span><span>orders.proto</span></div>
+            <pre>service OrderService {
+  rpc GetOrder (OrderReq) returns (OrderReply);
+}
+message OrderReq { int64 order_id = 1; }
+message OrderReply { int64 id = 1; string status = 2; }</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>GraphQL query (exact client fields!)</span><span>mobile_home.graphql</span></div>
+            <pre>query HomeScreen($id: ID!) {
+  order(id: $id) {
+    status        # Only asks for 2 fields — zero bloat!
+    totalRupees
+  }
+}</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch Gateway → gRPC flow"><span class="sec-num">4b</span>Watch 1 mobile screen served via Gateway + Discovery + gRPC</h2>
+        <div id="msPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 microservice traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · DISTRIBUTED MONOLITH</span><h4>20 microservices — yet ALL 20 share the exact same PostgreSQL tables!</h4></div>
+            <p>One column rename breaks 6 services simultaneously; teams must deploy together every night.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Every microservice must <strong>own its own private schema/database</strong> and talk only via versioned APIs or events (Kafka/Outbox) — never reach into another service's SQL tables!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · GRAPHQL N+1 EXPLOSION</span><h4>One nested GraphQL query triggers 1,400 SQL queries!</h4></div>
+            <p>Fetching 50 orders → each resolving <code>user</code> → each resolving <code>address</code> fires one DB query per row!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Batch nested lookups with <strong>DataLoader</strong>, cap max query depth/cost, and disable unbounded recursive queries on public endpoints!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · JVM DNS CACHING FOREVER</span><h4>Auto-scaled new gRPC/HTTP pods get zero traffic (or old dead IP fails)!</h4></div>
+            <p>gRPC keeps long-lived HTTP/2 TCP connections pinned to 1 pod; standard L4 LB doesn't rebalance existing connections!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use an <strong>L7 proxy/mesh</strong> (Envoy, Linkerd, Istio) or client-side gRPC load balancing with healthy keepalive connection rotation.</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Start with a clean <strong>modular monolith</strong>; extract services only along clear boundaries or different scaling profiles!</li>
+            <li>Use <strong>gRPC (Protobuf + HTTP/2)</strong> for fast typed internal service-to-service calls.</li>
+            <li>Use <strong>REST</strong> for public APIs, webhooks, and simple browser/CDN caching.</li>
+            <li>Use <strong>GraphQL</strong> when diverse UIs (mobile/web/watch) need flexible nested reads — with DataLoader &amp; depth limits!</li>
+            <li>Give each extracted service its own <strong>private data store</strong>, timeouts, metrics &amp; tracing (trace IDs!).</li>
+            <li>Use <strong>Service Discovery</strong> + health checks instead of hardcoded IP addresses.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't split into microservices solely because a blog post says "big tech does it."</li>
+            <li>Don't assume team size alone decides — unclear boundaries &amp; mismatched scaling needs matter just as much!</li>
+            <li>Don't let two microservices join or mutate the exact same database tables.</li>
+            <li>Don't expose deep unguarded GraphQL queries to anonymous internet clients (easy DoS!).</li>
+            <li>Don't put an L4-only load balancer in front of long-lived gRPC connections without L7 awareness!</li>
+            <li>Don't chain 8 synchronous microservice calls together — latency multiplies &amp; availability tanks (<code>0.99⁸ ≈ 92%!</code>).</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 7 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>A <strong>modular monolith</strong> beats premature microservices; split for <strong>clear boundaries, radically different scaling needs, and team autonomy</strong> — never team size alone!</li>
+          <li><strong>Service Discovery</strong> resolves logical names (<code>payments-svc</code>) to healthy ephemeral pod IPs automatically.</li>
+          <li>Pick the wire style intentionally: <strong>REST</strong> (public/cacheable), <strong>gRPC</strong> (fast typed internal), <strong>GraphQL</strong> (flexible client UI reads).</li>
+          <li>Never chain 8 synchronous hops — and watch out for the hidden <strong>availability math</strong> (<code>0.99⁸ ≈ 92%</code>)!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A 7-engineer food-delivery startup runs one clean Java Spring Boot monolith. Orders + Payments are tightly coupled, <strong>but</strong> a new ML route-ETA feature eats 10× more CPU/RAM and crashes pods during dinner rush. Should they split into 10 microservices — or what is the smallest smart move?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><strong>Do NOT split into 10 microservices!</strong> Keep Orders, Payments, Users, and Restaurants inside the clean modular monolith (local SQL ACID transactions!), and extract <strong>ONLY the single heavy ETA/ML worker</strong> into its own service (communicating via gRPC or a queue) so it scales independently without risking checkout uptime!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://grpc.io/docs/what-is-grpc/introduction/" target="_blank" rel="noopener noreferrer"><strong>gRPC — Official Introduction</strong><span>HTTP/2 multiplexing, Protocol Buffers &amp; streaming RPCs.</span></a>
+          <a class="ref-card" href="https://graphql.org/learn/" target="_blank" rel="noopener noreferrer"><strong>GraphQL — Official Learn Guide</strong><span>Queries, schemas, over-fetching vs. under-fetching &amp; best practices.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="5-5-transactional-outbox.html">← 5.5 Transactional Outbox</a><a class="btn-solid" href="5-7-circuit-breakers-bulkheads.html">5.7 Circuit breakers &amp; load shedding →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const mhEl = document.getElementById('msHops'), msEl = document.getElementById('msSla'), mlEl = document.getElementById('msLat');
+      function updMs() {
+        const hops = +mhEl.value, sla = +msEl.value, lat = +mlEl.value;
+        document.getElementById('vMsHops').textContent = `${hops} service${hops > 1 ? 's' : ''}`;
+        document.getElementById('vMsSla').textContent = `${(sla * 100).toFixed(1)}%`;
+        document.getElementById('vMsLat').textContent = `${lat} ms`;
+        const comb = Math.pow(sla, hops);
+        const pct = (comb * 100).toFixed(2);
+        const err = ((1 - comb) * 100).toFixed(2);
+        const downHrs = ((1 - comb) * 720).toFixed(1);
+        document.getElementById('msAvail').textContent = `${pct}%`;
+        document.getElementById('msDown').textContent = `${downHrs} hrs/mo`;
+        document.getElementById('msTotalLat').textContent = `${hops * lat} ms`;
+        document.getElementById('msErrRate').textContent = `${err}%`;
+        document.getElementById('msVerdict').textContent = comb >= 0.99 ? 'Healthy ✓' : comb >= 0.97 ? 'Fragile ⚠️' : 'Painful! ✕';
+        document.getElementById('msNote').textContent = hops === 1
+          ? `1 service (modular monolith!) keeps the full ${(sla * 100).toFixed(1)}% SLA and just ${lat} ms latency — zero extra network tax!`
+          : `Chaining ${hops} synchronous services at ${(sla * 100).toFixed(1)}% each drops combined uptime to ${pct}% (~${downHrs} hrs down/month) and adds up to ${hops * lat} ms latency! Move non-critical steps to async queues.`;
+      }
+      [mhEl, msEl, mlEl].forEach(el => el.addEventListener('input', updMs)); updMs();
+
+      SDEngine.createSeqPlayer('msPlayer', {
+        lanes: [
+          { icon: '📱', name: 'Mobile App', sub: 'REST / GraphQL' },
+          { icon: '🚪', name: 'API Gateway', sub: 'Auth + BFF' },
+          { icon: '🧭', name: 'Discovery', sub: 'K8s DNS / Envoy' },
+          { icon: '⚡', name: 'Order / Fraud', sub: 'Internal gRPC' },
+        ],
+        chapters: [
+          { label: 'Public edge → fast internal gRPC', steps: [
+            { from: 0, to: 1, pill: 'GET /home (REST JSON)', tone: 'info', states: [['1 mobile call!', 'ok'], ['JWT auth + rate limit', 'info'], ['Idle', 'neutral'], ['Idle', 'neutral']], title: 'Step 1: Mobile makes 1 simple HTTPS call', body: 'Public edge stays human-readable, cacheable REST/GraphQL — never exposes internal microservices directly.', why: 'Zero over-fetching or awkward browser gRPC issues!', wireTitle: 'Edge request', wire: 'GET /api/v1/home · Authorization: Bearer <jwt>' },
+            { from: 1, to: 2, pill: 'Resolve order-svc', tone: 'info', states: [['Waiting', 'neutral'], ['Cache IP list', 'info'], ['2 healthy pods', 'ok'], ['Idle', 'neutral']], title: 'Step 2: Discovery returns live healthy pod IPs', body: 'Gateway avoids hardcoded container IPs — dead pods vanish from the pool automatically.', why: 'Survives constant deploys & autoscaling cleanly!', wireTitle: 'Discovery', wire: 'order-svc -> [10.0.4.12:9090, 10.0.4.19:9090]' },
+            { from: 1, to: 3, pill: 'gRPC GetOrder(42) [28 B!]', tone: 'ok', states: [['Waiting', 'neutral'], ['HTTP/2 mux', 'ok'], ['Healthy', 'ok'], ['Protobuf 4 ms!', 'ok']], title: 'Step 3: Internal hop uses compact binary gRPC', body: 'Strict `.proto` contract prevents accidental field breaks between teams; payload is 5× smaller than JSON!', why: 'Fast typed internal RPCs inside the cluster; simple REST outside.', wireTitle: 'gRPC frame', wire: 'OrderReq { order_id: 42 } -> OrderReply { status: "PACKED" } (28 bytes)' },
+            { from: 1, to: 0, pill: '200 OK { trimmed JSON }', tone: 'ok', dashed: true, states: [['Rendered ✓', 'ok'], ['Done!', 'ok'], ['Idle', 'neutral'], ['Idle', 'neutral']], title: 'Step 4: Single clean mobile response!', body: 'Notice how we also avoided chaining 8 synchronous calls — non-critical updates travel asynchronously over Kafka!', why: 'Best of all worlds: clean edge, fast core, resilient uptime!', wireTitle: 'Response', wire: '200 OK · 19 ms total · 1 round trip from phone' },
+          ]},
+        ]
+      });
+      SDEngine.createExplorer('apiExplorer', [
+        { label: 'REST (JSON)', title: 'REST over HTTP/JSON (the web workhorse)', def: 'Resources as URLs (`/orders/42`) manipulated with standard HTTP verbs (`GET`, `POST`, `PATCH`, `DELETE`).', plain: 'Human-readable, universally supported, and works effortlessly with CDNs & browser caching!', everyday: ['Standard printed menu — anyone can read item #42 without special tools.'], technical: ['Public partner APIs, webhooks, CRUD web backends, OpenAPI/Swagger contracts.'], breaks: ['Over-fetching (sending 40 fields when phone only needs 2) or under-fetching (3 round trips to build 1 screen).'], fix: ['Keep public REST clean; add purpose-built endpoints or BFF/GraphQL when UI round trips hurt.'] },
+        { label: 'gRPC (Protobuf)', title: 'gRPC — HTTP/2 + binary Protocol Buffers', def: 'Strict `.proto` schema compiled into fast strongly-typed Java stubs talking binary over multiplexed HTTP/2.', plain: 'Compact payloads (3–8× smaller than JSON!), strict contracts, and native bi-directional streaming!', everyday: ['Two pilots talking concise aviation shorthand instead of reading full English essays.'], technical: ['Internal low-latency service-to-service calls (`Order → Fraud → Inventory`) and live streaming.'], breaks: ['Harder to curl/debug casually by eye.', 'Long-lived HTTP/2 connections break naive L4 load balancing!'], fix: ['Use L7 Envoy/mesh load balancing & server reflection tools (`grpcurl`) for debugging.'] },
+        { label: 'GraphQL', title: 'GraphQL — ask for the exact JSON shape you want', def: 'Single `/graphql` endpoint with a strongly-typed graph schema where the *client* selects exact fields in 1 request.', plain: 'Eliminates mobile over-fetching and multi-call screens (1 mobile screen = 1 request!).', everyday: ['Filling out a checklist card telling the kitchen "only fries + water, no salad" — zero wasted dishes!'], technical: ['Mobile apps, dashboards & API gateways aggregating data from several backend microservices.'], breaks: ['**N+1 SQL query storms**, complex HTTP CDN caching (`POST`!), and costly deeply-nested abusive queries.'], fix: ['Enforce query depth/cost caps, DataLoader batching & persisted queries!'] },
+      ], (items, active) => {
+        const colors = ['#245d6d', '#2b6848', '#464878'];
+        const subs = ['GET /orders · JSON', '.proto · HTTP/2', 'POST /graphql'];
+        return `<svg viewBox="0 0 320 106" aria-label="REST gRPC GraphQL comparison">
+          ${items.map((it, i) => {
+            const x = 12 + i * 102, sel = i === active;
+            return `<g data-exp="${i}" style="cursor:pointer">
+              <rect x="${x}" y="16" width="94" height="72" rx="9" fill="${sel ? '#ffffff' : '#faf9f5'}" stroke="${sel ? colors[i] : '#d8d2c6'}" stroke-width="${sel ? 2.4 : 1.2}"/>
+              <text x="${x + 47}" y="44" text-anchor="middle" font-size="8.4" font-weight="800" fill="${sel ? colors[i] : '#4a525d'}">${it.label.split(' ')[0]}</text>
+              <text x="${x + 47}" y="62" text-anchor="middle" font-size="6.8" fill="#626872">${subs[i]}</text>
+              <rect x="${x + 16}" y="72" width="62" height="9" rx="4.5" fill="${sel ? colors[i] : '#e4e0d7'}"/>
+            </g>`;
+          }).join('')}
+        </svg>`;
+      });
+
+      SDEngine.createClassifier('protoClf', 'Which communication style fits best?', ['REST', 'gRPC', 'GraphQL'], [
+        { title: 'Public Stripe-style payment API for 10,000 external developers', desc: 'Must be easy to inspect in curl, well-cached, and universally compatible across every language.', ans: 'REST', why: 'Human-readable JSON + standard HTTP status codes & caching make REST unbeatable for public APIs!' },
+        { title: 'Internal Fraud-scoring RPC called 40,000 times/sec by Order Service', desc: 'Strict typed contract, ultra-low latency, compact binary payloads inside your private Kubernetes cluster.', ans: 'gRPC', why: 'Protobuf binary encoding + HTTP/2 multiplexing shines for high-QPS internal service-to-service calls!' },
+        { title: 'Mobile + Web + TV apps each showing totally different slices of a user profile', desc: 'Wants 1 single round trip on slow 4G mobile fetching exact needed fields with zero wasted bytes.', ans: 'GraphQL', why: 'GraphQL lets each client request its exact field tree in 1 round trip — just guard it with DataLoader & depth limits!' },
+        { title: 'Live bi-directional streaming of ride coordinates between server pods', desc: 'Internal Go/Java microservices exchanging continuous typed telemetry streams.', ans: 'gRPC', why: 'gRPC natively supports server, client, and bi-directional streaming over HTTP/2!' },
+      ]);
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why does team size ALONE fail as a rule for splitting a monolith into microservices?', o: ['Small teams cannot write Java', 'Unclear domain boundaries create a painful distributed monolith, while very different scaling needs (e.g., video encoding) justify extraction even for small teams!', 'Monoliths never scale past 100 users', 'Microservices cost zero ops effort'], a: 1, ok: 'Exact! Weigh domain clarity, scaling differences, AND team autonomy together.', no: 'Good splits follow clean seams and real operational or scaling benefits.' },
+        { q: 'What problem does Service Discovery solve in Kubernetes / cloud containers?', o: ['Compressing JPEGs', 'Mapping a stable logical service name (`payments-svc`) to live healthy pod IPs as pods constantly restart and autoscale!', 'Replacing TLS', 'Enforcing SQL schemas'], a: 1, ok: 'Spot on! Hardcoded container IPs break constantly in dynamic environments.', no: 'Pods are ephemeral — call logical service names backed by live health checks.' },
+        { q: 'What is the biggest hidden danger of chaining 8 synchronous microservices together, each 99% available?', o: ['Responses get cached too long', 'Combined availability drops to `0.99⁸ ≈ 92.3%` — nearly 8% failing requests!', 'Disk shrinks', 'JSON turns binary'], a: 1, ok: 'Yes! Synchronous chains multiply latency and crush availability — decouple with queues/events!', no: 'Multiply availabilities along any required synchronous chain.' },
+        { q: 'Why is gRPC widely preferred over REST/JSON for high-QPS internal microservice calls?', o: ['gRPC works without TCP', 'Strict `.proto` contracts + compact binary Protobuf over multiplexed HTTP/2 slash CPU & bandwidth!', 'Browsers run raw gRPC with zero proxies', 'gRPC automatically fixes SQL bugs'], a: 1, ok: 'Exact! Fast, typed, and supports streaming natively.', no: 'Protobuf binary payloads are much smaller and faster to parse than JSON.' },
+        { q: 'What classic GraphQL vulnerability crashes databases if left unguarded?', o: ['Leading `%` wildcards', 'N+1 resolver explosions & deeply nested recursive queries generating thousands of SQL calls per request!', 'UDP amplification', 'Missing cookies'], a: 1, ok: 'Spot on! Pair GraphQL with DataLoader batching and strict query depth/cost limits.', no: 'Every nested field resolver can silently trigger a separate DB query.' },
+        { q: 'Why does a plain L4 load balancer often imbalance gRPC traffic across newly added pods?', o: ['gRPC blocks ports', 'gRPC multiplexes all requests over long-lived HTTP/2 TCP connections — L4 only routes once per connection!', 'Protobuf disables DNS', 'Java forbids HTTP/2'], a: 1, ok: 'Yes! Use an L7 proxy/service mesh (Envoy/Linkerd) or client-side gRPC balancing.', no: 'L4 balances TCP connections, not individual RPC calls inside one persistent connection.' },
+        { q: 'What defines the dreaded "distributed monolith" anti-pattern?', o: ['Running 1 well-modularized jar', 'Multiple separately deployed microservices sharing the exact same database tables & needing lockstep releases!', 'Using PostgreSQL', 'Using Kafka'], a: 1, ok: 'Exact! Gets all the network pain of microservices with zero independence!', no: 'True microservices own their own private schema and release independently.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

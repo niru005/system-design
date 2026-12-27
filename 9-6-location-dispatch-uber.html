@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 9.6: Location-Based Services &amp; Dispatch (Uber / Maps) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="96">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>9.6 Location &amp; Dispatch (Uber)</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 9: Case Studies</a><span>/</span><span>Lesson 9.6</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 9.6 · Phase 9 Real-World HLD Case Studies</div>
+          <h1>Location &amp; dispatch (Uber / H3)</h1>
+          <p class="hero-lead"><strong>1 million active drivers</strong> sending GPS coordinates every <strong>4 seconds</strong> equals <strong>250,000 location writes per second!</strong> Writing those straight into PostgreSQL melts the database — and querying <code>WHERE lat BETWEEN ... AND lng BETWEEN ...</code> runs painfully slow. Solve both cleanly using <strong>Uber H3 hexagonal grids</strong>, in-memory <strong>Redis Geo / location cells</strong>, and atomic <strong>CAS dispatch arbitration</strong>!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 22 minutes</span>
+            <span class="meta-pill">Builds on 4.4 &amp; 6-mp</span>
+            <span class="meta-pill">Uber H3 Docs · Redis Geo</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Calculate live <strong>driver GPS write QPS</strong> (<code>1M drivers / 4s = 250K writes/s</code>!).</li>
+            <li>Compare <strong>Geohash (rectangles)</strong>, <strong>Quadtree</strong>, and <strong>Uber H3 (hexagons — uniform neighbor distance!)</strong>.</li>
+            <li>Keep live locations strictly in <strong>ephemeral in-memory Geo/H3 cells</strong> (TTL!) — batch-writing only trip breadcrumbs to cold storage!</li>
+            <li>Match nearby riders with <strong>k-ring cell expansion</strong> + atomic single-winner offer acceptance!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="calc">
+        <h2 class="sec-h" data-toc="Words you'll need & GPS math"><span class="sec-num">1</span>Words you'll need &amp; GPS write-storm math</h2>
+        <div class="vocab-grid" style="margin-bottom:0.95rem;">
+          <div class="vocab-card"><strong>Spatial Index</strong><p>Maps 2D Earth coordinates <code>(lat, lng)</code> into sortable cell IDs so nearby queries skip full-table scans.</p></div>
+          <div class="vocab-card"><strong>Uber H3 Hexagon</strong><p>Global honeycomb cell where all 6 neighbors sit at the exact same center-to-center distance (no diagonal skew!).</p></div>
+          <div class="vocab-card"><strong><code>k</code>-Ring (<code>gridDisk</code>)</strong><p>Your hexagon (<code>k=0</code>) plus expanding rings of adjacent cells (<code>k=1</code> = 7 cells) so border drivers are never missed.</p></div>
+          <div class="vocab-card"><strong>Haversine vs. ETA</strong><p>Straight-line distance ignores rivers &amp; one-way roads; road-graph routing gives real arrival minutes.</p></div>
+        </div>
+        <div class="calc-card" aria-label="Uber driver GPS write QPS calculator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="ubDrv">Active online drivers</label><span id="vUbD">1,000,000</span></div>
+              <select id="ubDrv">
+                <option value="50000">50,000 drivers (1 big city)</option>
+                <option value="250000">250,000 drivers (nationwide peak)</option>
+                <option value="1000000" selected>1,000,000 drivers (global fleet!)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="ubInt">GPS ping interval</label><span id="vUbI">Every 4 sec</span></div>
+              <input type="range" id="ubInt" min="2" max="15" value="4">
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="ubQps">250,000 W/s</div><div class="calc-big-lbl">Continuous live location updates/sec!</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="ubStore">Ephemeral RAM!</strong><span>Best hot store</span></div>
+              <div class="calc-sub"><strong id="ubTtl">TTL ~15s</strong><span>Auto-prune dead drivers</span></div>
+            </div>
+            <div class="calc-note" id="ubNote">250,000 writes/sec would destroy a single Postgres Primary! Keep live driver positions sharded by city/H3 cell in memory (Redis/custom grid), NOT relational disk!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="explorer">
+        <h2 class="sec-h" data-toc="Geohash vs. Quadtree vs. H3"><span class="sec-num">2</span>Compare spatial indexes: Geohash vs. Quadtree vs. Uber H3</h2>
+        <div id="geoExplorer"></div>
+      </section>
+
+      <section class="sec" id="arch">
+        <h2 class="sec-h" data-toc="Dispatch architecture SVG"><span class="sec-num">3</span>End-to-end location &amp; dispatch pipeline</h2>
+        <div class="cmp-card">
+          <svg viewBox="0 0 640 124" aria-label="Uber H3 location and dispatch architecture">
+            <rect x="8" y="34" width="96" height="52" rx="6" fill="#e6eff1" stroke="#245d6d"/><text x="56" y="55" text-anchor="middle" font-size="7.3" font-weight="800" fill="#1a4c59">Driver App</text><text x="56" y="69" text-anchor="middle" font-size="6.0" fill="#245d6d">GPS every 4s</text>
+            <line x1="104" y1="60" x2="136" y2="60" stroke="#245d6d" stroke-width="1.6"/>
+            <rect x="136" y="28" width="128" height="64" rx="6" fill="#f7eedc" stroke="#a87122" stroke-width="1.6"/><text x="200" y="49" text-anchor="middle" font-size="7.4" font-weight="800" fill="#7a4f12">Location Ingest</text><text x="200" y="63" text-anchor="middle" font-size="6.1" fill="#7a4f12">lat,lng → H3 cell ID</text><text x="200" y="76" text-anchor="middle" font-size="6.0" fill="#7a4f12">Sharded by city/region</text>
+            <line x1="264" y1="48" x2="304" y2="30" stroke="#2b6848" stroke-width="1.6"/>
+            <line x1="264" y1="74" x2="304" y2="92" stroke="#464878" stroke-width="1.6" stroke-dasharray="3 2"/>
+            <rect x="304" y="10" width="150" height="40" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.6"/><text x="379" y="28" text-anchor="middle" font-size="7.3" font-weight="800" fill="#22593a">Hot H3 / Redis Geo</text><text x="379" y="40" text-anchor="middle" font-size="6.0" fill="#22593a">Driver IDs w/ 15s TTL</text>
+            <rect x="304" y="74" width="150" height="40" rx="6" fill="#eaebf3" stroke="#464878" stroke-width="1.5"/><text x="379" y="92" text-anchor="middle" font-size="7.3" font-weight="800" fill="#464878">Kafka Trip Archive</text><text x="379" y="104" text-anchor="middle" font-size="6.0" fill="#464878">S3 / ClickHouse history</text>
+            <line x1="454" y1="30" x2="486" y2="60" stroke="#2b6848" stroke-width="1.6"/>
+            <rect x="486" y="34" width="144" height="52" rx="6" fill="#161d26"/><text x="558" y="55" text-anchor="middle" font-size="7.4" font-weight="800" fill="#eef2f6">Dispatch + ETA</text><text x="558" y="69" text-anchor="middle" font-size="6.0" fill="#96d1b0">k-ring + CAS accept ✓</text>
+          </svg>
+        </div>
+        <div class="cmp-grid" style="margin-top:0.9rem;">
+          <div class="cmp-card"><h3>Square Grid (Geohash) — Uneven Diagonals</h3>
+            <svg viewBox="0 0 320 96" aria-label="Square grid uneven neighbor distances">
+              <rect x="92" y="12" width="38" height="24" fill="#faf9f5" stroke="#a87122"/><rect x="130" y="12" width="38" height="24" fill="#f7eedc" stroke="#a87122"/><rect x="168" y="12" width="38" height="24" fill="#faf9f5" stroke="#a87122"/>
+              <rect x="92" y="36" width="38" height="24" fill="#f7eedc" stroke="#a87122"/><rect x="130" y="36" width="38" height="24" fill="#e6eff1" stroke="#245d6d" stroke-width="1.8"/><rect x="168" y="36" width="38" height="24" fill="#f7eedc" stroke="#a87122"/>
+              <rect x="92" y="60" width="38" height="24" fill="#faf9f5" stroke="#a87122"/><rect x="130" y="60" width="38" height="24" fill="#f7eedc" stroke="#a87122"/><rect x="168" y="60" width="38" height="24" fill="#faf9f5" stroke="#a87122"/>
+              <line x1="149" y1="48" x2="149" y2="24" stroke="#2b6848" stroke-width="1.8"/>
+              <line x1="149" y1="48" x2="187" y2="24" stroke="#9c3838" stroke-width="1.8" stroke-dasharray="3 2"/>
+              <text x="50" y="42" text-anchor="middle" font-size="6.8" font-weight="700" fill="#2b6848">Edge = 1.0× d</text>
+              <text x="262" y="42" text-anchor="middle" font-size="6.8" font-weight="700" fill="#9c3838">Corner = 1.41× d</text>
+            </svg>
+            <p>Diagonal neighbors sit <strong>41% farther</strong> away than side neighbors.</p>
+          </div>
+          <div class="cmp-card"><h3>Hexagon Grid (Uber H3) — Uniform Ring!</h3>
+            <svg viewBox="0 0 320 96" aria-label="Hexagonal H3 equal neighbor distances">
+              <polygon points="160,34 176,43 176,59 160,68 144,59 144,43" fill="#e6f0ea" stroke="#2b6848" stroke-width="2"/>
+              <polygon points="160,8 176,17 176,33 160,42 144,33 144,17" fill="#faf9f5" stroke="#2b6848"/>
+              <polygon points="190,26 206,35 206,51 190,60 174,51 174,35" fill="#faf9f5" stroke="#2b6848"/>
+              <polygon points="130,26 146,35 146,51 130,60 114,51 114,35" fill="#faf9f5" stroke="#2b6848"/>
+              <polygon points="190,52 206,61 206,77 190,86 174,77 174,61" fill="#faf9f5" stroke="#2b6848"/>
+              <polygon points="130,52 146,61 146,77 130,86 114,77 114,61" fill="#faf9f5" stroke="#2b6848"/>
+              <line x1="160" y1="51" x2="160" y2="25" stroke="#2b6848" stroke-width="1.6"/>
+              <line x1="160" y1="51" x2="190" y2="43" stroke="#2b6848" stroke-width="1.6"/>
+              <line x1="160" y1="51" x2="130" y2="69" stroke="#2b6848" stroke-width="1.6"/>
+              <text x="266" y="48" text-anchor="middle" font-size="6.8" font-weight="800" fill="#22593a">All 6 = 1.0× d ✓</text>
+            </svg>
+            <p>Every adjacent cell shares an edge at the exact same center-to-center distance!</p>
+          </div>
+        </div>
+        <div class="code-cmp" style="margin-top:0.9rem;">
+          <div class="code-box good">
+            <div class="code-box-head"><span>Uber H3 k-ring lookup (Java)</span><span>DispatchService.java</span></div>
+            <pre>long origin = h3.latLngToCell(pickupLat, pickupLng, 9); // ~0.1 km²
+List&lt;Long&gt; ring = h3.gridDisk(origin, 1); // center + 6 neighbors!
+List&lt;String&gt; candidates = ring.stream()
+  .flatMap(cell -&gt; cellStore.activeDrivers(cell).stream())
+  .limit(20).toList();
+return etaRouter.rankByRoadEta(candidates, pickupLat, pickupLng);</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>Redis Geo alternative (small/mid cities)</span><span>geo_commands.txt</span></div>
+            <pre>GEOADD drivers:blr 77.5946 12.9716 "drv_104"
+GEOSEARCH drivers:blr FROMLONLAT 77.5946 12.9716
+  BYRADIUS 3 km ASC COUNT 20
+# Note: Redis Geo hashes have no per-member TTL -> prune via ZSET ts!</pre>
+          </div>
+        </div>
+        <div class="mindset-card" style="margin-top:0.9rem;">
+          <div class="mindset-head">
+            <span class="mh-dot" style="background:#9c3838"></span><span class="mh-dot" style="background:#a87122"></span><span class="mh-dot" style="background:#2b6848"></span>
+            <span class="mh-url">dispatch-ops · Resolution Choice, Surge &amp; Driver Cell Handoff</span>
+          </div>
+          <div class="mindset-mock">
+            <div class="mm-box"><strong>H3 Res 7–9</strong><span>Res 9 (~174 m edge) for matching; Res 7 (~1.2 km) for surge zones!</span></div>
+            <div class="mm-box"><strong>Cell move</strong><span>When driver crosses border, atomically remove old cell &amp; add new!</span></div>
+            <div class="mm-box"><strong>Geo TTL quirk</strong><span>Redis Geo lacks per-member TTL → pair with heartbeat ZSET sweeper!</span></div>
+            <div class="mm-box"><strong>GPS jitter</strong><span>Snap pings to road graph (map-matching) before drawing rider map!</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Trace H3 k-ring dispatch"><span class="sec-num">4</span>Trace finding the closest driver via H3 <code>k</code>-ring expansion!</h2>
+        <div id="ubPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 geospatial bugs</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · BOUNDARY MISS</span><h4>Searched ONLY rider's single cell — missed driver sitting 50 meters across the border!</h4></div>
+            <p>Even if Priya and Driver A are across the street, they can fall into adjacent cells.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always query the rider's cell <strong>plus its 6 neighboring cells (<code>k-ring = 1</code>)</strong>, expanding to <code>k-ring = 2</code> if needed!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · WRITING LIVE PINGS TO POSTGRES</span><h4>250K GPS updates/sec saturated SSD IOPS &amp; bloated WAL gigabytes/min!</h4></div>
+            <p>Live car pins are fleeting — last week's idle ping doesn't matter for matching.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Store live positions in <strong>sharded in-memory cells (Redis Geo / H3 map)</strong> with 15s TTL; stream only active trip trails to Kafka/S3!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · STRAIGHT-LINE DISTANCE ≠ ETA</span><h4>Assigned driver 400 m away — separated by a river with a 20-minute bridge detour!</h4></div>
+            <p>Haversine distance ignores one-way streets, highways, rivers, and live traffic.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Filter top ~20 candidates fast via H3 k-ring, THEN rank the top few using real <strong>road-graph ETA routing</strong> (with timeout fallback!)!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Shard live location state by <strong>city / geographic region</strong> — drivers in Mumbai rarely match riders in London!</li>
+            <li>Use <strong>H3 hexagonal grids</strong> (uniform distance to all 6 neighbors!) for clean matching &amp; surge pricing!</li>
+            <li>Always query <strong><code>k-ring(center, 1+)</code></strong> so border drivers are never missed!</li>
+            <li>Attach a short <strong>TTL (~15s)</strong> to driver pings so dead-battery phones disappear automatically!</li>
+            <li>Use 2-stage ranking: fast H3 filter (top 20) → accurate <strong>road ETA</strong> (with Haversine fallback!).</li>
+            <li>Arbitrate ride acceptance atomically via <strong>DB conditional UPDATE / CAS</strong> (Lesson 6-mp)!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't write 250K live GPS pings/sec directly into a single relational Postgres table!</li>
+            <li>Don't run <code>WHERE lat BETWEEN ... AND lng BETWEEN ...</code> full scans without a spatial index!</li>
+            <li>Don't rely solely on straight-line distance when rivers/highways dominate real ETAs!</li>
+            <li>Don't use a single global lock across all cities!</li>
+            <li>Don't keep stale ghost drivers inside H3 cells indefinitely when phones lose signal!</li>
+            <li>Don't double-offer the same ride to 2 drivers concurrently without atomic acceptance arbitration!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>Live driver GPS pings are <strong>huge write-heavy ephemeral data</strong> — keep them in sharded RAM/Redis Geo with short TTLs!</li>
+          <li><strong>Uber H3 hexagons</strong> beat rectangles because every single one of the 6 neighbors sits at an <em>equal center-to-center distance</em>!</li>
+          <li>Always expand <strong><code>k-ring(1+)</code></strong> to include drivers right across cell borders!</li>
+          <li>Filter fast with H3 → rank top ~20 with real <strong>road-graph ETA</strong> → arbitrate accept atomically!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A sudden concert ends — <strong>10,000 riders</strong> request cabs inside 1 single H3 hexagon simultaneously. Name the 2 system-design steps keeping dispatch healthy!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>1) Expand H3 <strong><code>k-ring</code> outward</strong> (<code>k=1, 2, 3</code>) to pull nearby drivers smoothly from adjacent cells, applying <strong>surge pricing</strong> (keyed per H3 hexagon!) to balance supply/demand. 2) Apply <strong>rate limiting + async dispatch queues</strong> per city cell so hotspot demand never starves rides in quiet neighborhoods!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://h3geo.org/docs/" target="_blank" rel="noopener noreferrer"><strong>Uber H3 — Official Docs</strong><span>Hexagonal hierarchical spatial indexing &amp; k-ring APIs.</span></a>
+          <a class="ref-card" href="https://redis.io/docs/latest/develop/data-types/geospatial/" target="_blank" rel="noopener noreferrer"><strong>Redis — Geospatial Indexes</strong><span><code>GEOADD</code> / <code>GEOSEARCH</code> in-memory radius lookups.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="9-5-video-streaming-platform.html">← 9.5 Video Streaming</a><a class="btn-solid" href="9-7-distributed-web-crawler.html">9.7 Distributed Web Crawler →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const dEl = document.getElementById('ubDrv'), iEl = document.getElementById('ubInt');
+      function upd() {
+        const d = +dEl.value, s = +iEl.value;
+        const qps = Math.round(d / s);
+        document.getElementById('vUbD').textContent = d.toLocaleString();
+        document.getElementById('vUbI').textContent = `Every ${s} sec`;
+        document.getElementById('ubQps').textContent = `${qps.toLocaleString()} W/s`;
+        document.getElementById('ubNote').textContent = `${d.toLocaleString()} drivers ÷ ${s}s = ${qps.toLocaleString()} live writes/sec! Shard by city/region inside ephemeral RAM (Redis Geo / H3 cells with ~15s TTL), archiving only active trip trails.`;
+      }
+      [dEl, iEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createExplorer('geoExplorer', [
+        { label: 'Geohash', title: 'Geohash (base32 prefix rectangles)', def: 'Encodes `(lat, lng)` into a 1D string where shared prefixes mean nearby rectangular boxes.', plain: 'Simple & works great in Redis Geo (`GEOADD`)!', everyday: ['ZIP codes narrowing from state → city → street.'], technical: ['Fast prefix lookup in sorted indexes.'], breaks: ['Corner diagonal neighbors sit √2× farther than edge neighbors, and antimeridian edge quirks exist!'], fix: ['Query all 8 surrounding neighbor boxes & post-filter exact radius!'] },
+        { label: 'Quadtree', title: 'Quadtree (adaptive split tree)', def: 'Recursively splits dense squares (like Manhattan) into 4 smaller quadrants while keeping deserts big!', plain: 'Unbeatable when point density varies wildly (static places like restaurants!).', everyday: ['Zooming into a city map — denser streets split into finer blocks.'], technical: ['Great for Google Maps POIs / YELP static businesses.'], breaks: ['Constant moving-driver updates trigger frequent tree node rebalancing!'], fix: ['Use H3 / Geohash for rapidly moving drivers; Quadtree for mostly static places!'] },
+        { label: 'Uber H3', title: 'Uber H3 (hexagonal hierarchical grid)', def: 'Tiles the globe into uniform **hexagons** at 16 resolution levels — **all 6 neighbors share identical edge & center distance!**', plain: 'Gold standard for dynamic driver matching, ETAs & surge pricing zones!', everyday: ['Honeycomb grid — smooth distance in every direction, zero weird sharp corners!'], technical: ['`gridDisk(cell, k)` returns exact expanding rings around a rider in microseconds!'], breaks: ['Slight area variance near poles; requires library conversion from raw `(lat, lng)`.'], fix: ['Use official H3 Java bindings + always pair with road-graph ETA ranking!'] },
+      ], (items, active) => {
+        const cols = ['#a87122', '#464878', '#2b6848'];
+        const subs = ['Rectangles (Redis)', 'Static POIs', 'Hexagons (6 eq.)'];
+        return `<svg viewBox="0 0 320 104" aria-label="Geospatial indexing comparison">
+          ${items.map((it, i) => {
+            const x = 12 + i * 102, sel = i === active;
+            return `<g data-exp="${i}" style="cursor:pointer">
+              <rect x="${x}" y="14" width="94" height="72" rx="9" fill="${sel ? '#ffffff' : '#faf9f5'}" stroke="${sel ? cols[i] : '#d8d2c6'}" stroke-width="${sel ? 2.4 : 1.2}"/>
+              <text x="${x + 47}" y="42" text-anchor="middle" font-size="8.0" font-weight="800" fill="${sel ? cols[i] : '#4a525d'}">${it.label}</text>
+              <text x="${x + 47}" y="60" text-anchor="middle" font-size="6.4" fill="#626872">${subs[i]}</text>
+              <rect x="${x + 16}" y="70" width="62" height="8" rx="4" fill="${sel ? cols[i] : '#e4e0d7'}"/>
+            </g>`;
+          }).join('')}
+        </svg>`;
+      });
+
+      SDEngine.createSeqPlayer('ubPlayer', {
+        lanes: [
+          { icon: '📱', name: 'Priya', sub: 'Pickup pin' },
+          { icon: '🐝', name: 'H3 Index', sub: 'k-ring = 1' },
+          { icon: '🗺️', name: 'ETA Router', sub: 'Road graph' },
+          { icon: '🚗', name: 'Driver A', sub: 'CAS accept!' },
+        ],
+        chapters: [
+          { label: 'H3 filter → Road ETA → Atomic match', steps: [
+            { from: 0, to: 1, pill: 'Find drivers near H3(cell)', tone: 'info', states: [['Waiting', 'info'], ['Check 1+6 hexes', 'ok'], ['Idle', 'neutral'], ['Available', 'ok']], title: 'Step 1: Expand k-ring(1) to find nearby drivers', body: 'Includes drivers sitting just across hexagon borders — grabs top ~20 candidates in <2 ms!', why: 'Zero full-table scan across millions of drivers.', wireTitle: 'H3', wire: 'gridDisk(8960145a333ffff, 1) -> 7 hexes -> 18 drivers' },
+            { from: 1, to: 2, pill: 'Rank 18 candidates by road ETA', tone: 'ok', states: [['Waiting', 'neutral'], ['Filtered 18', 'ok'], ['Driver A = 3 min!', 'ok'], ['Available', 'ok']], title: 'Step 2: Real road ETA beats straight-line distance', body: 'Skips a driver across a river bridge (14 min) and picks Driver A (3 min)!', why: 'Huge win in rider wait time & cancellations.', wireTitle: 'ETA', wire: 'Driver B (400m river): 14m | Driver A (800m road): 3m ✓' },
+            { from: 2, to: 3, pill: 'Offer → CAS ACCEPTED ✓', tone: 'ok', states: [['Matched: 3 min! ✓', 'ok'], ['Removed A free', 'ok'], ['Done ✓', 'ok'], ['En route! ✓', 'ok']], title: 'Step 3: Atomic accept assigns Driver A cleanly', body: 'Marks Driver A busy and streams live H3 updates straight to Priya\'s map!', why: 'Zero double-assigned rides.', wireTitle: 'Accept', wire: 'UPDATE rides SET status=ACCEPTED, driver=A WHERE status=OFFERED -> 1 row' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why do Uber/Zomato prefer **H3 hexagons** over square grids for matching nearby drivers?', o: ['Hexagons remove the need for GPS latitude/longitude', 'All 6 neighbors share identical center distance', 'Squares cannot be represented as 64-bit integers', 'PostgreSQL bans rectangular spatial indexes'], a: 1, ok: 'Exact! Smooth equal-radius rings for dispatch & surge zones.', no: 'Square diagonal corners sit √2× farther away than side neighbors.' },
+        { q: '1,000,000 active drivers send GPS updates every 4 seconds. Roughly how many writes/sec hit the live location tier?', o: ['Roughly 2,500 live GPS writes per second', 'Roughly 25,000 live GPS writes per second', 'Roughly 250,000 live GPS writes per second', 'Roughly 4,000,000 live GPS writes per second'], a: 2, ok: 'Spot on! That\'s why live positions belong in sharded RAM/Redis Geo, not a single Postgres table.', no: '`1,000,000 / 4 = 250,000` writes/sec.' },
+        { q: 'Why must a dispatch query expand H3 **`k-ring = 1`** instead of checking only the rider\'s own hexagon?', o: ['Drivers just across the border lie in adjacent cells', 'The H3 library throws an error when radius k is zero', 'Expanding rings improves TLS encryption performance', 'Smaller rings shrink map tile PNG download sizes'], a: 0, ok: 'Yes! Never miss close drivers sitting across cell boundaries.', no: 'Always inspect neighboring cells around the origin pin.' },
+        { q: 'Why attach a ~15-second **TTL** to live driver positions in Redis Geo / memory?', o: ['Lowers GPS battery drain on active driver phones', 'Prunes offline or dead-phone drivers automatically', 'Enables dynamic surge pricing math inside Redis', 'Prevents SQL injection on the dispatch endpoint'], a: 1, ok: 'Exact! Prevents riders getting matched to offline ghost drivers.', no: 'Self-expiring ephemeral entries stay fresh automatically.' },
+        { q: 'Why rank the top ~20 H3-filtered drivers with a **road-graph ETA router** instead of straight-line Haversine distance?', o: ['Rivers, one-ways & traffic distort straight-line ETA', 'Haversine trigonometry is far slower than road graphs', 'Uber H3 cells only return distances in statute miles', 'GPS chips omit longitude precision inside tall cities'], a: 0, ok: 'Spot on! Fast spatial filter → accurate road-network ranking!', no: '2-stage ranking gives both speed and accurate ETAs.' },
+        { q: 'Why is **city/region sharding** so natural for ride-dispatch location services?', o: ['Riders rarely match across distant cities/regions', 'City name strings compress smaller than UUID keys', 'Regional shards replace API load balancers entirely', 'Geographic sharding eliminates NTP clock skew bugs'], a: 0, ok: 'Yes! Clean geographic locality slashes latency and failure blast radius.', no: 'Partition data along natural low-cross-traffic boundaries.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

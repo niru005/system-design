@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 2.8: Behavioral I — Strategy &amp; Observer (Java) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="28">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>2.8 Strategy &amp; Observer</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 2: LLD (Java)</a><span>/</span><span>Lesson 2.8</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 2.8 · Phase 2 LLD Foundations (Java)</div>
+          <h1>Behavioral I: Strategy &amp; Observer (Java)</h1>
+          <p class="hero-lead">Two workhorse patterns appear in almost every Java LLD interview and production backend: <strong>Strategy</strong> (swap <em>one</em> algorithm cleanly at runtime — goodbye giant <code>if/else</code>!) and <strong>Observer</strong> (broadcast <em>one</em> event to <em>many</em> independent listeners without coupling to any of them!).</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 22 minutes</span>
+            <span class="meta-pill">Builds on 2.4 (OCP)</span>
+            <span class="meta-pill">Refactoring.Guru · Java 21</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Eliminate sprawling pricing, routing, or sorting <code>switch</code> blocks using <strong>Strategy</strong>.</li>
+            <li>Decouple event producers (<code>OrderPlaced</code>) from subscribers using <strong>Observer</strong>.</li>
+            <li>Prevent classic Observer failures: <strong>exception cascades</strong>, <strong>slow listeners</strong>, and <strong>memory leaks</strong>!</li>
+            <li>Connect in-process Observer directly to distributed Pub/Sub (Kafka in Phase 5!).</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Strategy</strong><p>A family of interchangeable algorithms behind one interface so the caller picks one at runtime.</p><div class="v-ex"><code>HourlyFee</code>, <code>WeekendFlatCap</code>, <code>PeakSurgeFee</code>.</div></div>
+          <div class="vocab-card"><strong>Observer / Listener</strong><p>A subscriber object notified whenever a publisher emits an event.</p><div class="v-ex"><code>EmailListener</code>, <code>AnalyticsListener</code>, <code>LoyaltyPointsListener</code>.</div></div>
+          <div class="vocab-card"><strong>FunctionalInterface</strong><p>A Java interface with exactly 1 abstract method — letting you write Strategies as sleek 1-line lambdas!</p><div class="v-ex"><code>FeeStrategy flat = (h, b) -&gt; Math.min(h * b, 20000);</code></div></div>
+          <div class="vocab-card"><strong>CopyOnWriteArrayList</strong><p>A thread-safe Java list ideal when many threads notify listeners while subscriptions rarely change.</p><div class="v-ex">Stops <code>ConcurrentModificationException</code> during fan-out!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Strategy is not Observer"><span class="sec-num">2</span>Strategy is not Observer</h2>
+        <p><strong>One-to-one choice vs. one-to-many broadcast!</strong> On <strong>Maya's</strong> food-delivery app, checkout asks <em>one</em> <code>DeliveryFeeStrategy</code> for the exact quote before payment. Once paid, <code>OrderPlaced</code> fires via <strong>Observer</strong> so Email, Kitchen Display, Rider Dispatch, and Analytics all react independently — without checkout importing any of them!</p>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>Strategy (pick 1 rule at runtime)</h3>
+            <svg viewBox="0 0 320 88" aria-label="Strategy pattern one of many">
+              <rect x="12" y="25" width="90" height="38" rx="7" fill="#e6eff1" stroke="#245d6d" stroke-width="1.5"/><text x="57" y="47" text-anchor="middle" font-size="8" font-weight="800" fill="#1c2128">Checkout</text>
+              <line x1="102" y1="44" x2="176" y2="22" stroke="#2b6848" stroke-width="2"/>
+              <line x1="102" y1="44" x2="176" y2="44" stroke="#b8b1a3" stroke-width="1.3" stroke-dasharray="3 2"/>
+              <line x1="102" y1="44" x2="176" y2="66" stroke="#b8b1a3" stroke-width="1.3" stroke-dasharray="3 2"/>
+              <rect x="176" y="10" width="130" height="22" rx="5" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="241" y="24" text-anchor="middle" font-size="7.6" font-weight="800" fill="#22593a">PeakSurgeFee (active)</text>
+              <rect x="176" y="34" width="130" height="20" rx="5" fill="#fff" stroke="#c8c2b4" stroke-width="1.2"/><text x="241" y="47" text-anchor="middle" font-size="7.4" fill="#626872">HourlyFee</text>
+              <rect x="176" y="57" width="130" height="20" rx="5" fill="#fff" stroke="#c8c2b4" stroke-width="1.2"/><text x="241" y="70" text-anchor="middle" font-size="7.4" fill="#626872">WeekendFlatFee</text>
+            </svg>
+            <p>Swap pricing, matching, or retry algorithm cleanly with zero <code>if/else</code> edits.</p>
+          </div>
+          <div class="cmp-card"><h3>Observer (broadcast to ALL!)</h3>
+            <svg viewBox="0 0 320 88" aria-label="Observer pattern fan out">
+              <rect x="12" y="25" width="90" height="38" rx="7" fill="#f7eedc" stroke="#a87122" stroke-width="1.5"/><text x="57" y="43" text-anchor="middle" font-size="7.8" font-weight="800" fill="#1c2128">OrderPlaced</text><text x="57" y="55" text-anchor="middle" font-size="6.8" fill="#7a4f12">publisher</text>
+              <line x1="102" y1="36" x2="176" y2="20" stroke="#a87122" stroke-width="1.6"/>
+              <line x1="102" y1="44" x2="176" y2="44" stroke="#a87122" stroke-width="1.6"/>
+              <line x1="102" y1="52" x2="176" y2="68" stroke="#a87122" stroke-width="1.6"/>
+              <rect x="176" y="10" width="130" height="20" rx="5" fill="#e6eff1" stroke="#245d6d" stroke-width="1.3"/><text x="241" y="23" text-anchor="middle" font-size="7.4" font-weight="700" fill="#1c2128">EmailListener</text>
+              <rect x="176" y="34" width="130" height="20" rx="5" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.3"/><text x="241" y="47" text-anchor="middle" font-size="7.4" font-weight="700" fill="#1c2128">PushListener</text>
+              <rect x="176" y="58" width="130" height="20" rx="5" fill="#eaebf3" stroke="#464878" stroke-width="1.3"/><text x="241" y="71" text-anchor="middle" font-size="7.4" font-weight="700" fill="#1c2128">AnalyticsListener</text>
+            </svg>
+            <p>Publisher fires once — every subscriber reacts independently without coupling!</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Before vs. After Java"><span class="sec-num">3</span>Real Java 21 walkthrough (Before vs. After)</h2>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Before — Coupled listener calls &amp; if-chain</span><span>OrderService.java</span></div>
+            <pre>public void complete(Order o, String tier) {
+  long fee = tier.equals("RAIN") ? 8000
+           : tier.equals("VIP")  ? 0 : 4000;
+  // Adding Loyalty forces editing OrderService!
+  emailClient.send(o);
+  analytics.track(o);   // If THIS throws, push never runs!
+  pushClient.send(o);
+}</pre>
+            <div class="code-box-note">Every new reaction or fee rule edits checkout directly — and one listener exception kills the rest!</div>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ After — Strategy + Isolated Observer bus</span><span>OrderEventBus.java</span></div>
+            <pre>@FunctionalInterface
+public interface FeeStrategy { long fee(long basePaise); }
+
+public final class OrderEventBus {
+  private final List&lt;Consumer&lt;OrderPlaced&gt;&gt; subs =
+      new CopyOnWriteArrayList&lt;&gt;();
+  public void subscribe(Consumer&lt;OrderPlaced&gt; l) { subs.add(l); }
+  public void unsubscribe(Consumer&lt;OrderPlaced&gt; l) { subs.remove(l); }
+  public void publish(OrderPlaced ev) {
+    for (var s : subs) {
+      try { s.accept(ev); } catch (RuntimeException ex) { log.error(ex); }
+    }
+  }
+}</pre>
+            <div class="code-box-note">Thread-safe iteration, isolated listener errors, and clean Strategy lambdas!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch both patterns"><span class="sec-num">4</span>Watch Strategy swap &amp; Observer fan-out isolation</h2>
+        <div id="soPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 subtle Observer traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · MEMORY LEAK</span><h4>Short-lived listeners stay pinned in Heap RAM forever</h4></div>
+            <p>A request-scoped listener registers on a singleton <code>OrderEventBus</code> and never calls <code>unsubscribe()</code>. Over 48 hours, JVM heap climbs until <code>OutOfMemoryError</code>!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>The long-lived EventBus holds strong references to dead listeners so GC can never free them. Always unsubscribe in <code>close()</code> / <code>finally</code> (or use lifecycle-managed beans!).</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · HIDDEN SLOWNESS</span><h4>"Synchronous Observer" stalls checkout for 8 seconds</h4></div>
+            <p><code>AnalyticsListener</code> runs a slow HTTP call synchronously inside <code>publish()</code> — turning fast 25 ms orders into 8-second spinners!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>In-process Observers run on the <em>caller's thread</em> by default! Push slow side effects to a bounded async executor or durable queue (Kafka in Phase 5!).</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · EVENT STORM / CYCLE</span><h4>Observer A emits an event that wakes Observer B that wakes A!</h4></div>
+            <p>Updating an order triggers <code>OrderUpdated</code> → recalculates total → emits <code>OrderUpdated</code> infinitely until <code>StackOverflowError</code>!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Emit events only on <em>meaningful state changes</em> (skip if value didn't change) and document event chains clearly.</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Use <code>@FunctionalInterface</code> + lambdas for tiny stateless Strategies in Java 21.</li>
+            <li>Isolate every observer call inside <code>try/catch</code> so one bad subscriber never kills others.</li>
+            <li>Use <code>CopyOnWriteArrayList</code> if listeners subscribe/unsubscribe from multiple threads.</li>
+            <li>Always unsubscribe short-lived listeners to avoid Heap memory leaks.</li>
+            <li>Move slow/critical side effects to durable Pub/Sub (Kafka/Outbox — Phase 5) instead of bare in-memory events.</li>
+            <li>Keep Strategy classes cohesive and side-effect-free for instant unit tests!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't forget Observer runs synchronously on the publisher's thread by default!</li>
+            <li>Don't rely on listener registration order for correctness (e.g., assuming B always runs after A).</li>
+            <li>Don't leak exceptions out of <code>AnalyticsListener</code> to break checkout confirmations.</li>
+            <li>Don't use bare in-memory Observer for events you cannot afford to lose on server restart!</li>
+            <li>Don't create circular event loops (A updates B which triggers A!).</li>
+            <li>Don't confuse Strategy (pick 1 algorithm) with Observer (notify all listeners).</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>Strategy</strong> = swap <em>one</em> algorithm at runtime (fee rules, matching, sorting).</li>
+          <li><strong>Observer</strong> = broadcast <em>one</em> event to <em>many</em> loosely coupled listeners!</li>
+          <li>Always isolate failing listeners, unsubscribe short-lived ones, and remember in-memory events are lost on crash.</li>
+          <li>Distributed Pub/Sub (Kafka, SNS — Phase 5) is essentially Observer scaled durably across servers!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A ride-hailing app lets riders pick <em>Cheapest</em>, <em>Fastest</em>, or <em>EV-only</em> driver matching — AND when a ride confirms, it notifies Rider App, Driver App, Billing, and ETA Tracker. Name the right pattern for each half and one failure guard you'd add to the notification step!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><strong>Strategy</strong> picks the matching rule (<code>MatchingStrategy</code>). <strong>Observer</strong> (or durable Kafka topic!) broadcasts <code>RideConfirmed</code> to all 4 consumers. <strong>Failure guard:</strong> isolate each listener with <code>try/catch</code> + move Billing/notifications onto durable async delivery so an ETA tracker hiccup never cancels a confirmed ride!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://refactoring.guru/design-patterns/strategy/java" target="_blank" rel="noopener noreferrer"><strong>Refactoring.Guru — Strategy (Java)</strong><span>Clean interchangeable algorithms with Java examples.</span></a>
+          <a class="ref-card" href="https://refactoring.guru/design-patterns/observer/java" target="_blank" rel="noopener noreferrer"><strong>Refactoring.Guru — Observer (Java)</strong><span>Event subscription &amp; loose coupling diagrams.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="2-7-structural-patterns.html">← 2.7 Structural patterns</a><a class="btn-solid" href="2-9-state-command.html">2.9 State &amp; Command →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createSeqPlayer('soPlayer', {
+        lanes: [
+          { icon: '🛒', name: 'OrderSvc', sub: 'Publisher' },
+          { icon: '💵', name: 'FeeStrategy', sub: '1 active rule' },
+          { icon: '📧', name: 'EmailSub', sub: 'Observer #1' },
+          { icon: '📊', name: 'Analytics', sub: 'Observer #2' },
+        ],
+        chapters: [
+          { label: 'Strategy + isolated Observer', steps: [
+            { from: 0, to: 1, pill: 'fee(base=6000)', states: [['Pricing', 'info'], ['WeekendCap ₹200', 'ok'], ['Idle', 'neutral'], ['Idle', 'neutral']], title: 'Strategy computes exact fee', body: 'Swapping `WeekendCap` for `PeakSurge` requires zero edits inside `OrderSvc`!', why: 'Clean Open/Closed Principle in action!', wireTitle: 'Strategy', wire: 'long fee = activeStrategy.fee(6000);\n// returns 20000 paise (capped!)' },
+            { from: 0, to: 2, pill: 'notify(OrderPlaced)', tone: 'ok', states: [['Broadcasting', 'info'], ['Done', 'ok'], ['Sending email ✓', 'ok'], ['Waiting', 'neutral']], title: 'Observer #1 reacts independently', body: 'Sends receipt email without `OrderSvc` importing `EmailClient`!', why: 'Decoupled event-driven flow inside one JVM.', wireTitle: 'Event', wire: 'OrderPlaced(orderId="o-99", feePaise=20000)' },
+            { from: 0, to: 3, pill: 'notify(OrderPlaced)', tone: 'warn', states: [['Done ✓', 'ok'], ['Done', 'ok'], ['Sent ✓', 'ok'], ['Error caught!', 'warn']], title: 'Failing listener does NOT break others!', body: 'Because `publish()` isolates every subscriber inside `try/catch`, Analytics failing never cancels the receipt email!', why: 'Always isolate observer fan-out loops.', wireTitle: 'Safe publish', wire: 'try { s.accept(ev); }\ncatch (RuntimeException ex) { log.error(ex); }' },
+          ]},
+        ]
+      });
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'When should you pick Strategy over a growing `switch` statement?', o: ['When you have 1 fixed rule forever', 'When an algorithm (pricing, matching, sorting) has interchangeable variants that keep growing', 'To save RAM on primitive ints', 'To broadcast events to 5 listeners'], a: 1, ok: 'Exact! Strategy keeps each variant tiny, testable, and OCP-friendly.', no: 'Strategy swaps ONE algorithm cleanly; Observer notifies MANY listeners.' },
+        { q: 'What distributed system pattern scales Observer reliably across multiple servers?', o: ['DNS lookup', 'Publish / Subscribe (Pub/Sub) messaging like Kafka or SNS', 'TLS handshake', 'Builder'], a: 1, ok: 'Spot on! Same 1-to-many decoupling — durable across crashes (Phase 5)!', no: 'Pub/Sub extends Observer across independent machines.' },
+        { q: 'Which bug happens if short-lived listeners register on a singleton EventBus and never unsubscribe?', o: ['Stack overflow instantly', 'Memory leak — strong references pin dead listeners in Heap RAM forever!', 'SQL drops indexes', 'TCP changes ports'], a: 1, ok: 'Yes! Always unregister listeners when their owner closes.', no: 'Strong references stop GC from freeing forgotten subscribers.' },
+        { q: 'What happens if `AnalyticsListener` hangs for 8 seconds inside a naive synchronous `publish()` loop?', o: ['JVM skips it automatically', 'Checkout waits the full 8 seconds too — Observer runs on the publisher\'s thread by default!', 'Emails send twice', 'CPU drops to 0%'], a: 1, ok: 'Spot on! Push slow side effects async or onto a durable queue.', no: 'In-process Observer loops execute synchronously unless offloaded!' },
+        { q: 'Why does `OrderEventBus` use `CopyOnWriteArrayList` instead of plain `ArrayList`?', o: ['ArrayList holds max 10 items', 'Prevents `ConcurrentModificationException` if one thread subscribes/unsubscribes while another publishes!', 'It compresses events', 'It encrypts memory'], a: 1, ok: 'Yes! Safe for read-heavy listener iteration across threads.', no: 'Plain `ArrayList` fails loudly when mutated during concurrent iteration.' },
+        { q: 'What causes an infinite "event storm" in Observer systems?', o: ['Too few listeners', 'Listener A updates state that re-emits an event waking Listener B which triggers Listener A again!', 'Using lambdas', 'Empty `try/catch` blocks'], a: 1, ok: 'Exact! Emit events only on real state transitions.', no: 'Circular event triggers spin endlessly until stack overflow or overload.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

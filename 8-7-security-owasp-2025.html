@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 8.7: Security Essentials for System Design (OWASP) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="87">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>8.7 Security essentials</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 8: Observability &amp; SRE</a><span>/</span><span>Lesson 8.7</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 8.7 · Phase 8 Observability, Capacity Math &amp; SRE</div>
+          <h1>Security essentials for system design</h1>
+          <p class="hero-lead">Even a system scaling smoothly to 10 million users fails overnight if changing <code>/orders/101</code> to <code>/orders/102</code> leaks another customer's address! Security isn't a checklist bolted on the night before launch — build <strong>least privilege, authorization checks, parameterized queries, SSRF defense, and secret hygiene</strong> straight into every layer.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">Builds on Phase 0.5 &amp; 3.3</span>
+            <span class="meta-pill">OWASP Top 10 &amp; Cheat Sheets</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Block <strong>IDOR / Broken Access Control</strong> by always checking ownership server-side!</li>
+            <li>Eliminate <strong>SQL Injection</strong> permanently with prepared statements (never string concat!).</li>
+            <li>Hash passwords safely (<strong>Argon2id / bcrypt</strong>), keep JWTs/sessions in <strong><code>HttpOnly; Secure; SameSite</code></strong> cookies, and store secrets in a vault/KMS!</li>
+            <li>Defend server-side URL fetchers against <strong>SSRF</strong> (blocking private IPs &amp; cloud metadata <code>169.254.169.254</code>!).</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="mindset">
+        <h2 class="sec-h" data-toc="Think like an attacker"><span class="sec-num">1</span>The security mindset: notice every silent assumption</h2>
+        <div class="mindset-card">
+          <div class="mindset-head">
+            <span class="mh-dot" style="background:#9c3838"></span><span class="mh-dot" style="background:#a87122"></span><span class="mh-dot" style="background:#2b6848"></span>
+            <span class="mh-url">https://shop.example/api/v1/orders/1042</span>
+          </div>
+          <div class="mindset-mock">
+            <div class="mm-box"><strong>GET /orders/1042</strong><span>Logged in as Priya (user_id = 7)</span></div>
+            <div class="mm-box"><strong>POST /webhooks/preview</strong><span>User supplies arbitrary image URL</span></div>
+            <div class="mm-box"><strong>POST /login</strong><span>Password check + session cookie</span></div>
+            <div class="mm-box"><strong>Git Repo / CI</strong><span>App connects to Postgres &amp; Stripe</span></div>
+          </div>
+          <div class="q-acc">
+            <details><summary>What if Priya edits the URL from <code>/orders/1042</code> to <code>/orders/1043</code>?</summary><p><strong>Broken Access Control (IDOR)!</strong> Never rely on hiding links in the UI or guessing hard IDs alone. Enforce <code>WHERE id = ? AND owner_id = :authUserId</code> strictly on the server for every read and write!</p></details>
+            <details><summary>What if a user submits <code>http://169.254.169.254/latest/meta-data/</code> inside an avatar URL importer?</summary><p><strong>SSRF (Server-Side Request Forgery)!</strong> Your backend fetches internal cloud credentials and leaks them! Block private/link-local IP ranges after DNS resolution, enforce allowlists, disable unsafe redirects, and require IMDSv2!</p></details>
+            <details><summary>What if someone tries 10,000 password guesses per second on <code>POST /login</code>?</summary><p>Add per-IP + per-account <strong>rate limiting</strong>, slow password hashing (<strong>Argon2id / bcrypt</strong>), MFA, and generic error messages ("Invalid email or password" — no user enumeration!).</p></details>
+            <details><summary>What if a developer commits a Stripe secret key to Git and deletes it in the next commit?</summary><p><strong>Still compromised forever in Git history!</strong> Rotate/revoke the key immediately, load secrets via a Vault/Secrets Manager/KMS, and enable secret-scanning pre-commit/CI checks!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>AuthN vs. AuthZ</strong><p><em>Authentication (AuthN):</em> proves <strong>who</strong> you are. <em>Authorization (AuthZ):</em> checks <strong>what</strong> you're allowed to touch!</p><div class="v-ex">Valid login ≠ allowed to delete Rohan's order!</div></div>
+          <div class="vocab-card"><strong>IDOR</strong><p>Insecure Direct Object Reference — modifying an ID in a URL/body to access someone else's data when AuthZ is missing!</p><div class="v-ex">Always scope SQL queries by <code>tenant_id</code> / <code>owner_id</code>!</div></div>
+          <div class="vocab-card"><strong>SSRF</strong><p>Tricking your backend server into making HTTP requests to internal private services, Redis, or cloud metadata endpoints!</p><div class="v-ex">Resolve DNS → reject RFC1918 / loopback / <code>169.254.0.0/16</code>!</div></div>
+          <div class="vocab-card"><strong>Defense in depth</strong><p>Layering independent safeguards (WAF + rate limit + AuthZ + prepared SQL + encrypted DB + backups) so 1 bug never causes total breach!</p><div class="v-ex">Never rely on one single firewall wall!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Before vs. After security fixes"><span class="sec-num">3</span>Defense in depth &amp; Java/SQL safe patterns</h2>
+        <div class="cmp-card" style="margin-bottom:0.9rem;">
+          <svg viewBox="0 0 600 84" aria-label="Defense in depth security layers">
+            <rect x="8" y="16" width="106" height="48" rx="6" fill="#e6eff1" stroke="#245d6d"/><text x="61" y="37" text-anchor="middle" font-size="7.2" font-weight="800" fill="#1a4c59">1. Edge / TLS</text><text x="61" y="51" text-anchor="middle" font-size="6.2" fill="#245d6d">WAF + Rate Limit</text>
+            <line x1="114" y1="40" x2="128" y2="40" stroke="#245d6d" stroke-width="1.5"/>
+            <rect x="128" y="16" width="106" height="48" rx="6" fill="#f7eedc" stroke="#a87122"/><text x="181" y="37" text-anchor="middle" font-size="7.2" font-weight="800" fill="#7a4f12">2. AuthN</text><text x="181" y="51" text-anchor="middle" font-size="6.2" fill="#7a4f12">HttpOnly + Argon2</text>
+            <line x1="234" y1="40" x2="248" y2="40" stroke="#a87122" stroke-width="1.5"/>
+            <rect x="248" y="16" width="106" height="48" rx="6" fill="#e6f0ea" stroke="#2b6848"/><text x="301" y="37" text-anchor="middle" font-size="7.2" font-weight="800" fill="#22593a">3. AuthZ</text><text x="301" y="51" text-anchor="middle" font-size="6.2" fill="#22593a">owner_id / role</text>
+            <line x1="354" y1="40" x2="368" y2="40" stroke="#2b6848" stroke-width="1.5"/>
+            <rect x="368" y="16" width="106" height="48" rx="6" fill="#eaebf3" stroke="#464878"/><text x="421" y="37" text-anchor="middle" font-size="7.2" font-weight="800" fill="#464878">4. Safe SQL</text><text x="421" y="51" text-anchor="middle" font-size="6.2" fill="#464878">Prepared + SSRF</text>
+            <line x1="474" y1="40" x2="488" y2="40" stroke="#464878" stroke-width="1.5"/>
+            <rect x="488" y="16" width="104" height="48" rx="6" fill="#f6e5e5" stroke="#9c3838"/><text x="540" y="37" text-anchor="middle" font-size="7.2" font-weight="800" fill="#8f2d2d">5. Data / Vault</text><text x="540" y="51" text-anchor="middle" font-size="6.2" fill="#8f2d2d">KMS + Locked BAK</text>
+          </svg>
+        </div>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ SQL Injection + IDOR!</span><span>UnsafeOrderDao.java</span></div>
+            <pre>// 1) String concat lets attacker pass "' OR '1'='1"!
+// 2) Missing owner_id lets ANY user read ANY order!
+String sql = "SELECT * FROM orders WHERE id = '" + id + "'";
+return jdbc.queryForObject(sql, mapper);</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ Parameterized SQL + strict AuthZ!</span><span>SafeOrderDao.java</span></div>
+            <pre>String sql = "SELECT * FROM orders WHERE id = ? AND user_id = ?";
+return jdbc.queryForObject(sql, mapper, orderId, auth.userId());
+// Zero SQL injection · Zero IDOR cross-user leaks! ✓</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Defense in depth flow"><span class="sec-num">4</span>Trace an attack stopped cleanly by layered defenses</h2>
+        <div id="secPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 everyday security bugs</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · JWT IN localStorage</span><h4>1 small XSS bug steals every user's bearer token!</h4></div>
+            <p>JavaScript can read <code>localStorage</code> directly, exfiltrating long-lived JWTs effortlessly.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Store session tokens inside <strong><code>HttpOnly; Secure; SameSite=Lax</code></strong> cookies + strict Content-Security-Policy (CSP) headers!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · FAST SHA-256 FOR PASSWORDS</span><h4>DB leak cracked weak passwords in minutes on 1 GPU!</h4></div>
+            <p>Plain SHA-256/MD5 hashes billions of guesses per second on modern GPUs.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always hash passwords using slow memory-hard <strong>Argon2id</strong> (or bcrypt) with unique per-user salts!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · UNPATCHED DEPENDENCIES</span><h4>Outdated vulnerable JAR library sat unnoticed for 14 months!</h4></div>
+            <p>Supply-chain vulnerabilities remain one of the easiest ways into production apps.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Enable automated dependency scanning (Dependabot/Snyk/Trivy) + SBOM tracking in CI/CD!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Enforce <strong>server-side AuthZ</strong> (check <code>owner_id</code> / <code>tenant_id</code>) on every single endpoint &amp; SQL query!</li>
+            <li>Use <strong>parameterized queries / prepared statements</strong> 100% of the time.</li>
+            <li>Store passwords with <strong>Argon2id / bcrypt</strong> and sessions in <strong><code>HttpOnly; Secure; SameSite</code></strong> cookies.</li>
+            <li>Keep all secrets in a <strong>Vault / KMS / Secrets Manager</strong> — rotate immediately if leaked!</li>
+            <li>Enforce <strong>TLS 1.3</strong> externally (and mTLS/encrypted links internally for sensitive traffic) + least-privilege IAM.</li>
+            <li>Validate &amp; block internal/metadata IPs on any feature fetching user-supplied URLs (SSRF defense)!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't trust client-sent <code>user_id</code>, <code>role</code>, or <code>price</code> fields without verifying on the server!</li>
+            <li>Don't concatenate user input into SQL, shell commands, or raw HTML!</li>
+            <li>Don't commit API keys or DB passwords to Git (even private repos!).</li>
+            <li>Don't hash passwords with plain MD5/SHA-256!</li>
+            <li>Don't expose internal admin APIs, Redis, or Postgres ports directly to the public internet!</li>
+            <li>Don't assume using UUIDs alone replaces real authorization checks!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>Always separate <strong>AuthN</strong> (who you are) from <strong>AuthZ</strong> (what you own/may touch — check on every endpoint!).</li>
+          <li><strong>Prepared statements</strong> kill SQL injection; <strong>Argon2id/bcrypt</strong> protects passwords; <strong><code>HttpOnly</code> cookies</strong> shield sessions.</li>
+          <li>Block <strong>SSRF</strong> on server-side URL fetchers by rejecting private/loopback/<code>169.254.x.x</code> IPs.</li>
+          <li>Practice <strong>defense in depth</strong> + least privilege — one flaw shouldn't compromise the whole fleet!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A user uploads a profile photo by pasting a URL (<code>POST /avatar { "url": "..." }</code>). Name <strong>3 checks</strong> your server fetcher must run before downloading bytes!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>1) Allow only <code>https://</code> (reject <code>file://</code>, <code>gopher://</code>, <code>http://</code>!). 2) Resolve DNS and <strong>reject private, loopback, and cloud-metadata IPs</strong> (<code>127.0.0.0/8</code>, <code>10.0.0.0/8</code>, <code>169.254.169.254</code>) — and re-check on redirects (pin IP to stop DNS rebinding!). 3) Enforce strict max size (e.g., 5 MB), short timeout, and verify real image magic bytes before storing privately in S3!</p></details>
+        <div class="tbl-wrap" style="margin-top:0.9rem;"><table class="ed-tbl">
+          <thead><tr><th>Common Risk</th><th>How It Breaks</th><th>System-Design Defense</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Broken Access Control (IDOR)</strong></td><td>Swap URL ID to read others' orders</td><td>Server-side <code>AND owner_id = :authUserId</code> + CI <code>403</code> tests</td></tr>
+            <tr><td><strong>Injection (SQLi / Cmd)</strong></td><td>Unsanitized input alters query</td><td>Prepared statements / parameterized APIs strictly</td></tr>
+            <tr><td><strong>Weak Auth / Session Theft</strong></td><td>SHA-256 passwords or JWT in JS</td><td>Argon2id/bcrypt + <code>HttpOnly; Secure; SameSite</code> cookies</td></tr>
+            <tr><td><strong>SSRF</strong></td><td>Fetcher hits <code>169.254.169.254</code></td><td>HTTPS allowlist + post-DNS private-IP block + IMDSv2</td></tr>
+            <tr><td><strong>Secrets &amp; Supply Chain</strong></td><td>Keys in Git / stale vulnerable JARs</td><td>Vault/KMS + secret scan + Dependabot/SBOM in CI</td></tr>
+          </tbody>
+        </table></div>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://owasp.org/www-project-top-ten/" target="_blank" rel="noopener noreferrer"><strong>OWASP Top 10</strong><span>Official web &amp; API vulnerability risk reference.</span></a>
+          <a class="ref-card" href="https://cheatsheetseries.owasp.org/" target="_blank" rel="noopener noreferrer"><strong>OWASP Cheat Sheet Series</strong><span>Practical AuthZ, SSRF, password hashing &amp; SQLi defenses.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="8-6-safe-deployments-flags.html">← 8.6 Safe deployments &amp; flags</a><a class="btn-solid" href="8-8-disaster-recovery-rpo-rto.html">8.8 Disaster recovery (RPO/RTO) →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createSeqPlayer('secPlayer', {
+        lanes: [
+          { icon: '🕵️', name: 'Attacker', sub: 'Tries SQLi / IDOR' },
+          { icon: '🛡️', name: 'Edge / WAF', sub: 'TLS + Rate Limit' },
+          { icon: '☕', name: 'Java API', sub: 'AuthZ + Prepared' },
+          { icon: '🐘', name: 'Postgres', sub: 'Least privilege' },
+        ],
+        chapters: [
+          { label: 'IDOR + SQLi stopped by layered defenses', steps: [
+            { from: 0, to: 1, pill: 'GET /orders/9999 (spam)', tone: 'bad', states: [['Probing...', 'bad'], ['TLS + RateLimit ✓', 'ok'], ['Idle', 'neutral'], ['Idle', 'neutral']], title: 'Layer 1: Edge blocks bursts & enforces TLS 1.3', body: 'Rate limiter throttles abusive scanning cheaply before hitting Java!', why: 'Shields app CPU & DB from brute-force probing.', wireTitle: 'Edge', wire: 'Rate limit: 100/min -> excess gets 429' },
+            { from: 1, to: 2, pill: 'Verified JWT → user_id=7', tone: 'warn', states: [['Blocked 403/404', 'ok'], ['Forwarded', 'ok'], ['Checks owner=7!', 'ok'], ['Scoped SQL ✓', 'ok']], title: 'Layer 2: Server checks ownership + parameterized SQL', body: 'Runs `SELECT ... WHERE id = ? AND user_id = 7` — returns 0 rows (`404 Not Found`)!', why: 'Neither IDOR nor SQL injection can leak another customer\'s row!', wireTitle: 'SQL', wire: 'SELECT ... WHERE id=9999 AND user_id=7 -> 0 rows -> 404!' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Priya logs in validly as `user_id = 7`, changes URL `/orders/101` to `/orders/102`, and sees Rohan\'s home address. Which vulnerability is this?', o: ['DNS poisoning', 'Broken Access Control / **IDOR** (missing server-side ownership check)!', 'UDP flood', 'Cache stampede'], a: 1, ok: 'Exact! Always scope queries by authenticated `user_id` / `tenant_id` on the server.', no: 'Being logged in (AuthN) never grants access to other users\' resources (AuthZ)!' },
+        { q: 'What is the single best defense against **SQL Injection**?', o: ['Hiding error messages', 'Parameterized queries / prepared statements (keeping data strictly separate from SQL syntax)!', 'Using uppercase SQL', 'Renaming tables'], a: 1, ok: 'Spot on! Never concatenate untrusted strings into SQL.', no: 'Prepared statements ensure user input is always treated strictly as data.' },
+        { q: 'Which password-hashing algorithm is safe for production user accounts?', o: ['Plain MD5', 'SHA-256 without salt', 'Base64 encoding', '**Argon2id** (or bcrypt) with unique per-user salt!'], a: 3, ok: 'Yes! Memory-hard slow hashes defeat high-speed GPU cracking.', no: 'Fast hashes like MD5/SHA-256 are far too cheap to brute-force.' },
+        { q: 'Why store session tokens inside **`HttpOnly; Secure; SameSite`** cookies instead of `localStorage`?', o: ['JavaScript cannot read `HttpOnly` cookies, reducing token theft via XSS!', 'Cookies hold 100 MB', 'Faster DNS', 'Skips TLS'], a: 0, ok: 'Exact! Defense-in-depth protects active sessions from XSS scripts.', no: 'Anything inside `localStorage` is trivially readable by injected JS.' },
+        { q: 'A server-side avatar importer downloads any URL pasted by a user. What attack hits `http://169.254.169.254/`?', o: ['CSRF', '**SSRF** (Server-Side Request Forgery) leaking internal cloud metadata/credentials!', 'B-Tree bloat', 'Split-brain'], a: 1, ok: 'Spot on! Block private/link-local/loopback IPs after DNS resolution & require IMDSv2.', no: 'Never let users steer backend HTTP clients to internal private addresses.' },
+        { q: 'A developer accidentally pushed a live Stripe key to Git, then deleted it in the very next commit. Is it safe?', o: ['Yes — deleted!', 'NO — secrets stay forever inside Git history; **rotate/revoke it immediately**!', 'Only if repo is private', 'After 24 hours'], a: 1, ok: 'Yes! Always assume any committed secret is permanently exposed and rotate it right away.', no: 'Deleting a file in a later commit does NOT remove it from past Git commits.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

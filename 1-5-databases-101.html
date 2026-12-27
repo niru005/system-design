@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 1.5: Databases 101 &amp; SQL Basics | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="15">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>1.5 Databases 101 &amp; SQL</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 1</a><span>/</span><span>Lesson 1.5</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 1.5 · Phase 1 Single Server</div>
+          <h1>Databases 101: why files aren't enough &amp; SQL</h1>
+          <p class="hero-lead">Why not just save orders inside <code>orders.json</code> on disk? The moment two users click Buy together — or the server loses power mid-save — flat files corrupt data. Relational databases like <strong>PostgreSQL</strong> give you <strong>ACID safety, constraints, indexes, and SQL</strong>.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 22 minutes</span>
+            <span class="meta-pill">Builds on 1.1 &amp; 1.3</span>
+            <span class="meta-pill">PostgreSQL Official Tutorial</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Explain 3 concrete ways flat JSON/CSV files break for multi-user web apps.</li>
+            <li>Explain every letter of <strong>ACID</strong> with Priya &amp; Rohan's ₹500 transfer!</li>
+            <li>Stop SQL Injection forever with parameterized queries (<code>PreparedStatement</code>).</li>
+            <li>Push critical safety nets (<code>CHECK</code>, <code>UNIQUE</code>, atomic <code>WHERE</code>) straight into PostgreSQL!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Transaction (TX)</strong><p>A group of SQL statements executed together as one indivisible "all or nothing" unit.</p><div class="v-ex"><code>BEGIN; debit; credit; COMMIT;</code></div></div>
+          <div class="vocab-card"><strong>WAL (Write-Ahead Log)</strong><p>Sequential crash-recovery journal written durably to disk <em>before</em> PostgreSQL confirms <code>COMMIT</code>!</p><div class="v-ex">Recovers committed rows cleanly after sudden power loss!</div></div>
+          <div class="vocab-card"><strong>Constraint</strong><p>Database-enforced rule blocking invalid rows even if buggy app code tries inserting them.</p><div class="v-ex"><code>CHECK (balance_paise &gt;= 0)</code> · <code>UNIQUE (email)</code>.</div></div>
+          <div class="vocab-card"><strong>PreparedStatement</strong><p>Parameterized SQL separating query structure from untrusted user input — stopping SQL Injection completely!</p><div class="v-ex"><code>WHERE email = ?</code> instead of string concatenation.</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="acid">
+        <h2 class="sec-h" data-toc="ACID up close"><span class="sec-num">2</span>Why a flat file is not a database</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>Plain JSON file (fragile)</h3>
+            <svg viewBox="0 0 320 82" aria-label="JSON overwrite bug">
+              <rect x="14" y="20" width="66" height="24" rx="5" fill="#e6eff1" stroke="#245d6d" stroke-width="1.3"/><text x="47" y="35" text-anchor="middle" font-size="8" font-weight="700" fill="#1c2128">Priya +200</text>
+              <rect x="14" y="50" width="66" height="24" rx="5" fill="#f7eedc" stroke="#a87122" stroke-width="1.3"/><text x="47" y="65" text-anchor="middle" font-size="8" font-weight="700" fill="#1c2128">Rohan +300</text>
+              <line x1="80" y1="32" x2="210" y2="42" stroke="#9c3838" stroke-width="1.6"/>
+              <line x1="80" y1="62" x2="210" y2="48" stroke="#9c3838" stroke-width="1.6"/>
+              <rect x="210" y="24" width="96" height="42" rx="7" fill="#f6e7e7" stroke="#9c3838" stroke-width="1.5"/><text x="258" y="43" text-anchor="middle" font-size="8.6" font-weight="800" fill="#8f2d2d">data.json</text><text x="258" y="56" text-anchor="middle" font-size="7.3" fill="#8f2d2d">Overwrite race!</text>
+            </svg>
+            <p>Concurrent writers clobber each other, power cuts corrupt JSON, and scanning 5M lines takes seconds.</p>
+          </div>
+          <div class="cmp-card"><h3>PostgreSQL (ACID + WAL)</h3>
+            <svg viewBox="0 0 320 82" aria-label="Postgres atomic lock">
+              <rect x="14" y="20" width="66" height="24" rx="5" fill="#e6eff1" stroke="#245d6d" stroke-width="1.3"/><text x="47" y="35" text-anchor="middle" font-size="8" font-weight="700" fill="#1c2128">Priya +200</text>
+              <rect x="14" y="50" width="66" height="24" rx="5" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.3"/><text x="47" y="65" text-anchor="middle" font-size="8" font-weight="700" fill="#1c2128">Rohan +300</text>
+              <line x1="80" y1="32" x2="210" y2="40" stroke="#2b6848" stroke-width="1.8"/>
+              <line x1="80" y1="62" x2="210" y2="52" stroke="#2b6848" stroke-width="1.8" stroke-dasharray="3 2"/>
+              <rect x="210" y="24" width="96" height="42" rx="7" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="258" y="43" text-anchor="middle" font-size="8.6" font-weight="800" fill="#22593a">Postgres</text><text x="258" y="56" text-anchor="middle" font-size="7.3" fill="#22593a">Row lock + WAL ✓</text>
+            </svg>
+            <p>Serializes conflicting updates, survives crashes via WAL, and queries millions of rows in milliseconds using indexes!</p>
+          </div>
+        </div>
+        <p>Priya transfers ₹500 to Rohan while the power plug gets tripped. Click each letter of <strong>ACID</strong> to see how PostgreSQL keeps money exact:</p>
+        <div id="acidExplorer"></div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="JSON file vs. Postgres"><span class="sec-num">3</span>Watch JSON overwrite vs. atomic SQL transaction</h2>
+        <div id="dbPlayer"></div>
+      </section>
+
+      <section class="sec" id="sql">
+        <h2 class="sec-h" data-toc="Before vs. After SQL"><span class="sec-num">4</span>SQL Injection vs. safe parameterized SQL</h2>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Before — SQL Injection vulnerability!</span><span>Unsafe.java</span></div>
+            <pre>// Attacker sends: `' OR '1'='1`
+String sql = "SELECT * FROM users WHERE name = '"
+    + userInput + "'";
+// Returns ALL users in the entire database!</pre>
+            <div class="code-box-note">Untrusted input alters the SQL structure itself — critical breach!</div>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ After — Atomic guarded transfer + bound param</span><span>Safe.sql</span></div>
+            <pre>BEGIN;
+  UPDATE accounts SET balance_paise = balance_paise - 50000
+    WHERE id = $1 AND balance_paise &gt;= 50000;  -- atomic!
+  UPDATE accounts SET balance_paise = balance_paise + 50000
+    WHERE id = $2;
+COMMIT;</pre>
+            <div class="code-box-note">Bound parameters stop injection; <code>CHECK</code> + <code>WHERE</code> stop negative balances!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 classic database mistakes</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">BUG 1 · CHECK-THEN-UPDATE IN JAVA</span><h4>Two ₹800 withdrawals BOTH succeed on a ₹1,000 balance!</h4></div>
+            <p>Java reads <code>balance = 1000</code> on two threads, both pass <code>if (balance &gt;= 800)</code>, and both deduct ₹800 — leaving <strong>−₹600</strong>!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use one atomic SQL statement: <code>UPDATE accounts SET balance_paise = balance_paise - 80000 WHERE id = ? AND balance_paise &gt;= 80000;</code> + a <code>CHECK (balance_paise &gt;= 0)</code> constraint!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">BUG 2 · HTTP CALL INSIDE TRANSACTION</span><h4>Holding <code>BEGIN ... COMMIT</code> open while calling Stripe!</h4></div>
+            <p>A 3-second Stripe timeout holds the DB row lock and connection pool slot hostage — freezing every other checkout!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Keep DB transactions <strong>tiny &amp; local</strong> (milliseconds!). Never make external network/HTTP calls while holding an open SQL transaction!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">BUG 3 · NO BACKUP RESTORE TEST</span><h4>"We had daily backups!" — except backups were empty!</h4></div>
+            <p>When disk died, the team discovered their backup script had been silently failing with a permission error for 4 months.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p><strong>An untested backup is not a backup.</strong> Run scheduled off-site restore drills and alert on backup failure!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Store money as exact integer minor units (<code>BIGINT paise</code>) or <code>NUMERIC</code>.</li>
+            <li>Enforce invariants inside PostgreSQL (<code>PRIMARY KEY</code>, <code>UNIQUE</code>, <code>CHECK</code>, <code>FOREIGN KEY</code>).</li>
+            <li>Always use parameterized queries (<code>PreparedStatement</code>) — zero string concatenation!</li>
+            <li>Keep SQL transactions super brief (never wrap HTTP/SMTP calls inside <code>BEGIN...COMMIT</code>!).</li>
+            <li>Use atomic conditional updates (<code>WHERE balance &gt;= amt</code>) to prevent double-spends.</li>
+            <li>Run automated off-server backups and periodically <strong>test restoring</strong> them!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't store writable multi-user app state in local JSON/CSV files.</li>
+            <li>Don't concatenate user input into SQL strings (SQL Injection!).</li>
+            <li>Don't trust Java-side <code>if (emailNotExists) insert()</code> without a DB <code>UNIQUE</code> constraint!</li>
+            <li>Don't hold DB transactions open across slow third-party HTTP calls.</li>
+            <li>Don't forget DB indexes on foreign keys and frequently filtered columns (Phase 4!).</li>
+            <li>Don't leave PostgreSQL port <code>5432</code> exposed directly to the public internet!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>Flat files fail under concurrent writes, power-loss crashes, and multi-million-row searches.</li>
+          <li><strong>ACID</strong> (Atomicity, Consistency, Isolation, Durability) keeps critical records trustworthy.</li>
+          <li>Push constraints (<code>CHECK</code>, <code>UNIQUE</code>) and atomic guards right into PostgreSQL!</li>
+          <li>Always use parameterized SQL and keep transactions short (no external HTTP calls inside!).</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Design a SQL <code>expenses</code> table (id, user_id, amount, category, created_at) for an Expense Tracker. Pick the safest type for <code>amount</code>, one <code>CHECK</code> rule, and one index for "my latest 20 expenses"!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><code>CREATE TABLE expenses (id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL, amount_paise BIGINT NOT NULL CHECK (amount_paise &gt; 0), category TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());</code> Plus <code>CREATE INDEX idx_expenses_user_date ON expenses (user_id, created_at DESC);</code> for instant paginated history!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://www.postgresql.org/docs/current/tutorial-sql.html" target="_blank" rel="noopener noreferrer"><strong>PostgreSQL — SQL Tutorial</strong><span>Official guide to tables, queries &amp; updates.</span></a>
+          <a class="ref-card" href="https://www.postgresql.org/docs/current/tutorial-transactions.html" target="_blank" rel="noopener noreferrer"><strong>PostgreSQL — Transactions</strong><span>How BEGIN/COMMIT/ROLLBACK protect real data.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="1-4-sync-vs-async.html">← 1.4 Sync vs. async work</a><a class="btn-solid" href="1-6-vertical-scaling.html">1.6 Vertical scaling limits →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const ACID = [
+        { label: 'Atomicity', color: '#245d6d', title: 'A — Atomicity (all or nothing)',
+          plain: 'Both steps of a transaction succeed together, or neither takes effect.',
+          everyday: 'Buying a house: money and keys swap together — never money gone with no keys!',
+          technical: 'If server crashes after debiting Priya, PostgreSQL rolls back Priya\'s debit automatically.',
+          breaks: ['Without transactions, debit succeeds + crash = ₹500 vanishes!'],
+          fix: ['Wrap multi-row money updates in `BEGIN ... COMMIT`.'] },
+        { label: 'Consistency', color: '#2b6848', title: 'C — Consistency (rules always hold)',
+          plain: 'Data moves only from one valid state to another valid state.',
+          everyday: 'Total money across Priya + Rohan stays ₹1,000 before and after the transfer.',
+          technical: '`CHECK (balance_paise >= 0)`, `UNIQUE`, and `FOREIGN KEY` constraints reject bad writes.',
+          breaks: ['Skipping DB constraints allows duplicate emails or negative balances.'],
+          fix: ['Enforce invariants right inside PostgreSQL, not just Java `if` checks.'] },
+        { label: 'Isolation', color: '#a87122', title: 'I — Isolation (no stepping on toes)',
+          plain: 'Concurrent transactions don\'t corrupt each other\'s intermediate reads/writes.',
+          everyday: 'Two cashiers updating the same ledger cleanly one entry at a time.',
+          technical: 'Row locks + MVCC snapshots stop lost updates (Phase 4 dives deep!).',
+          breaks: ['Two concurrent ₹800 withdrawals both pass a naive Java balance check on ₹1,000!'],
+          fix: ['Atomic `UPDATE ... WHERE balance >= 800` or row locks (`FOR UPDATE`).'] },
+        { label: 'Durability', color: '#464878', title: 'D — Durability (stays saved!)',
+          plain: 'Once PostgreSQL replies COMMIT OK, the write survives a sudden power cut.',
+          everyday: 'Carving your signature in stone instead of writing on a whiteboard.',
+          technical: 'Write-Ahead Log (WAL) flushes sequentially to disk before confirming commit.',
+          breaks: ['Buffering writes only in RAM drops committed orders on unexpected reboot.'],
+          fix: ['Keep WAL fsync enabled + regular tested off-server backups!'] },
+      ];
+      SDEngine.createExplorer('acidExplorer', ACID, (items, act) => {
+        let s = `<svg class="exp-svg" viewBox="0 0 220 206" aria-label="ACID pillars">`;
+        const b = [[18, 22], [116, 22], [18, 114], [116, 114]];
+        items.forEach((it, i) => {
+          const [x, y] = b[i], on = i === act;
+          s += `<rect class="exp-hit" data-exp="${i}" x="${x}" y="${y}" width="86" height="74" rx="10" fill="${it.color}" opacity="${on ? 1 : 0.45}" stroke="${on ? '#161d26' : '#fff'}" stroke-width="${on ? 2.5 : 1.5}"/>`;
+          s += `<text class="exp-hit" data-exp="${i}" x="${x + 43}" y="${y + 42}" text-anchor="middle" font-size="10.2" font-weight="800" fill="#fff">${it.label}</text>`;
+        });
+        return s + `</svg>`;
+      });
+      SDEngine.createSeqPlayer('dbPlayer', {
+        lanes: [
+          { icon: '👩', name: 'Priya', sub: 'Deposits ₹200' },
+          { icon: '👨', name: 'Rohan', sub: 'Deposits ₹300' },
+          { icon: '📄', name: 'Storage', sub: 'JSON file vs. PG' },
+        ],
+        chapters: [
+          { label: 'Plain JSON file (LOST UPDATE!)', steps: [
+            { from: 0, to: 2, pill: 'Read balance=₹1000', states: [['Has ₹1000', 'info'], ['Idle', 'neutral'], ['₹1000', 'neutral']], title: 'Priya reads JSON file', body: 'She plans to write back ₹1,200.', why: 'Flat files provide zero locking.', wireTitle: 'orders.json', wire: '{"balance": 1000}' },
+            { from: 1, to: 2, pill: 'Read balance=₹1000', states: [['Adding +200', 'warn'], ['Has ₹1000', 'info'], ['₹1000', 'warn']], title: 'Rohan reads SAME stale file!', body: 'He plans to write back ₹1,300 — unaware of Priya!', why: 'Two writers read identical old state.', wireTitle: 'orders.json', wire: '{"balance": 1000} (two readers!)' },
+            { from: 0, to: 2, pill: 'Write ₹1200', tone: 'warn', states: [['Done?', 'warn'], ['Adding +300', 'warn'], ['₹1200', 'warn']], title: 'Priya saves ₹1,200', body: 'Looks fine for 2 milliseconds...', why: 'Wait until Rohan saves next!', wireTitle: 'orders.json', wire: '{"balance": 1200}' },
+            { from: 1, to: 2, pill: 'OVERWRITE ₹1300! ✕', tone: 'bad', states: [['₹200 LOST! ✕', 'bad'], ['Done', 'ok'], ['₹1300 (WRONG!)', 'bad']], title: 'Rohan overwrote Priya\'s ₹200!', body: 'True balance should be ₹1,500 — ₹200 vanished silently!', why: 'Classic lost-update bug.', wireTitle: 'Corrupt result', wire: 'expected: 1500\nactual:   1300 (-200 LOST!)' },
+          ]},
+          { label: 'PostgreSQL atomic SQL (SAFE!)', steps: [
+            { from: 0, to: 2, pill: 'UPDATE +200 (row lock)', tone: 'ok', states: [['Deposited ✓', 'ok'], ['Waiting lock', 'info'], ['Locked → ₹1200', 'ok']], title: 'Priya locks row & commits ₹1,200', body: 'PostgreSQL serializes writes to the exact same row automatically.', why: 'WAL makes ₹1,200 durable immediately.', wireTitle: 'SQL', wire: 'UPDATE accounts SET balance = balance + 200 WHERE id = 1;\n-> 1200' },
+            { from: 1, to: 2, pill: 'UPDATE +300 → ₹1500 ✓', tone: 'ok', states: [['₹1500 ✓', 'ok'], ['Deposited ✓', 'ok'], ['₹1500 EXACT ✓', 'ok']], title: 'Rohan applies +300 on top of ₹1,200!', body: 'Final balance is **₹1,500** — exact to the last paisa!', why: 'Row lock + atomic SQL eliminates lost updates.', wireTitle: 'Result', wire: 'expected: 1500\nactual:   1500 (EXACT!)' },
+          ]},
+        ]
+      });
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'What does ACID "Atomicity" guarantee for a bank transfer?', o: ['Reads are cached in RAM', 'Both debit and credit succeed together, or neither takes effect if something fails midway!', 'Data replicates across 5 continents', 'Queries never touch disk'], a: 1, ok: 'Exact! Atomicity = all or nothing.', no: 'Atomicity stops half-completed transfers.' },
+        { q: 'Why should a multi-user web app use a database instead of a local JSON file?', o: ['JSON cannot store numbers', 'Concurrent writes overwrite each other, crashes corrupt partial files, and searching millions of rows is slow!', 'Files cannot run on Linux', 'JSON strips negative numbers'], a: 1, ok: 'Spot on! Databases solve concurrency, crash safety (WAL), and indexing.', no: 'Flat files lack safe row locking, crash recovery, and indexes!' },
+        { q: 'Which SQL pattern reliably prevents SQL Injection?', o: ['Stripping spaces in JS', 'Parameterized queries (`PreparedStatement` placeholders) instead of string concatenation!', 'Renaming tables weekly', 'Running queries as root'], a: 1, ok: 'Yes! Bound parameters separate SQL syntax from user data.', no: 'Never concatenate untrusted input into SQL strings!' },
+        { q: 'Why is calling Stripe HTTP inside `BEGIN ... COMMIT` a major production bug?', o: ['Postgres rejects HTTPS', 'Slow network calls hold DB row locks & pool connections hostage, freezing other users!', 'SQL strips JSON headers', 'TLS expires'], a: 1, ok: 'Exact! Keep database transactions fast and strictly local.', no: 'External network calls inside transactions starve the DB pool!' },
+        { q: 'Which constraint blocks duplicate user signups even when two requests arrive at the exact same millisecond?', o: ['Java `if (findByEmail == null)`', 'Database `UNIQUE (email)` constraint!', 'A comment in the controller', 'Longer HTTP timeouts'], a: 1, ok: 'Spot on! App-level checks race — DB `UNIQUE` is the real guarantee.', no: 'Push uniqueness invariants directly into the database!' },
+        { q: 'How does PostgreSQL guarantee "Durability" when it replies `COMMIT OK`?', o: ['Keeps data in browser localStorage', 'Flushes a Write-Ahead Log (WAL) durably to disk before confirming commit!', 'Emails a CSV copy', 'Caches in RAM only'], a: 1, ok: 'Yes! WAL lets Postgres recover cleanly after power loss.', no: 'Write-Ahead Logging persists committed changes sequentially before ACK.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

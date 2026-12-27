@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 5.1: Message Queues &amp; Background Workers | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="51">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>5.1 Message queues &amp; workers</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 5: Async &amp; Microservices</a><span>/</span><span>Lesson 5.1</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 5.1 · Phase 5 Async Systems &amp; Microservices</div>
+          <h1>Message queues &amp; background workers</h1>
+          <p class="hero-lead">When Priya clicks <strong>Place Order</strong>, your API shouldn't make her stare at a spinner for 4 seconds while generating a PDF invoice, calling an email server, resizing thumbnails, and pinging a courier webhook. Drop a small job ticket onto a <strong>message queue</strong>, reply <code>202 Accepted</code> (or <code>201 Created</code>) in <strong>40 ms</strong>, and let background workers process the slow work reliably — even if traffic spikes 10× or the email server briefly goes down.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 24 minutes</span>
+            <span class="meta-pill">Builds on Phase 1.4 &amp; 3.7</span>
+            <span class="meta-pill">RabbitMQ, SQS &amp; DDIA Ch. 11</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Explain the 3 jobs a queue solves: <strong>faster API responses</strong>, <strong>traffic spike smoothing</strong>, and <strong>fault isolation</strong>.</li>
+            <li>Trace the exact <strong>visibility timeout + manual ACK</strong> lifecycle so crashed workers never lose jobs!</li>
+            <li>Size background workers using <strong>Little's Law / arrival vs. service rate</strong> before queues back up forever.</li>
+            <li>Decide cleanly when work belongs <em>synchronously</em> in HTTP vs. <em>asynchronously</em> inside a queue.</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="why">
+        <h2 class="sec-h" data-toc="Why queues exist"><span class="sec-num">1</span>Why queues exist — the restaurant ticket rail</h2>
+        <p>Think of a busy neighborhood café in Bengaluru. If the cashier walked into the kitchen, brewed Priya's latte, toasted Rohan's sandwich, and waited 6 minutes before even greeting Maya behind them, the line would spill onto the street in minutes.</p>
+        <p>Instead, the cashier writes each order onto a paper ticket, clips it to the <strong>kitchen ticket rail</strong> (the <em>queue</em>), hands the customer a receipt immediately, and takes the next order. Baristas (the <em>workers</em>) pull tickets at their own steady pace — and if a sudden busload of 40 customers arrives, the rail simply grows longer instead of breaking the register. If one barista steps out, the other baristas keep pulling tickets.</p>
+        <p>Test how queue backlog behaves when a sudden burst arrives — slide the <strong>workers</strong> and <strong>job duration</strong> controls below and watch when the queue stays healthy vs. explodes out of control:</p>
+        <div class="calc-card" aria-label="Queue backlog and worker sizing simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="qRate">Incoming orders per second</label><span id="vQRate">40 jobs/s</span></div>
+              <input type="range" id="qRate" min="10" max="200" step="5" value="40">
+            </div>
+            <div><div class="calc-row-top"><label for="qWorkers">Active worker threads/pods</label><span id="vQWorkers">12 workers</span></div>
+              <input type="range" id="qWorkers" min="2" max="60" value="12">
+            </div>
+            <div><div class="calc-row-top"><label for="qDur">Avg time per job (PDF + email)</label><span id="vQDur">250 ms</span></div>
+              <input type="range" id="qDur" min="50" max="1000" step="50" value="250">
+            </div>
+            <div><div class="calc-row-top"><label for="qDown">Email provider status</label><span id="vQDown">Healthy</span></div>
+              <select id="qDown">
+                <option value="ok" selected>Healthy (workers ACK fast)</option>
+                <option value="down">DOWN (jobs stay queued safely!)</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="qCap">48 jobs/s</div><div class="calc-big-lbl">Total worker drain capacity</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="qNet">+8/s margin</strong><span>Drain minus arrival</span></div>
+              <div class="calc-sub"><strong id="qBacklog60">0 jobs</strong><span>Backlog after 60s</span></div>
+              <div class="calc-sub"><strong id="qApiLat">42 ms</strong><span>Checkout API latency</span></div>
+              <div class="calc-sub"><strong id="qState">Stable ✓</strong><span>Queue health</span></div>
+            </div>
+            <div class="calc-note" id="qNote">Because worker drain (48/s) exceeds incoming rate (40/s), jobs flow smoothly with near-zero wait time!</div>
+            <p class="calc-disclaimer">Simplified deterministic flow model: capacity = workers × (1000 / jobMs). Real queues also add jitter &amp; tail spikes.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Producer &amp; Consumer</strong><p>The <strong>producer</strong> pushes small task messages onto the queue (e.g., checkout API). The <strong>consumer / worker</strong> pulls and runs them.</p><div class="v-ex">Checkout API → SQS/RabbitMQ → InvoiceWorker.java</div></div>
+          <div class="vocab-card"><strong>Manual ACK</strong><p>Signal the worker sends <em>only after</em> the job truly succeeds, telling the broker "you may permanently delete this ticket now."</p><div class="v-ex">Never use auto-ACK on crash-sensitive jobs!</div></div>
+          <div class="vocab-card"><strong>Visibility timeout</strong><p>Temporary "hide timer" after a worker leases a message. If the worker crashes before sending ACK, the message reappears for another worker!</p><div class="v-ex">Set higher than max job runtime (e.g., 60s for a 10s job).</div></div>
+          <div class="vocab-card"><strong>Backpressure</strong><p>Deliberate slowdown or cap when producers outpace consumers, stopping RAM/disk from filling until the broker dies.</p><div class="v-ex">Pause polling or return HTTP <code>429</code> / <code>503</code>.</div></div>
+          <div class="vocab-card"><strong>Queue depth &amp; age</strong><p><em>Depth</em> = waiting tickets. <em>Age of oldest message</em> = how long the unluckiest user has waited — often a better alert than depth!</p><div class="v-ex">10,000 tiny 1 ms jobs is fine; 10 jobs stuck 4 hours is broken!</div></div>
+          <div class="vocab-card"><strong>Claim-check pattern</strong><p>Store huge files (50 MB videos) in S3 and send only a tiny 150-byte JSON pointer through the queue.</p><div class="v-ex"><code>{ "s3Key": "raw/9f1c.mp4" }</code> — keeps brokers blazing fast!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Sync HTTP vs. async queue"><span class="sec-num">3</span>Synchronous HTTP is not an async queue</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>✕ Synchronous chain (tightly coupled)</h3>
+            <svg viewBox="0 0 320 96" aria-label="Synchronous fragile call chain">
+              <rect x="8" y="30" width="60" height="34" rx="6" fill="#e6eff1" stroke="#245d6d"/><text x="38" y="50" text-anchor="middle" font-size="7.4" font-weight="800" fill="#1a4c59">Checkout</text>
+              <line x1="68" y1="47" x2="96" y2="47" stroke="#9c3838" stroke-width="1.8"/>
+              <rect x="96" y="30" width="62" height="34" rx="6" fill="#f7eedc" stroke="#a87122"/><text x="127" y="50" text-anchor="middle" font-size="7.4" font-weight="800" fill="#7a4f12">PDF Gen</text>
+              <line x1="158" y1="47" x2="186" y2="47" stroke="#9c3838" stroke-width="1.8"/>
+              <rect x="186" y="30" width="56" height="34" rx="6" fill="#f6e5e5" stroke="#9c3838" stroke-width="1.6"/><text x="214" y="47" text-anchor="middle" font-size="7.3" font-weight="800" fill="#8f2d2d">SMTP</text><text x="214" y="57" text-anchor="middle" font-size="6.1" fill="#8f2d2d">DOWN! ✕</text>
+              <line x1="242" y1="47" x2="262" y2="47" stroke="#9c3838" stroke-width="1.4" stroke-dasharray="3 2"/>
+              <rect x="262" y="30" width="50" height="34" rx="6" fill="#faf9f5" stroke="#d8d2c6"/><text x="287" y="50" text-anchor="middle" font-size="7" fill="#626872">Webhook</text>
+            </svg>
+            <p><strong>If SMTP hiccups, checkout returns HTTP 500!</strong> Total latency = sum of every slow step; users lose paid orders.</p>
+          </div>
+          <div class="cmp-card"><h3>✓ Async queue (decoupled buffer)</h3>
+            <svg viewBox="0 0 320 96" aria-label="Decoupled queue architecture">
+              <rect x="8" y="30" width="64" height="34" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="40" y="46" text-anchor="middle" font-size="7.4" font-weight="800" fill="#22593a">Checkout</text><text x="40" y="57" text-anchor="middle" font-size="6.1" fill="#22593a">42 ms ✓</text>
+              <line x1="72" y1="47" x2="108" y2="47" stroke="#2b6848" stroke-width="1.8"/>
+              <rect x="108" y="24" width="84" height="46" rx="7" fill="#e6eff1" stroke="#245d6d" stroke-width="1.8"/>
+              <text x="150" y="44" text-anchor="middle" font-size="7.8" font-weight="800" fill="#1a4c59">Task Queue</text>
+              <text x="150" y="57" text-anchor="middle" font-size="6.3" fill="#245d6d">[#91][#92][#93]</text>
+              <line x1="192" y1="47" x2="226" y2="47" stroke="#245d6d" stroke-width="1.6"/>
+              <rect x="226" y="14" width="84" height="28" rx="6" fill="#faf9f5" stroke="#464878"/><text x="268" y="31" text-anchor="middle" font-size="7.2" font-weight="700" fill="#464878">Worker 1 (PDF)</text>
+              <rect x="226" y="52" width="84" height="28" rx="6" fill="#f7eedc" stroke="#a87122"/><text x="268" y="69" text-anchor="middle" font-size="7.2" font-weight="700" fill="#7a4f12">Worker 2 (Email)</text>
+            </svg>
+            <p><strong>Checkout succeeds fast even if SMTP is down!</strong> Jobs wait durably until the email provider recovers.</p>
+          </div>
+        </div>
+        <div class="callout"><strong class="cl">Rule of thumb · What MUST stay synchronous?</strong>Only steps the user <strong>immediately needs to know right now</strong> to decide what to do next: auth check, price/stock validation, card payment charge, and saving the authoritative DB order! Everything else (PDFs, emails, SMS, push notifications, webhooks, thumbnailing, analytics) belongs in a queue.</div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch normal vs. worker crash"><span class="sec-num">4</span>Predict first, then watch: normal ACK vs. worker crash!</h2>
+        <p><strong>Before clicking Chapter 2:</strong> if Worker 1 pulls Order #91 off the queue, starts building the PDF, and abruptly crashes (OOM kill!) — how does Order #91 avoid disappearing forever?</p>
+        <div id="qPlayer"></div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Java producer & consumer"><span class="sec-num">5</span>Java pattern: auto-ACK trap vs. safe manual ACK</h2>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Loses jobs on worker crash!</span><span>UnsafeWorker.java</span></div>
+            <pre>void onMessage(OrderJob job) {
+  queue.ack(job.receipt()); // ACKed TOO EARLY!
+  pdfService.generate(job); // If pod OOMs here → LOST!
+  emailClient.sendReceipt(job);
+}</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ Safe manual ACK after work commits</span><span>SafeWorker.java</span></div>
+            <pre>void onMessage(OrderJob job) {
+  // Handler MUST be idempotent (retry-safe! See 5.4)
+  pdfService.generateIfMissing(job.orderId());
+  emailClient.sendWithKey(job.orderId());
+  queue.ack(job.receipt()); // ACK ONLY at the end!
+}</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">6</span>Failure lab: 3 real queue bugs</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · TINY VISIBILITY TIMEOUT</span><h4>Visibility timeout is 10s, but PDF generation takes 25s!</h4></div>
+            <p>Broker thinks Worker 1 died at second 10 and hands the exact same job to Worker 2 — causing duplicate invoices and thrashing!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Set visibility timeout comfortably above your <strong>p99 job runtime</strong> (e.g., 60–90s) or extend the lease ("heartbeat") while long jobs are still actively running!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · HUGE PAYLOAD IN QUEUE</span><h4>Stuffed a 12 MB raw video directly inside each queue message!</h4></div>
+            <p>Broker RAM explodes, network saturation stalls all other queues, and SQS rejects messages over 256 KB outright.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use the <strong>claim-check pattern</strong>: upload the file to S3 via pre-signed URL (Lesson 4.7) and enqueue only <code>{ "s3Key": "videos/81.mp4" }</code>.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · UNBOUNDED WORKER FAILURE</span><h4>1 malformed "poison pill" JSON loops forever blocking real jobs!</h4></div>
+            <p>Worker crashes every time it parses Order #666; broker re-delivers it infinitely, starving CPU.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Cap retries (e.g., <code>maxReceiveCount = 3</code>) and move poisoned messages automatically to a <strong>Dead-Letter Queue (DLQ)</strong> — covered in Lesson 5.3!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">7</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Send manual <strong>ACK only after</strong> work durably finishes!</li>
+            <li>Keep queue messages <strong>tiny</strong> (IDs + S3 pointers, never blobs).</li>
+            <li>Make every worker handler <strong>idempotent</strong> — expect duplicate deliveries!</li>
+            <li>Alert on <strong>age of oldest message</strong> (e.g., &gt; 2 min), not just queue count.</li>
+            <li>Separate <strong>fast critical queues</strong> (OTP SMS) from slow bulk queues (nightly CSV reports) — separate lanes!</li>
+            <li>Size workers with a headroom margin above peak arrival rate (not average!).</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't assume strict FIFO ordering unless explicitly configured (and understand its throughput cost!).</li>
+            <li>Don't run SMTP/PDF/external webhooks inline inside your checkout HTTP request.</li>
+            <li>Don't auto-ACK messages on receipt unless losing jobs on crashes is truly acceptable.</li>
+            <li>Don't mix 10 ms OTP jobs and 5-minute video encodes inside the exact same queue!</li>
+            <li>Don't skip a DLQ + retry cap — poison pills will spin your fleet at 100% CPU.</li>
+            <li>Don't forget a queue write itself can fail — Lesson 5.5 fixes that with the <strong>Outbox</strong> pattern!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">8</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">9</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>A queue decouples <strong>fast user-facing requests</strong> from slow/flaky background work — smoothing spikes and isolating outages.</li>
+          <li><strong>Visibility timeout + manual ACK</strong> ensure a crashed worker never silently drops a job — but also mean workers can receive the same job twice!</li>
+          <li>Keep payloads tiny (<strong>claim-check</strong> via S3) and isolate fast OTP lanes from slow batch lanes.</li>
+          <li>Watch <strong>oldest-message age</strong> and always keep drain capacity above peak arrival rate.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Your signup flow sends an OTP SMS (must arrive in &lt;2 seconds!) and also builds a welcome analytics report (takes 12 seconds). Should both share one single queue with 4 workers? Why or why not?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><strong>Never share one queue!</strong> If a marketing blast pushes 5,000 welcome reports onto the rail, every new user's urgent OTP SMS gets stuck behind hours of reports ("head-of-line blocking"). Split into a high-priority <code>otp-queue</code> with dedicated workers and a separate <code>reports-queue</code>!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://www.rabbitmq.com/docs/dlx" target="_blank" rel="noopener noreferrer"><strong>RabbitMQ — Dead Letter Exchanges</strong><span>How rejected/expired messages safely leave hot queues.</span></a>
+          <a class="ref-card" href="https://dataintensive.net/" target="_blank" rel="noopener noreferrer"><strong>Designing Data-Intensive Applications</strong><span>Chapter 11 — Stream processing &amp; async message brokers.</span></a>
+          <a class="ref-card" href="https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/" target="_blank" rel="noopener noreferrer"><strong>AWS Builders' Library</strong><span>Handling flaky downstream dependencies safely.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="4-mp-ecommerce-data.html">← Phase 4: E-commerce data</a><a class="btn-solid" href="5-2-kafka-pubsub.html">5.2 Kafka &amp; pub/sub →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const rEl = document.getElementById('qRate'), wEl = document.getElementById('qWorkers'), dEl = document.getElementById('qDur'), dnEl = document.getElementById('qDown');
+      function upd() {
+        const rate = +rEl.value, workers = +wEl.value, dur = +dEl.value, down = dnEl.value === 'down';
+        document.getElementById('vQRate').textContent = `${rate} jobs/s`;
+        document.getElementById('vQWorkers').textContent = `${workers} workers`;
+        document.getElementById('vQDur').textContent = `${dur} ms`;
+        document.getElementById('vQDown').textContent = down ? 'DOWN (buffering!)' : 'Healthy';
+        const cap = down ? 0 : Math.round(workers * (1000 / dur) * 10) / 10;
+        const net = cap - rate;
+        const backlog = net >= 0 ? 0 : Math.round(-net * 60);
+        document.getElementById('qCap').textContent = down ? '0 jobs/s' : `${cap} jobs/s`;
+        document.getElementById('qNet').textContent = down ? `-${rate}/s filling!` : (net >= 0 ? `+${net.toFixed(1)}/s margin` : `${net.toFixed(1)}/s falling behind!`);
+        document.getElementById('qBacklog60').textContent = `${backlog.toLocaleString()} jobs`;
+        document.getElementById('qApiLat').textContent = down ? '45 ms (still fast!)' : '42 ms';
+        document.getElementById('qState').textContent = down ? 'Buffering ⚠️' : (net >= 0 ? 'Stable ✓' : 'Growing backlog ✕');
+        document.getElementById('qNote').textContent = down
+          ? `Even with Email DOWN, Checkout stays ~45 ms fast! All ${backlog.toLocaleString()} jobs wait safely inside the durable queue until Email recovers.`
+          : (net >= 0
+              ? `Worker drain (${cap}/s) beats arrivals (${rate}/s) — jobs finish quickly with zero buildup!`
+              : `WARNING: Arrivals (${rate}/s) exceed capacity (${cap}/s)! Backlog climbs by ${Math.round(-net * 60)} jobs per minute — scale workers or speed up job runtime!`);
+      }
+      [rEl, wEl, dEl, dnEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createSeqPlayer('qPlayer', {
+        lanes: [
+          { icon: '☕', name: 'Checkout API', sub: 'Producer' },
+          { icon: '📬', name: 'Task Queue', sub: 'Durable buffer' },
+          { icon: '⚙️', name: 'Worker 1', sub: 'PDF + Email' },
+          { icon: '⚙️', name: 'Worker 2', sub: 'Backup consumer' },
+        ],
+        chapters: [
+          { label: 'Happy path (manual ACK)', steps: [
+            { from: 0, to: 1, pill: 'Enqueue { orderId: 91 }', tone: 'ok', states: [['42 ms reply!', 'ok'], ['1 msg queued', 'info'], ['Idle', 'neutral'], ['Idle', 'neutral']], title: 'Step 1: Checkout pushes tiny ticket & finishes', body: 'Priya immediately sees "Order #91 Confirmed!" — zero waiting on slow SMTP!', why: 'User latency decoupled from background work.', wireTitle: 'Queue message (142 B)', wire: '{ "orderId": 91, "type": "SEND_INVOICE" }' },
+            { from: 1, to: 2, pill: 'Deliver + hide 60s', tone: 'info', states: [['Done', 'ok'], ['Leased (hidden 60s)', 'info'], ['Working...', 'info'], ['Idle', 'neutral']], title: 'Step 2: Worker 1 leases message (visibility timer starts)', body: 'Broker hides #91 from Worker 2 for 60 seconds while Worker 1 generates the PDF & sends email.', why: 'Prevents two healthy workers from racing on the same ticket.', wireTitle: 'Lease', wire: 'visibilityTimeout: 60s · receiveCount: 1' },
+            { from: 2, to: 1, pill: 'ACK #91 (delete!)', tone: 'ok', dashed: true, states: [['Done', 'ok'], ['Queue empty ✓', 'ok'], ['Done!', 'ok'], ['Idle', 'neutral']], title: 'Step 3: Worker 1 ACKs AFTER email succeeds', body: 'Only now does the broker permanently delete Order #91.', why: 'Zero chance of silent loss if Worker 1 had crashed earlier.', wireTitle: 'ACK', wire: 'DELETE message #91 -> 200 OK' },
+          ]},
+          { label: 'Worker 1 crashes mid-job!', steps: [
+            { from: 1, to: 2, pill: 'Lease #91 (hide 60s)', tone: 'info', states: [['Already happy', 'ok'], ['Leased (hidden)', 'info'], ['Building PDF...', 'warn'], ['Idle', 'neutral']], title: 'Step 1: Worker 1 grabs Order #91', body: 'Worker 1 starts rendering the invoice — has NOT sent ACK yet.', why: 'Manual ACK protects us if anything fails mid-flight.', wireTitle: 'Receive', wire: 'receiveCount: 1 · receiptHandle: "abc-1"' },
+            { from: 2, to: 2, pill: 'OOM Kill! CRASH ✕', tone: 'bad', states: [['Done', 'ok'], ['Timer ticking...', 'warn'], ['DEAD ✕', 'bad'], ['Idle', 'neutral']], title: 'Step 2: Worker 1 dies before ACKing!', body: 'Because no ACK arrived, the broker does NOT delete #91.', why: 'After 60s visibility timeout expires, #91 becomes visible again automatically!', wireTitle: 'Timeout', wire: 't=60s: no ACK received -> return #91 to ready queue' },
+            { from: 1, to: 3, pill: 'Re-deliver #91 (try 2)', tone: 'warn', states: [['Done', 'ok'], ['Re-queued!', 'warn'], ['DEAD ✕', 'bad'], ['Processing...', 'ok']], title: 'Step 3: Worker 2 picks it up & saves the order!', body: 'Worker 2 checks idempotency (`invoice exists?`), completes email, and sends ACK.', why: 'Message queues give **at-least-once** delivery — never lose work, just handle repeats safely!', wireTitle: 'Retry ACK', wire: 'receiveCount: 2 -> completed -> ACK ✓' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why does sending `ACK` at the very TOP of a worker method risk losing customer emails?', o: ['ACK slows TLS', 'If the worker crashes or hits OOM halfway through, the broker already deleted the job and never re-delivers it!', 'Brokers reject early ACKs', 'It breaks JSON'], a: 1, ok: 'Exact! Always ACK only AFTER the side effect safely completes.', no: 'Manual ACK tells the broker it is safe to permanently forget the message.' },
+        { q: 'What happens when a worker leases a job with a 60-second visibility timeout and dies after 5 seconds?', o: ['The job is lost forever', 'After 60s with no ACK, the broker makes the message visible again for another worker to process!', 'The queue stops accepting new jobs', 'Postgres rolls back'], a: 1, ok: 'Spot on! Visibility timeout turns silent worker crashes into automatic recovery.', no: 'Un-ACKed messages reappear once their lease timer expires.' },
+        { q: 'Your visibility timeout is 10s, but normal PDF generation takes 25s. What bug occurs?', o: ['Zero jobs run', 'The broker re-delivers the still-running job to a second worker at 10s, causing duplicate work & wasted CPU!', 'Disks fill up immediately', 'Emails encrypt twice'], a: 1, ok: 'Yes! Always set visibility timeout above p99 job duration (or heartbeat-extend it).', no: 'If the timer expires before completion, another consumer picks up the same message!' },
+        { q: 'Which metric warns you MOST accurately that users are suffering from a slow background queue?', o: ['CPU of the frontend CDN', 'Age of the oldest unprocessed message in the queue!', 'Total lines of Java code', 'Number of DNS lookups'], a: 1, ok: 'Exact! Queue depth depends on job size, while oldest-message age directly measures user wait time.', no: 'Age directly tells you how badly consumers are lagging.' },
+        { q: 'How should you enqueue a 40 MB uploaded video onto a task queue?', o: ['Base64-encode all 40 MB inside the message JSON', 'Claim-check pattern: store bytes in S3 and enqueue only a tiny JSON pointer key!', 'Split across 500 email headers', 'Save inside a cookie'], a: 1, ok: 'Spot on! Keeps queue memory tiny and fast.', no: 'Message brokers are built for small control messages, not raw media blobs.' },
+        { q: 'What happens if 10 ms OTP SMS messages share the exact same queue as 10-second welcome PDF reports?', o: ['Both speed up', 'Head-of-line blocking: a burst of reports stalls urgent OTP codes behind hours of slow work!', 'Redis evicts the reports', 'Workers balance them perfectly automatically'], a: 1, ok: 'Yes! Separate latency-sensitive queues from slow bulk batch queues.', no: 'Give urgent and slow workloads separate queues & dedicated worker pools.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 4.8: Search &amp; Inverted Indexes | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="48">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>4.8 Search &amp; inverted indexes</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 4: Data Storage</a><span>/</span><span>Lesson 4.8</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 4.8 · Phase 4 Data Storage at Scale</div>
+          <h1>Full-text search &amp; inverted indexes</h1>
+          <p class="hero-lead">Try running <code>WHERE title LIKE '%running shoe%'</code> on 20 million products in SQL: a leading <code>%</code> wildcard defeats your B-Tree index completely, forcing a full-table crawl — and it still misses <em>"shoes"</em>, typos like <em>"runing"</em>, and relevance ranking! An <strong>inverted index</strong> flips the book upside-down like the index at the back of a textbook.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">Builds on 4.1 B-Trees</span>
+            <span class="meta-pill">PostgreSQL FTS &amp; Elasticsearch</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Explain why <code>LIKE '%term%'</code> breaks B-Tree indexes and misses typos/stems/ranking.</li>
+            <li>Trace <strong>tokenization → lowercasing → stemming → inverted index posting lists</strong>.</li>
+            <li>Understand <strong>BM25 relevance scoring</strong> (rare words beat common words!).</li>
+            <li>Handle the #1 operational headache: <strong>sync lag</strong> between PostgreSQL (source of truth) and Search!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Inverted index</strong><p>A dictionary mapping each normalized <em>word</em> → sorted list of <em>document IDs</em> containing it.</p><div class="v-ex"><code>"running" → [102, 405, 811]</code>!</div></div>
+          <div class="vocab-card"><strong>Tokenization &amp; Stemming</strong><p>Splitting text into words, lowercasing, removing noise ("the"), and folding variants ("running" → "run").</p><div class="v-ex">"Blue Running Shoes" → <code>["blue", "run", "shoe"]</code>.</div></div>
+          <div class="vocab-card"><strong>BM25 ranking</strong><p>Scoring formula weighting exact/frequent matches of <em>rare</em> words higher than filler words (plus length normalization).</p><div class="v-ex">"Sony" matches 120 items → way stronger signal than "with"!</div></div>
+          <div class="vocab-card"><strong>Derived index (sync lag)</strong><p>Search engines are <em>never</em> your primary database — they trail Postgres writes slightly (often 100 ms – 5 s!).</p><div class="v-ex">Synced via CDC (Debezium), Kafka, or Outbox (Phase 5!).</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="LIKE scan vs. inverted index"><span class="sec-num">2</span><code>LIKE '%shoe%'</code> is not an inverted index</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>✕ SQL <code>LIKE '%shoe%'</code> (full scan)</h3>
+            <svg viewBox="0 0 320 92" aria-label="Full table scan for leading wildcard">
+              <rect x="16" y="14" width="288" height="18" rx="4" fill="#f6e5e5" stroke="#9c3838"/><text x="26" y="26" font-size="7.1" fill="#8f2d2d">doc 1: "Cotton blue shirt" → read whole string ✕</text>
+              <rect x="16" y="37" width="288" height="18" rx="4" fill="#e6f0ea" stroke="#2b6848"/><text x="26" y="49" font-size="7.1" fill="#22593a">doc 2: "Running shoe Pro" → match ✓</text>
+              <rect x="16" y="60" width="288" height="18" rx="4" fill="#f6e5e5" stroke="#9c3838"/><text x="26" y="72" font-size="7.1" fill="#8f2d2d">doc 3..20M: "...must scan EVERY row!" ✕</text>
+            </svg>
+            <p><strong>Zero typo tolerance, zero ranking!</strong> Scans every single row because a leading <code>%</code> hides the prefix from the B-Tree.</p>
+          </div>
+          <div class="cmp-card"><h3>✓ Inverted Index (back-of-book lookup)</h3>
+            <svg viewBox="0 0 320 92" aria-label="Inverted index posting lists">
+              <rect x="16" y="14" width="90" height="20" rx="5" fill="#e6eff1" stroke="#245d6d"/><text x="61" y="27" text-anchor="middle" font-size="7.5" font-weight="800" fill="#1a4c59">"run"</text>
+              <line x1="106" y1="24" x2="140" y2="24" stroke="#245d6d" stroke-width="1.5"/>
+              <rect x="140" y="14" width="164" height="20" rx="5" fill="#faf9f5" stroke="#245d6d"/><text x="222" y="27" text-anchor="middle" font-size="7.2" fill="#1c2128">[doc 2, doc 9, doc 14]</text>
+              <rect x="16" y="42" width="90" height="20" rx="5" fill="#e6eff1" stroke="#245d6d"/><text x="61" y="55" text-anchor="middle" font-size="7.5" font-weight="800" fill="#1a4c59">"shoe"</text>
+              <line x1="106" y1="52" x2="140" y2="52" stroke="#245d6d" stroke-width="1.5"/>
+              <rect x="140" y="42" width="164" height="20" rx="5" fill="#faf9f5" stroke="#245d6d"/><text x="222" y="55" text-anchor="middle" font-size="7.2" fill="#1c2128">[doc 2, doc 14, doc 48]</text>
+              <rect x="86" y="69" width="148" height="17" rx="8" fill="#e6f0ea" stroke="#2b6848"/><text x="160" y="80" text-anchor="middle" font-size="6.9" font-weight="800" fill="#22593a">Intersect → [doc 2, doc 14] in 3 ms!</text>
+            </svg>
+            <p><strong>Blazing multi-word search + BM25!</strong> Intersects two tiny sorted integer lists in milliseconds.</p>
+          </div>
+        </div>
+        <div class="callout"><strong class="cl">Pragmatic tip · Try PostgreSQL Full-Text Search first!</strong>You do <em>not</em> need an Elasticsearch/OpenSearch cluster on day 1! PostgreSQL ships built-in <code>tsvector</code> + <code>GIN</code> inverted indexes supporting stemming and ranking up to millions of rows with <strong>zero sync lag</strong>. Graduate to OpenSearch/Typesense once you need typo fuzziness, rich facets, huge scale, or heavy autocomplete!</div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch CDC sync & lag"><span class="sec-num">3</span>Watch a price update flow Postgres → Search (and what lag looks like!)</h2>
+        <div id="srchPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">4</span>Failure lab: 3 search traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · STALE PRICE CHECKOUT</span><h4>Search showed ₹999 (stale); Postgres charged ₹1,499!</h4></div>
+            <p>Seller raised price in Postgres; OpenSearch trailed by 4 seconds during heavy indexing lag.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Search is strictly for <em>discovery</em>. At add-to-cart and checkout, <strong>always re-read the authoritative price &amp; stock from PostgreSQL</strong>!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · ELASTICSEARCH AS SOURCE OF TRUTH</span><h4>Cluster disk fills up → primary data lost!</h4></div>
+            <p>Team skipped storing documents in PostgreSQL/S3 and couldn't rebuild the search index after corruption.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Treat your search index as a <strong>100% rebuildable derived copy</strong>. You must be able to nuke and re-index everything from Postgres cleanly!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · DUAL-WRITE DRIFT</span><h4>App writes Postgres then calls Elasticsearch HTTP — ES times out!</h4></div>
+            <p>Product exists in Postgres forever but stays permanently invisible in Search!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use <strong>Transactional Outbox or CDC (Debezium)</strong> so every committed DB change reliably reaches Search (covered in detail in Phase 5.3!).</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">5</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Start with <strong>PostgreSQL <code>tsvector</code> + <code>GIN</code></strong> before deploying a separate search cluster.</li>
+            <li>Keep PostgreSQL as your <strong>source of truth</strong> — rebuild Search from it whenever analyzers change!</li>
+            <li>Re-verify price, stock &amp; permissions against Postgres during checkout/action.</li>
+            <li>Sync DB → Search reliably via <strong>CDC / Outbox + Queue</strong> with dead-letter alerts!</li>
+            <li>Monitor <strong>search sync lag seconds</strong> alongside query p99 latency.</li>
+            <li>Normalize synonyms &amp; spelling ("tshirt" ↔ "t-shirt") deliberately in your analyzer pipeline.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't run <code>LIKE '%term%'</code> on huge unindexed user-facing tables.</li>
+            <li>Don't treat Elasticsearch/OpenSearch as your only durable copy of user data.</li>
+            <li>Don't write Postgres and Search in two disconnected synchronous calls and hope neither fails.</li>
+            <li>Don't return 50,000 hits with deep offset pagination (<code>from=49990</code>) — use <code>search_after</code> cursors!</li>
+            <li>Don't forget stemming/stop-word surprises when indexing exact SKUs or email IDs (use <code>keyword</code> type for exact codes!).</li>
+            <li>Don't skip re-indexing downtime planning (use index <strong>aliases</strong> to swap old → new index atomically!).</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">6</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">7</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>A leading wildcard (<code>LIKE '%shoe%'</code>) defeats B-Trees; an <strong>inverted index</strong> maps normalized words → document ID lists.</li>
+          <li><strong>Tokenization, stemming &amp; BM25</strong> turn raw text into ranked, typo-tolerant results.</li>
+          <li>Search indexes are <strong>rebuildable derived copies</strong> — never your primary source of truth!</li>
+          <li>Because DB → Search sync lags slightly, always verify live price &amp; inventory from <strong>PostgreSQL at checkout</strong>.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A seller updates a laptop's stock from <code>1</code> to <code>0</code> in Postgres, but Search takes 3 seconds to sync. During those 3 seconds, Rohan clicks the listing from Search results. Walk through what happens safely!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>The Search card may briefly still appear in results (eventual consistency), so clicking the product page fetches the live authoritative row from PostgreSQL/cache showing "Out of stock" — and even if stale UI cached it, checkout runs an atomic SQL <code>UPDATE products SET stock = stock - 1 WHERE id = ? AND stock &gt;= 1</code> inside Postgres so overselling is impossible!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://www.postgresql.org/docs/current/textsearch.html" target="_blank" rel="noopener noreferrer"><strong>PostgreSQL — Full Text Search</strong><span>Built-in <code>tsvector</code>, <code>tsquery</code> &amp; <code>GIN</code> inverted indexes.</span></a>
+          <a class="ref-card" href="https://www.elastic.co/blog/indexing-for-beginners-part-3" target="_blank" rel="noopener noreferrer"><strong>Elastic — Indexing for Beginners</strong><span>Visual walkthrough of inverted indexes &amp; Lucene segments.</span></a>
+          <a class="ref-card" href="https://dataintensive.net/" target="_blank" rel="noopener noreferrer"><strong>Designing Data-Intensive Applications</strong><span>Chapter 11 &amp; 3 — derived data systems &amp; full-text indexes.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="4-7-object-storage.html">← 4.7 Object storage (S3)</a><a class="btn-solid" href="4-mp-ecommerce-data.html">Mini project: E-commerce data →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createSeqPlayer('srchPlayer', {
+        lanes: [
+          { icon: '☕', name: 'Seller API', sub: 'Updates price' },
+          { icon: '🐘', name: 'PostgreSQL', sub: 'Source of truth' },
+          { icon: '📨', name: 'CDC / Queue', sub: 'Async stream' },
+          { icon: '🔎', name: 'Search Index', sub: 'Derived copy' },
+        ],
+        chapters: [
+          { label: 'Happy sync + temporary lag window', steps: [
+            { from: 0, to: 1, pill: 'UPDATE price=1499', tone: 'ok', states: [['Saving', 'info'], ['COMMIT ₹1499', 'ok'], ['Idle', 'neutral'], ['Still ₹999!', 'warn']], title: 'Step 1: Price commits inside PostgreSQL', body: 'Authoritative DB immediately reflects ₹1,499.', why: 'Notice Search still shows ₹999 for the next ~1–3 seconds — normal eventual consistency!', wireTitle: 'SQL', wire: 'UPDATE products SET price=1499 WHERE id=42; -- COMMIT' },
+            { from: 1, to: 2, pill: 'WAL event emitted', tone: 'info', states: [['Done', 'ok'], ['WAL streamed', 'ok'], ['Buffering', 'info'], ['Still ₹999!', 'warn']], title: 'Step 2: CDC reads DB change log safely', body: 'Even if Search crashes now, the event stays safely in the durable queue!', why: 'No dual-write drift bugs.', wireTitle: 'Event', wire: '{ "op": "UPDATE", "id": 42, "price": 1499 }' },
+            { from: 2, to: 3, pill: 'Upsert doc 42', tone: 'ok', states: [['Done', 'ok'], ['₹1499', 'ok'], ['ACKed', 'ok'], ['Now ₹1499 ✓', 'ok']], title: 'Step 3: Search catches up (sync lag ends)', body: 'Inverted index refreshes segment; shoppers searching now see ₹1,499!', why: 'Zero risk to primary data — Search is always rebuildable from Postgres.', wireTitle: 'Index refresh', wire: 'PUT /products/_doc/42 { "price": 1499 }' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why does `WHERE title LIKE \'%phone%\'` run slowly even if you have a B-Tree index on `title`?', o: ['B-Trees reject strings', 'The leading `%` wildcard hides the prefix so Postgres cannot jump to a sorted starting point — it scans every row!', 'SQL forbids `%`', 'B-Trees only index numbers'], a: 1, ok: 'Exact! Leading wildcards defeat sorted prefix lookups.', no: 'B-Tree indexes sort left-to-right from the start of the string.' },
+        { q: 'What data structure does a full-text search engine use to find matching docs in milliseconds?', o: ['Linked list', 'An inverted index mapping normalized word tokens → sorted posting lists of document IDs!', 'A single huge CSV', 'A hash table of prices'], a: 1, ok: 'Spot on! Like the word index at the back of a textbook.', no: 'Intersecting sorted doc-ID lists per word is blazingly fast.' },
+        { q: 'Why should Search never be treated as your ONLY durable database?', o: ['Search only stores 100 rows', 'Search indexes are derived copies built for fast lookup — keep Postgres/S3 as source of truth so you can rebuild anytime!', 'Search cannot store JSON', 'Indexes expire daily'], a: 1, ok: 'Yes! Analyzer changes or cluster issues require re-indexing from primary storage.', no: 'Always separate authoritative storage from derived read indexes.' },
+        { q: 'What bug happens if your Java app updates Postgres and then makes a direct HTTP call to Elasticsearch without Outbox/CDC?', o: ['Duplicate primary keys', 'Dual-write drift: if the ES HTTP call fails or times out, Postgres has the update forever while Search stays permanently stale!', 'TLS errors', 'High B-Tree depth'], a: 1, ok: 'Exact! Use CDC/Debezium or the Transactional Outbox pattern.', no: 'Two separate network writes can leave systems permanently out of sync.' },
+        { q: 'If Search lags 3 seconds behind Postgres, what prevents selling an item at an outdated price?', o: ['Increasing Elasticsearch RAM', 'Re-verifying authoritative price & stock inside PostgreSQL during add-to-cart and checkout!', 'Disabling BM25', 'Caching the stale price longer'], a: 1, ok: 'Spot on! Search handles discovery; Postgres enforces checkout truth.', no: 'Never trust eventually consistent read indexes for billing!' },
+        { q: 'When should you start with PostgreSQL built-in `tsvector` + `GIN` instead of spinning up Elasticsearch?', o: ['Never — always deploy ES on day 1', 'When you have modest scale/search needs and want zero sync lag & simpler ops before earning a separate cluster!', 'Only for PDFs', 'Only when sharded'], a: 1, ok: 'Yes! Earn extra infrastructure only when real limits justify it.', no: 'Postgres FTS handles basic stemming & ranking surprisingly well!' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

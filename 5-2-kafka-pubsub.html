@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 5.2: Kafka, Partitions &amp; Pub/Sub | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="52">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>5.2 Kafka &amp; pub/sub</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 5: Async &amp; Microservices</a><span>/</span><span>Lesson 5.2</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 5.2 · Phase 5 Async Systems &amp; Microservices</div>
+          <h1>Kafka, partitions &amp; pub/sub logs</h1>
+          <p class="hero-lead">In a classic work queue (RabbitMQ / SQS), once one worker ACKs a message, it vanishes. What when <strong>four separate teams</strong> — Billing, Email, Fraud, and Analytics — ALL need to react to every single <code>OrderPlaced</code> event, AND a brand-new ML service next month wants to <strong>replay last week's events from offset 0</strong>? Meet the <strong>distributed append-only log</strong> (Apache Kafka)!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 24 minutes</span>
+            <span class="meta-pill">Builds on 5.1 Queues</span>
+            <span class="meta-pill">Apache Kafka Docs &amp; DDIA Ch. 11</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Contrast a <strong>work queue</strong> (deleted after ACK) vs. a <strong>Kafka event log</strong> (retained &amp; replayable!).</li>
+            <li>Explain <strong>topics, partitions, offsets</strong>, and <strong>consumer groups</strong> like a newspaper edition with bookmarks.</li>
+            <li>Guarantee per-user ordering by hashing the <strong>partition key</strong> (and spot why extra consumers sit idle!).</li>
+            <li>Avoid the #1 Kafka mistake: assuming order is global across multiple partitions!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="why">
+        <h2 class="sec-h" data-toc="P.O. Box vs. Newspaper"><span class="sec-num">1</span>Why event logs exist — P.O. Box vs. Newspaper edition</h2>
+        <p>A traditional <strong>work queue</strong> is like a shared office inbox: whoever picks up a letter throws it out after finishing the chore. If a second department says "Hey, we wanted to read yesterday's orders too!", sorry — the paper is already shredded.</p>
+        <p><strong>Apache Kafka</strong> is more like a <em>printed newspaper stack</em> stored for 7 (or 30) days. Every event gets stamped with a sequential page number (its <strong>offset</strong>: 0, 1, 2, 3…). Reading a page does <em>not</em> erase it! The Email team keeps its own bookmark (<code>offset = 420</code>), Fraud keeps its own (<code>offset = 418</code>), and Analytics keeps a third (<code>offset = 210</code>). Each independent team is a <strong>consumer group</strong> — and if a bug corrupts Analytics, simply rewind its bookmark back to Monday morning and replay every event cleanly!</p>
+        <div class="calc-card" aria-label="Kafka partition vs consumer simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="kfParts">Partitions in topic</label><span id="vKfP">6 partitions</span></div>
+              <input type="range" id="kfParts" min="1" max="12" value="6">
+            </div>
+            <div><div class="calc-row-top"><label for="kfCons">Consumers in 1 consumer group</label><span id="vKfC">6 consumers</span></div>
+              <input type="range" id="kfCons" min="1" max="12" value="6">
+            </div>
+            <div><div class="calc-row-top"><label for="kfKey">Producer partition key</label><span id="vKfK">order.user_id</span></div>
+              <select id="kfKey">
+                <option value="user" selected>user_id (ordered per customer!)</option>
+                <option value="null">No key / round-robin (NO per-user order!)</option>
+                <option value="single">Constant key "ALL" (1 hot partition!)</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="kfActive">6 active</div><div class="calc-big-lbl">Consumers actively reading partitions</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="kfIdle">0 idle</strong><span>Wasted consumers</span></div>
+              <div class="calc-sub"><strong id="kfOrder">Per-user ✓</strong><span>Ordering guarantee</span></div>
+              <div class="calc-sub"><strong id="kfRatio">1 part/ea</strong><span>Work per consumer</span></div>
+              <div class="calc-sub"><strong id="kfScale">Balanced</strong><span>Throughput state</span></div>
+            </div>
+            <div class="calc-note" id="kfNote">6 partitions matched with 6 consumers = maximum parallel throughput with 0 idle pods!</div>
+            <p class="calc-disclaimer">Simplified Kafka rule: within one consumer group, each partition is assigned to at most ONE consumer at a time.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Topic</strong><p>Named append-only event stream (e.g., <code>orders.v1</code>, <code>payments.events</code>). Split across partitions for scale.</p><div class="v-ex">Like a named ledger book for one business domain.</div></div>
+          <div class="vocab-card"><strong>Partition</strong><p>Ordered, immutable sub-log living on a broker disk. <strong>Ordering is guaranteed ONLY within a single partition!</strong></p><div class="v-ex">More partitions = higher consumer parallelism!</div></div>
+          <div class="vocab-card"><strong>Offset</strong><p>Monotonic integer index (<code>0, 1, 2…</code>) uniquely identifying one record's position inside a partition.</p><div class="v-ex">Consumers commit offsets to remember their bookmark.</div></div>
+          <div class="vocab-card"><strong>Consumer Group</strong><p>A named team of pods sharing a topic. Inside 1 group, partitions split up; <em>across</em> different groups, everyone gets ALL events!</p><div class="v-ex">Group <code>email-svc</code> AND Group <code>fraud-svc</code> both read 100%!</div></div>
+          <div class="vocab-card"><strong>Retention period</strong><p>How long Kafka keeps old segments on disk (e.g., 7 days or compacted by key) regardless of whether anyone read them.</p><div class="v-ex">Enables time-travel replay after consumer bugs!</div></div>
+          <div class="vocab-card"><strong>Consumer lag</strong><p><code>latest_offset − committed_offset</code>: how many events behind a consumer group currently sits.</p><div class="v-ex">Spiking lag = consumers falling behind producers!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Work queue vs. Kafka pub/sub"><span class="sec-num">3</span>Work queue is not a Kafka event log</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>Work Queue (RabbitMQ / SQS)</h3>
+            <svg viewBox="0 0 320 96" aria-label="Traditional work queue competing consumers">
+              <rect x="10" y="30" width="76" height="36" rx="6" fill="#e6eff1" stroke="#245d6d"/><text x="48" y="46" text-anchor="middle" font-size="7.4" font-weight="800" fill="#1a4c59">Producer</text><text x="48" y="57" text-anchor="middle" font-size="6.1" fill="#245d6d">Send email</text>
+              <line x1="86" y1="48" x2="118" y2="48" stroke="#245d6d" stroke-width="1.6"/>
+              <rect x="118" y="28" width="84" height="40" rx="6" fill="#f7eedc" stroke="#a87122" stroke-width="1.5"/><text x="160" y="46" text-anchor="middle" font-size="7.5" font-weight="800" fill="#7a4f12">Queue</text><text x="160" y="58" text-anchor="middle" font-size="6.2" fill="#7a4f12">Deleted on ACK</text>
+              <line x1="202" y1="40" x2="232" y2="28" stroke="#2b6848" stroke-width="1.5"/>
+              <line x1="202" y1="56" x2="232" y2="68" stroke="#cfc9bc" stroke-width="1.4" stroke-dasharray="3 2"/>
+              <rect x="232" y="14" width="78" height="28" rx="6" fill="#e6f0ea" stroke="#2b6848"/><text x="271" y="31" text-anchor="middle" font-size="7.2" font-weight="700" fill="#22593a">Worker A ✓</text>
+              <rect x="232" y="54" width="78" height="28" rx="6" fill="#faf9f5" stroke="#d8d2c6"/><text x="271" y="71" text-anchor="middle" font-size="7" fill="#626872">Worker B (skips)</text>
+            </svg>
+            <p><strong>1 message → 1 worker, then gone!</strong> Great for simple background task lists (invoices, PDFs, SMS).</p>
+          </div>
+          <div class="cmp-card"><h3>Kafka Event Log (fan-out + replay)</h3>
+            <svg viewBox="0 0 320 96" aria-label="Kafka partitioned log with multiple consumer groups">
+              <rect x="8" y="14" width="142" height="28" rx="5" fill="#e6eff1" stroke="#245d6d"/><text x="79" y="31" text-anchor="middle" font-size="7.1" font-weight="800" fill="#1a4c59">P0: [0][1][2][3] →</text>
+              <rect x="8" y="52" width="142" height="28" rx="5" fill="#e6eff1" stroke="#245d6d"/><text x="79" y="69" text-anchor="middle" font-size="7.1" font-weight="800" fill="#1a4c59">P1: [0][1][2] →</text>
+              <line x1="150" y1="28" x2="188" y2="24" stroke="#2b6848" stroke-width="1.5"/>
+              <line x1="150" y1="66" x2="188" y2="28" stroke="#2b6848" stroke-width="1.2"/>
+              <line x1="150" y1="28" x2="188" y2="66" stroke="#464878" stroke-width="1.2"/>
+              <line x1="150" y1="66" x2="188" y2="70" stroke="#464878" stroke-width="1.5"/>
+              <rect x="188" y="10" width="122" height="30" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.4"/><text x="249" y="24" text-anchor="middle" font-size="7.2" font-weight="800" fill="#22593a">Group: Billing</text><text x="249" y="35" text-anchor="middle" font-size="6.1" fill="#22593a">offset = 3 (own copy!)</text>
+              <rect x="188" y="54" width="122" height="30" rx="6" fill="#eaebf3" stroke="#464878" stroke-width="1.4"/><text x="249" y="68" text-anchor="middle" font-size="7.2" font-weight="800" fill="#464878">Group: Analytics</text><text x="249" y="79" text-anchor="middle" font-size="6.1" fill="#464878">offset = 1 (replaying!)</text>
+            </svg>
+            <p><strong>Multiple groups read the SAME stream independently</strong> — and keep events retained for days to replay!</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="explorer">
+        <h2 class="sec-h" data-toc="Kafka building blocks"><span class="sec-num">4</span>Explore Kafka's 3 core guarantees</h2>
+        <div id="kfExplorer"></div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch ordering & consumer groups"><span class="sec-num">5</span>Watch <code>OrderCreated → OrderCancelled</code> stay in order</h2>
+        <div id="kfPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">6</span>Failure lab: 3 classic Kafka surprises</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · MORE CONSUMERS THAN PARTITIONS</span><h4>"Scaled consumer pods from 6 → 12 and throughput stayed flat!"</h4></div>
+            <p>The topic only has 6 partitions, so the 6 extra consumer pods sit completely idle doing zero work!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>In one consumer group, <strong>max active parallelism = partition count</strong>. Plan partitions upfront with reasonable growth room (e.g., 12–32 for hot topics), or parallelize slow I/O carefully inside each worker.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · MISSING PARTITION KEY</span><h4><code>OrderCancelled</code> processed BEFORE <code>OrderCreated</code>!</h4></div>
+            <p>Producer sent events with <code>key = null</code>, so Created landed on Partition 0 (busy) and Cancelled landed on Partition 1 (fast)!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always pass <strong><code>order_id</code> or <code>user_id</code> as the Kafka record key</strong> so every event for that entity hashes onto the exact same ordered partition.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · REBALANCE STORM</span><h4>Slow 2-minute DB call causes Kafka to kick the consumer out of the group!</h4></div>
+            <p>Missed heartbeats/<code>max.poll.interval.ms</code> trigger constant stop-the-world group rebalances where nobody makes progress.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Keep per-batch poll sizes modest (<code>max.poll.records</code>) so every batch finishes comfortably below <code>max.poll.interval.ms</code>!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">7</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Use <strong>Kafka</strong> when multiple independent services need the same stream, huge throughput, or replayability.</li>
+            <li>Set a meaningful <strong>partition key</strong> (<code>user_id</code> / <code>order_id</code>) whenever per-entity order matters.</li>
+            <li>Give each independent microservice its own unique <strong>consumer group ID</strong>!</li>
+            <li>Monitor <strong>consumer lag</strong> per group and partition (catches stuck/hot partitions fast!).</li>
+            <li>Keep event schemas backward-compatible (add optional fields; version breaking changes!).</li>
+            <li>Commit offsets <strong>after</strong> your database/sink write succeeds (manual offset commit).</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't spin up Kafka just to send 5 welcome emails per minute — SQS/RabbitMQ is 10× simpler!</li>
+            <li>Don't expect global ordering across 12 partitions — Kafka guarantees order <em>per partition only</em>.</li>
+            <li>Don't use a constant key (like <code>"orders"</code>) on a huge topic — puts 100% of load onto 1 single hot partition!</li>
+            <li>Don't accidentally put two unrelated services inside the <strong>same</strong> consumer group (they'll steal half the events from each other!).</li>
+            <li>Don't forget auto-offset commits can silently skip failed messages on crashes!</li>
+            <li>Don't shrink partition count later — Kafka only supports increasing partitions (which changes key hashing!).</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">8</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">9</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>Unlike work queues that delete messages on ACK, <strong>Kafka retains an ordered append-only log</strong> that multiple groups read independently and replay!</li>
+          <li>Ordering is guaranteed <strong>strictly within 1 partition</strong> — always key by <code>order_id</code> / <code>user_id</code>!</li>
+          <li>Inside 1 consumer group, extra pods beyond the <strong>partition count sit idle</strong>.</li>
+          <li>Use <strong>manual offset commits</strong> + watch <strong>consumer lag</strong> to prevent silent skipped events.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Your <code>payments.v1</code> topic has 8 partitions. Two teams — <strong>Fraud</strong> (needs 100% of events) and <strong>Ledger</strong> (needs 100% of events) — both accidentally configure <code>group.id = "payments-reader"</code>. What goes wrong immediately, and how do you fix it?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Because both services share the exact same <code>group.id</code>, Kafka treats them as <em>one competing team</em> — Fraud receives ~half of all payment events and Ledger receives the <em>other half</em>! Neither sees 100%. Fix: give each independent service its own unique group ID: <code>group.id = "fraud-service"</code> and <code>group.id = "ledger-service"</code>.</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener noreferrer"><strong>Apache Kafka — Official Docs</strong><span>Topics, partitions, consumer groups, offsets &amp; replication.</span></a>
+          <a class="ref-card" href="https://dataintensive.net/" target="_blank" rel="noopener noreferrer"><strong>Designing Data-Intensive Applications</strong><span>Chapter 11 — Log-based message brokers &amp; replayability.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="5-1-queues-workers.html">← 5.1 Queues &amp; workers</a><a class="btn-solid" href="5-3-retries-jitter-dlq.html">5.3 Retries, jitter &amp; DLQ →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const pEl = document.getElementById('kfParts'), cEl = document.getElementById('kfCons'), kEl = document.getElementById('kfKey');
+      function upd() {
+        const p = +pEl.value, c = +cEl.value, k = kEl.value;
+        document.getElementById('vKfP').textContent = `${p} partition${p > 1 ? 's' : ''}`;
+        document.getElementById('vKfC').textContent = `${c} consumer${c > 1 ? 's' : ''}`;
+        document.getElementById('vKfK').textContent = k === 'user' ? 'user_id' : k === 'null' ? 'null (round-robin)' : 'constant "ALL"';
+        const effectiveP = k === 'single' ? 1 : p;
+        const active = Math.min(effectiveP, c), idle = Math.max(0, c - active);
+        document.getElementById('kfActive').textContent = `${active} active`;
+        document.getElementById('kfIdle').textContent = `${idle} idle`;
+        document.getElementById('kfOrder').textContent = k === 'null' ? 'Unordered ✕' : k === 'single' ? 'Global (slow!)' : 'Per-user ✓';
+        document.getElementById('kfRatio').textContent = effectiveP >= c ? `~${(effectiveP / c).toFixed(1)} part/ea` : '1 part/active';
+        document.getElementById('kfScale').textContent = k === 'single' ? 'Hot partition!' : idle > 0 ? 'Over-provisioned' : 'Balanced ✓';
+        document.getElementById('kfNote').textContent = k === 'single'
+          ? `A constant key hashes 100% of events into 1 single partition — ${Math.max(0, c - 1)} consumers sit idle even though ${p} partitions exist!`
+          : idle > 0
+            ? `${idle} consumer pod(s) sit completely idle because 1 group cannot assign more than 1 consumer per partition!`
+            : k === 'null'
+              ? `All ${active} consumers stay busy, BUT related events for the same user land on different partitions and can arrive OUT OF ORDER!`
+              : `Ideal setup: all ${active} consumers stay busy AND every event for the same user stays strictly ordered inside its partition!`;
+      }
+      [pEl, cEl, kEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createExplorer('kfExplorer', [
+        { label: 'Partitions & Keys', title: 'Per-partition ordering via key hash', def: 'Each Kafka topic splits into ordered append-only logs called partitions; `hash(key) % numPartitions` picks the lane.', plain: 'Every event for `order_id = 42` lands strictly in sequence inside the same partition.', everyday: ['Like checkout lanes where every item from one customer stays in the same basket!'], technical: ['`OrderCreated` (offset 10) is always read before `OrderCancelled` (offset 11).'], breaks: ['Passing `key = null` breaks per-user order!', 'A hot whale customer key can overload 1 partition.'], fix: ['Use high-cardinality keys (`user_id`/`order_id`) and salt extreme whales only when needed.'] },
+        { label: 'Consumer Groups', title: 'Scale horizontally inside, fan-out across', def: 'Members sharing one `group.id` split partitions; different `group.id`s each get a full 100% independent stream!', plain: 'Replaces brittle point-to-point webhooks with clean decoupled pub/sub.', everyday: ['Two families each buying their own daily copy of the same newspaper — reading one never removes the other\'s copy!'], technical: ['`billing-group` and `analytics-group` independently track their own committed offsets.'], breaks: ['Accidentally sharing the same `group.id` splits traffic 50/50!', 'Adding more pods than partitions wastes pods!'], fix: ['Name groups strictly by service (`<service>-<purpose>`) and size partitions generously.'] },
+        { label: 'Retention & Replay', title: 'Time-travel debugging with offsets', def: 'Kafka retains logs on disk for a configured window (e.g., 7–30 days) using fast sequential disk reads.', plain: 'If your Analytics consumer ships a bug today, fix the code, reset its offset to yesterday, and re-run!', everyday: ['DVR recording of every event from the past 7 days — rewind whenever you like!'], technical: ['`kafka-consumer-groups --reset-offsets --to-earliest` rebuilds a corrupted derived store cleanly.'], breaks: ['If replay hits a live Email service without idempotency, customers get duplicate emails!'], fix: ['Keep downstream consumers idempotent and disable external side effects during backfills!'] },
+      ], (items, active) => {
+        const colors = ['#245d6d', '#2b6848', '#464878'];
+        const labels = ['P0 / P1 / P2', 'Group A & B', 'offset: 0 → N'];
+        return `<svg viewBox="0 0 320 106" aria-label="Kafka core guarantees">
+          ${items.map((it, i) => {
+            const x = 12 + i * 102, sel = i === active;
+            return `<g data-exp="${i}" style="cursor:pointer">
+              <rect x="${x}" y="16" width="94" height="72" rx="9" fill="${sel ? '#ffffff' : '#faf9f5'}" stroke="${sel ? colors[i] : '#d8d2c6'}" stroke-width="${sel ? 2.4 : 1.2}"/>
+              <text x="${x + 47}" y="44" text-anchor="middle" font-size="8.2" font-weight="800" fill="${sel ? colors[i] : '#4a525d'}">${it.label.split(' ')[0]}</text>
+              <text x="${x + 47}" y="62" text-anchor="middle" font-size="6.8" fill="#626872">${labels[i]}</text>
+              <rect x="${x + 16}" y="72" width="62" height="9" rx="4.5" fill="${sel ? colors[i] : '#e4e0d7'}"/>
+            </g>`;
+          }).join('')}
+        </svg>`;
+      });
+
+      SDEngine.createSeqPlayer('kfPlayer', {
+        lanes: [
+          { icon: '☕', name: 'Order API', sub: 'key=order_42' },
+          { icon: '📜', name: 'Partition 1', sub: 'Ordered log' },
+          { icon: '💳', name: 'Billing Grp', sub: 'offset tracked' },
+          { icon: '📊', name: 'Analytics Grp', sub: 'independent!' },
+        ],
+        chapters: [
+          { label: 'Keyed ordering + fan-out', steps: [
+            { from: 0, to: 1, pill: 'OrderCreated (off 10)', tone: 'ok', states: [['Emit event', 'info'], ['[10] Created', 'ok'], ['Idle', 'neutral'], ['Idle', 'neutral']], title: 'Step 1: Append event with key = order_42', body: 'Kafka appends `OrderCreated` at offset 10 of Partition 1.', why: 'Appends are ultra-fast sequential disk writes!', wireTitle: 'Record', wire: 'topic: orders.v1 · key: "order_42" · partition: 1 · offset: 10' },
+            { from: 0, to: 1, pill: 'OrderCancelled (off 11)', tone: 'warn', states: [['Emit cancel', 'warn'], ['[10][11] locked', 'ok'], ['Idle', 'neutral'], ['Idle', 'neutral']], title: 'Step 2: Cancel lands right behind offset 10!', body: 'Same key guarantees same partition — `Created` strictly precedes `Cancelled`!', why: 'Prevents impossible state reversals.', wireTitle: 'Record', wire: 'topic: orders.v1 · key: "order_42" · partition: 1 · offset: 11' },
+            { from: 1, to: 2, pill: 'Reads 10 → then 11', tone: 'ok', dashed: true, states: [['Done', 'ok'], ['Retained!', 'ok'], ['Committed 11 ✓', 'ok'], ['Still at 10', 'info']], title: 'Step 3: Billing processes 10 then 11 safely', body: 'Reading does NOT delete offsets 10 or 11 from Partition 1!', why: 'Analytics still gets its exact own copy!', wireTitle: 'Offset commit', wire: 'group=billing-svc · P1 committed_offset=12' },
+            { from: 1, to: 3, pill: 'Also reads 10 → 11', tone: 'info', dashed: true, states: [['Done', 'ok'], ['Retained 7d', 'ok'], ['Done!', 'ok'], ['Committed 11 ✓', 'ok']], title: 'Step 4: Analytics reads independently (even hours later!)', body: 'A completely separate team consumes the same events without ever modifying Order API code!', why: 'True decoupled event-driven architecture.', wireTitle: 'Offset commit', wire: 'group=analytics-svc · P1 committed_offset=12' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'What is the biggest difference between a traditional work queue (SQS/RabbitMQ) and a Kafka topic?', o: ['Kafka uses XML', 'A queue deletes messages after one worker ACKs; Kafka retains an ordered log that multiple consumer groups read independently and replay!', 'Kafka forbids partitions', 'Queues store 7 days by default forever'], a: 1, ok: 'Exact! Retention + independent consumer offsets make Kafka replayable.', no: 'Kafka is an append-only event log, not a delete-on-read mailbox.' },
+        { q: 'A topic has 4 partitions and you launch 10 consumer pods inside the SAME consumer group. How many pods read messages?', o: ['All 10 equally', 'Only 4 active pods — 6 sit completely idle!', 'Only 1 pod', '8 pods'], a: 1, ok: 'Spot on! Within one group, max parallelism equals partition count.', no: 'One partition is assigned to at most one consumer per group.' },
+        { q: 'Where does Apache Kafka guarantee strict message ordering?', o: ['Globally across every partition and topic', 'Strictly within a SINGLE partition only!', 'Never guaranteed anywhere', 'Only when consumer count = 1'], a: 1, ok: 'Yes! Always use a partition key (`order_id`/`user_id`) so related events share 1 partition.', no: 'Separate partitions are read concurrently with no global order guarantee.' },
+        { q: 'Two independent services (`billing` and `analytics`) accidentally use the exact same `group.id`. What happens?', o: ['Both receive 100% of events', 'Each service receives only ~HALF the events (competing consumers!) — silently missing data!', 'Kafka deletes the topic', 'Latency halves safely'], a: 1, ok: 'Exact! Always give each independent downstream service its own unique `group.id`.', no: 'Consumers inside the same group split partitions instead of duplicating them.' },
+        { q: 'Why does producer `key = "ALL"` ruin Kafka throughput on a busy topic?', o: ['It triggers TLS downgrade', 'Every single message hashes to ONE hot partition, leaving all other partitions and consumers idle!', 'Keys must be integers', 'It doubles storage cost'], a: 1, ok: 'Spot on! Low-cardinality constant keys defeat horizontal partitioning.', no: 'Always pick a high-cardinality key that spreads load evenly across partitions.' },
+        { q: 'When is a simple SQS/RabbitMQ queue BETTER than Apache Kafka?', o: ['Never — always use Kafka', 'For straightforward background task processing (emails, PDFs, resizes) where replay & multi-team streaming aren\'t needed!', 'Only above 1M events/sec', 'Only for banking'], a: 1, ok: 'Yes! Simpler infrastructure wins whenever a work queue fits the job.', no: 'Don\'t take on Kafka\'s operational complexity without needing log retention/fan-out.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 9.5: Video Streaming Platform (YouTube / Netflix) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="95">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>9.5 Video Streaming (HLS)</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 9: Case Studies</a><span>/</span><span>Lesson 9.5</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 9.5 · Phase 9 Real-World HLD Case Studies</div>
+          <h1>Video streaming (YouTube / Netflix)</h1>
+          <p class="hero-lead">You never stream a single 4 GB <code>.mp4</code> file straight from a Java server! Modern platforms split uploads into <strong>parallel GOP chunks</strong>, transcode them into <strong>4K / 1080p / 720p / 480p</strong> via an async DAG pipeline, wrap them in an <strong>HLS/DASH <code>.m3u8</code> manifest</strong>, and push tiny 4-second video segments to <strong>CDN edge PoPs</strong> so playback starts in 300 ms and adapts live to your Wi-Fi speed!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 22 minutes</span>
+            <span class="meta-pill">Builds on 3.6, 4.7 &amp; 5.1</span>
+            <span class="meta-pill">Cloudflare HLS · AWS S3</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Trace the <strong>Upload → S3 → Kafka → Parallel Chunk Transcode DAG → Manifest → CDN</strong> pipeline!</li>
+            <li>Explain <strong>HLS / DASH Adaptive Bitrate (ABR)</strong> switching smoothly when Wi-Fi drops to 4G!</li>
+            <li>Handle huge 4 GB uploads safely using <strong>resumable multipart pre-signed S3 uploads</strong>.</li>
+            <li>Separate tiny <strong>metadata APIs</strong> (Postgres) from massive <strong>video chunk delivery</strong> (S3 + CDN)!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="calc">
+        <h2 class="sec-h" data-toc="Words you'll need & egress math"><span class="sec-num">1</span>Words you'll need, analogy &amp; egress math</h2>
+        <div class="callout teal" style="margin-bottom:0.85rem;"><strong class="cl">Real-life analogy — serving a wedding cake in slices</strong>You don't hand every guest a whole 4-tier wedding cake when they walk in. You slice it into neat <strong>4-second bites</strong> (HLS chunks) — and if a guest feels full after 2 bites, the rest stays untouched!</div>
+        <div class="vocab-grid" style="margin-bottom:0.95rem;">
+          <div class="vocab-card"><strong>GOP Chunk</strong><p>Independent 4–6 second video slice starting on a keyframe so many workers can encode chunks in parallel.</p></div>
+          <div class="vocab-card"><strong>Transcoding DAG</strong><p>Workflow graph fanning 1 raw video into 480p/720p/1080p streams, audio tracks &amp; thumbnails simultaneously.</p></div>
+          <div class="vocab-card"><strong>HLS Manifest (<code>.m3u8</code>)</strong><p>Tiny text playlist telling the player which quality tiers and 4-second chunk URLs exist.</p></div>
+          <div class="vocab-card"><strong>ABR (Adaptive Bitrate)</strong><p>Player logic automatically picking crisp 1080p on Wi-Fi and smooth 480p inside a 4G tunnel.</p></div>
+        </div>
+        <div class="calc-card" aria-label="Video streaming storage and egress calculator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="vdMins">Avg video length (minutes)</label><span id="vVdM">10 min</span></div>
+              <input type="range" id="vdMins" min="2" max="60" step="2" value="10">
+            </div>
+            <div><div class="calc-row-top"><label for="vdRes">Playback resolution</label><span id="vVdR">1080p (~5 Mbps)</span></div>
+              <select id="vdRes">
+                <option value="1">480p SD (~1 Mbps)</option>
+                <option value="2.5">720p HD (~2.5 Mbps)</option>
+                <option value="5" selected>1080p Full HD (~5 Mbps)</option>
+                <option value="15">4K UHD (~15 Mbps)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="vdConc">Concurrent viewers right now</label><span id="vVdC">10,000 viewers</span></div>
+              <select id="vdConc">
+                <option value="1000">1,000 viewers</option>
+                <option value="10000" selected>10,000 viewers</option>
+                <option value="100000">100,000 viewers (live match!)</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="vdGbps">50 Gbps</div><div class="calc-big-lbl">Aggregate CDN streaming egress!</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="vdSize">375 MB</strong><span>Size of 1 video (MB)</span></div>
+              <div class="calc-sub"><strong id="vdChunks">150 chunks</strong><span>4-sec HLS segments</span></div>
+            </div>
+            <div class="calc-note" id="vdNote">50 Gbps would crush any single origin server — CDN edge PoPs absorb 95%+ of segment reads right near viewers!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="arch">
+        <h2 class="sec-h" data-toc="Upload & ABR streaming blueprint"><span class="sec-num">2</span>End-to-end YouTube-style architecture</h2>
+        <div class="cmp-card" style="margin-bottom:0.9rem;">
+          <svg viewBox="0 0 640 132" aria-label="Video streaming DAG transcode and HLS CDN pipeline">
+            <rect x="8" y="34" width="94" height="54" rx="6" fill="#e6eff1" stroke="#245d6d"/><text x="55" y="56" text-anchor="middle" font-size="7.3" font-weight="800" fill="#1a4c59">Creator Upload</text><text x="55" y="69" text-anchor="middle" font-size="5.9" fill="#245d6d">Multipart S3</text>
+            <line x1="102" y1="61" x2="128" y2="61" stroke="#245d6d" stroke-width="1.6"/>
+            <rect x="128" y="34" width="92" height="54" rx="6" fill="#f7eedc" stroke="#a87122"/><text x="174" y="56" text-anchor="middle" font-size="7.3" font-weight="800" fill="#7a4f12">Raw S3 Bucket</text><text x="174" y="69" text-anchor="middle" font-size="5.9" fill="#7a4f12">Event → Kafka</text>
+            <line x1="220" y1="61" x2="246" y2="61" stroke="#a87122" stroke-width="1.6"/>
+            <rect x="246" y="18" width="142" height="86" rx="7" fill="#eaebf3" stroke="#464878" stroke-width="1.6"/><text x="317" y="36" text-anchor="middle" font-size="7.5" font-weight="800" fill="#464878">Transcode DAG Workers</text><text x="317" y="52" text-anchor="middle" font-size="6.1" fill="#35375c">Split 4s GOP chunks</text><text x="317" y="66" text-anchor="middle" font-size="6.1" fill="#35375c">480p | 720p | 1080p</text><text x="317" y="80" text-anchor="middle" font-size="6.0" fill="#464878">Thumbnails + .m3u8!</text>
+            <line x1="388" y1="61" x2="416" y2="61" stroke="#2b6848" stroke-width="1.6"/>
+            <rect x="416" y="34" width="98" height="54" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.6"/><text x="465" y="56" text-anchor="middle" font-size="7.3" font-weight="800" fill="#22593a">CDN Edge PoPs</text><text x="465" y="69" text-anchor="middle" font-size="5.9" fill="#22593a">Immutable .ts/.m4s</text>
+            <line x1="514" y1="61" x2="540" y2="61" stroke="#2b6848" stroke-width="1.6"/>
+            <rect x="540" y="34" width="90" height="54" rx="6" fill="#161d26"/><text x="585" y="56" text-anchor="middle" font-size="7.3" font-weight="800" fill="#eef2f6">ABR Player</text><text x="585" y="69" text-anchor="middle" font-size="5.9" fill="#96d1b0">Adapts quality!</text>
+          </svg>
+        </div>
+        <div class="cmp-grid" style="margin-bottom:0.9rem;">
+          <div class="cmp-card"><h3>✕ Upload Through Java App</h3>
+            <svg viewBox="0 0 320 82" aria-label="Bad video upload through app server">
+              <rect x="8" y="24" width="66" height="32" rx="5" fill="#e6eff1" stroke="#245d6d"/><text x="41" y="43" text-anchor="middle" font-size="6.8" font-weight="700" fill="#1a4c59">Creator</text>
+              <line x1="74" y1="40" x2="114" y2="40" stroke="#9c3838" stroke-width="2"/>
+              <rect x="114" y="18" width="98" height="44" rx="6" fill="#f6e5e5" stroke="#9c3838" stroke-width="1.6"/><text x="163" y="37" text-anchor="middle" font-size="7" font-weight="800" fill="#8f2d2d">Java Pod (OOM!)</text><text x="163" y="50" text-anchor="middle" font-size="5.8" fill="#8f2d2d">4 GB pinned thread</text>
+              <line x1="212" y1="40" x2="246" y2="40" stroke="#9c3838" stroke-width="1.5"/>
+              <rect x="246" y="24" width="66" height="32" rx="5" fill="#f7eedc" stroke="#a87122"/><text x="279" y="43" text-anchor="middle" font-size="6.8" font-weight="700" fill="#7a4f12">Raw S3</text>
+            </svg>
+            <p>Double egress bill + exhausted JVM threads + restarts from 0% on drop.</p>
+          </div>
+          <div class="cmp-card"><h3>✓ Pre-Signed Multipart S3</h3>
+            <svg viewBox="0 0 320 82" aria-label="Direct multipart S3 upload">
+              <rect x="8" y="24" width="68" height="32" rx="5" fill="#e6eff1" stroke="#245d6d"/><text x="42" y="43" text-anchor="middle" font-size="6.8" font-weight="700" fill="#1a4c59">Creator</text>
+              <line x1="76" y1="32" x2="132" y2="20" stroke="#245d6d" stroke-width="1.2" stroke-dasharray="3 2"/>
+              <rect x="132" y="6" width="94" height="24" rx="5" fill="#e6eff1" stroke="#245d6d"/><text x="179" y="21" text-anchor="middle" font-size="6.2" font-weight="700" fill="#1a4c59">API (tiny URL only!)</text>
+              <line x1="76" y1="48" x2="160" y2="58" stroke="#2b6848" stroke-width="2"/>
+              <rect x="160" y="42" width="148" height="30" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.6"/><text x="234" y="60" text-anchor="middle" font-size="6.9" font-weight="800" fill="#22593a">S3 (5–10 MB resumable chunks!)</text>
+            </svg>
+            <p>Zero video bytes touch Java; Wi-Fi drops resume from the exact failed chunk.</p>
+          </div>
+        </div>
+        <div class="mindset-card" style="margin-bottom:0.9rem;">
+          <div class="mindset-head">
+            <span class="mh-dot" style="background:#9c3838"></span><span class="mh-dot" style="background:#a87122"></span><span class="mh-dot" style="background:#2b6848"></span>
+            <span class="mh-url">video-ops · Cost Control &amp; Global ISP Peering</span>
+          </div>
+          <div class="mindset-mock">
+            <div class="mm-box"><strong>Codec tiers</strong><span>H.264 everywhere on upload; AV1/4K only once views justify GPU!</span></div>
+            <div class="mm-box"><strong>Pre-warming</strong><span>Push viral premieres to regional CDN PoPs before drop time.</span></div>
+            <div class="mm-box"><strong>Thumbnails</strong><span>Generate storyboard sprites during transcode for instant scrub previews.</span></div>
+            <div class="mm-box"><strong>Live vs. VOD</strong><span>Live uses LL-HLS / CMAF shorter chunks (~1–2s glass-to-glass!).</span></div>
+          </div>
+        </div>
+        <div class="code-cmp">
+          <div class="code-box good">
+            <div class="code-box-head"><span>HLS Master Playlist (ABR ladder!)</span><span>master.m3u8</span></div>
+            <pre>#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=854x480
+480p/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080
+1080p/index.m3u8</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>Metadata SQL (tiny &amp; separate from media!)</span><span>videos.sql</span></div>
+            <pre>CREATE TABLE videos (
+  id BIGINT PRIMARY KEY, title TEXT,
+  status TEXT, -- UPLOADING | PROCESSING | READY
+  manifest_url TEXT, duration_sec INT
+);</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch adaptive bitrate switching"><span class="sec-num">3</span>Watch a viewer drop from Wi-Fi (1080p) → Tunnel 4G (480p) seamlessly!</h2>
+        <div id="vdPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">4</span>Failure lab: 3 video-streaming bugs</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · SINGLE MONOLITHIC TRANSCODE</span><h4>1 worker encoded an entire 2-hour 4K video sequentially — took 6 hours!</h4></div>
+            <p>Unacceptable publishing delay and single-worker crash loses all progress.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Split into independent <strong>4–6 second GOP chunks</strong> transcoded in parallel across a DAG worker fleet (finishes in ~minutes!), then stitch manifests!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · NO RESUMABLE UPLOAD</span><h4>Creator's Wi-Fi blinked at 98% of a 3 GB upload → forced to restart from 0%!</h4></div>
+            <p>Single-request PUT fails painfully on large files.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use <strong>S3 Multipart Resumable Uploads</strong> (5–10 MB chunks) with pre-signed URLs + auto-abort lifecycle rule for abandoned uploads!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · RE-ENCODING LONG TAIL IN 4K</span><h4>Spent huge GPU bills encoding AV1/4K for videos with only 3 lifetime views!</h4></div>
+            <p>80% of videos get tiny watch volume while 1% get massive viral plays.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Encode fast baseline tiers (480p/720p) on upload; encode expensive codecs/4K/multiple edge caches lazily once a video crosses popularity thresholds!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">5</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Upload big videos via <strong>multipart resumable pre-signed S3 URLs</strong> (never proxy through Java!).</li>
+            <li>Split raw video into <strong>small GOP chunks</strong> and transcode resolutions in parallel via a DAG!</li>
+            <li>Serve immutable segments with long <code>Cache-Control: immutable</code> headers behind a <strong>CDN</strong>!</li>
+            <li>Use <strong>HLS / DASH ABR manifests</strong> so players switch quality automatically without buffering!</li>
+            <li>Keep video status cleanly tracked (<code>UPLOADING → PROCESSING → READY</code>)!</li>
+            <li>Use popularity-tiered encoding &amp; CDN warming (ISP Open Connect style for mega scale!).</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't stream raw 4 GB MP4 files directly from Java app servers!</li>
+            <li>Don't transcode a 2-hour movie on 1 single CPU thread synchronously!</li>
+            <li>Don't store raw video bytes inside PostgreSQL or Kafka messages (claim-check pointer only!).</li>
+            <li>Don't pay expensive CDN egress without caching immutable segments properly!</li>
+            <li>Don't forget DRM/signed cookies if serving paid subscriber-only movies!</li>
+            <li>Don't forget abort-multipart lifecycle rules cleaning up abandoned uploads!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">6</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">7</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>Upload straight to S3 using <strong>resumable multipart pre-signed URLs</strong> (zero Java thread load!).</li>
+          <li><strong>Parallel GOP-chunk DAG transcoding</strong> turns 6-hour encodes into minutes across workers.</li>
+          <li><strong>HLS / DASH ABR manifests</strong> let players adapt resolution chunk-by-chunk as bandwidth shifts!</li>
+          <li>Immutable 4-second segments cached at <strong>CDN edge PoPs</strong> absorb 95%+ of massive egress!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A creator uploads a 60-minute lecture that gets 500,000 views mostly in India. Explain why <strong>caching tiny 4-second chunks on CDN</strong> also saves huge bandwidth when 40% of viewers close the video after just 2 minutes!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>With chunked HLS streaming, viewers download <strong>only the 4-second segments they actually watch</strong> (~30 segments = 2 min) instead of buffering a giant 2 GB MP4! Plus hot early segments stay 100% warm on Indian CDN PoPs for all 500K viewers, slashing both origin egress and user bandwidth massively!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://www.cloudflare.com/learning/video/what-is-http-live-streaming/" target="_blank" rel="noopener noreferrer"><strong>Cloudflare — What is HLS?</strong><span>Adaptive bitrate playlists &amp; segmented CDN delivery.</span></a>
+          <a class="ref-card" href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-urls.html" target="_blank" rel="noopener noreferrer"><strong>AWS S3 — Pre-signed URLs</strong><span>Direct browser-to-S3 multipart uploads securely.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="9-4-search-autocomplete-trie.html">← 9.4 Search Autocomplete</a><a class="btn-solid" href="9-6-location-dispatch-uber.html">9.6 Location &amp; Dispatch (Uber) →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const mEl = document.getElementById('vdMins'), rEl = document.getElementById('vdRes'), cEl = document.getElementById('vdConc');
+      function upd() {
+        const mins = +mEl.value, mbps = +rEl.value, conc = +cEl.value;
+        document.getElementById('vVdM').textContent = `${mins} min`;
+        document.getElementById('vVdR').textContent = `${mbps} Mbps`;
+        document.getElementById('vVdC').textContent = `${conc.toLocaleString()} viewers`;
+        const gbps = (conc * mbps) / 1000;
+        const sizeMb = (mins * 60 * mbps) / 8;
+        const chunks = Math.ceil((mins * 60) / 4);
+        document.getElementById('vdGbps').textContent = gbps >= 1000 ? `${(gbps / 1000).toFixed(2)} Tbps!` : `${gbps.toFixed(1)} Gbps`;
+        document.getElementById('vdSize').textContent = sizeMb >= 1024 ? `${(sizeMb / 1024).toFixed(2)} GB` : `${Math.round(sizeMb)} MB`;
+        document.getElementById('vdChunks').textContent = `${chunks} chunks`;
+        document.getElementById('vdNote').textContent = `${conc.toLocaleString()} viewers × ${mbps} Mbps = ${gbps.toFixed(1)} Gbps! Immutable 4s HLS chunks served from CDN edge PoPs keep playback smooth and origin load tiny.`;
+      }
+      [mEl, rEl, cEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createSeqPlayer('vdPlayer', {
+        lanes: [
+          { icon: '📱', name: 'Creator / Viewer', sub: 'Upload or ABR' },
+          { icon: '🌍', name: 'CDN Edge', sub: 'master.m3u8' },
+          { icon: '🪣', name: 'S3 + DAG', sub: 'Transcode chunks' },
+        ],
+        chapters: [
+          { label: 'Ch 1: Multipart upload → parallel transcode', steps: [
+            { from: 0, to: 2, pill: 'PUT parts 1..N (pre-signed S3)', tone: 'info', states: [['Uploading chunks', 'info'], ['Idle', 'neutral'], ['Raw saved ✓', 'ok']], title: 'Step 1: Upload directly to S3 in resumable 5–10 MB chunks', body: 'Zero video bytes touch Java app pods; Wi-Fi drops resume from the last failed part.', why: 'Reliable multi-GB uploads without saturating server threads.', wireTitle: 'S3 PUT', wire: 'POST /videos/42/multipart -> 300 pre-signed part URLs' },
+            { from: 2, to: 1, pill: 'DAG encodes → publish .m3u8', tone: 'ok', states: [['Status: READY ✓', 'ok'], ['Edges warmed', 'ok'], ['480/720/1080p ✓', 'ok']], title: 'Step 2: Workers transcode GOP chunks in parallel → mark READY', body: 'Slices encode simultaneously across workers, stitch manifests, and update Postgres status.', why: 'Turns a 6-hour serial encode into just a few minutes!', wireTitle: 'Manifest', wire: 's3://media/42/master.m3u8 + immutable .m4s segments' },
+          ]},
+          { label: 'Ch 2: Seamless Wi-Fi → 4G quality shift', steps: [
+            { from: 0, to: 1, pill: 'GET master.m3u8 + 1080p seg_1', tone: 'ok', states: [['1080p crisp ✓', 'ok'], ['HIT (12 ms) ✓', 'ok'], ['0% load!', 'ok']], title: 'Step 1: Fast Wi-Fi pulls 1080p segment #1', body: 'Master playlist lists all available quality ladders.', why: 'Playback starts in ~300 ms without downloading full movie!', wireTitle: 'GET', wire: 'GET /vid_42/1080p/seg_001.m4s (2.5 MB)' },
+            { from: 0, to: 1, pill: 'BW dropped → GET 480p seg_2!', tone: 'warn', states: [['No stall! 480p ✓', 'ok'], ['HIT 480p ✓', 'ok'], ['Idle', 'ok']], title: 'Step 2: Enters tunnel → switches seamlessly to 480p!', body: 'Client measures download throughput and automatically picks `480p/seg_002` — zero buffering spinner!', why: 'All bitrate ladders share identical 4-second chunk boundaries!', wireTitle: 'ABR switch', wire: 'estBw=1.4 Mbps -> switch to 480p/seg_002.m4s' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why do YouTube & Netflix split videos into **4-second HLS/DASH segments** instead of serving one huge MP4 file?', o: ['Standard MP4 containers cannot store stereo audio', 'Enables ABR switching, fast start, and CDN caching', 'PostgreSQL strictly requires 4-second binary blobs', 'Public DNS resolvers block files larger than 10 MB'], a: 1, ok: 'Exact! Segmented streaming is the secret behind buffer-free playback.', no: 'Small immutable chunks work seamlessly with CDNs and shifting mobile networks.' },
+        { q: 'Why use **multipart resumable pre-signed S3 uploads** for 4 GB creator videos?', o: ['Survives drops & keeps bytes off Java app pods', 'Compresses raw 4K footage 10× inside the browser', 'Eliminates backend transcoding workers completely', 'Removes the need for HLS master playlist files'], a: 0, ok: 'Spot on! Resumable chunks + direct-to-S3 saves both creators and servers.', no: 'Single-shot HTTP uploads fail terribly on gigabyte files.' },
+        { q: 'How do platforms transcode a 2-hour 4K video in minutes instead of 6 hours?', o: ['Disable video compression and store raw frames', 'Split into GOP chunks and transcode in parallel', 'Run FFmpeg inside PostgreSQL stored procedures', 'Skip encoding the audio track until first play'], a: 1, ok: 'Yes! Parallel chunking turns serial hours into parallel minutes.', no: 'Splitting along keyframes lets workers encode slices independently.' },
+        { q: 'What problem happens if you encode expensive 4K/AV1 ladders immediately for every 2-view video?', o: ['Wastes GPU & storage on unpopular long-tail clips', 'Modern mobile browsers crash when seeing AV1 tags', 'HLS manifests expire within 30 seconds on S3', 'CDNs reject HTTPS traffic for 4K resolution tiers'], a: 0, ok: 'Exact! Encode baseline tiers upfront and popular codecs lazily once views justify it.', no: 'Video views follow a steep power law.' },
+        { q: '10,000 viewers watch 1080p at **5 Mbps** each simultaneously. Total egress bandwidth?', o: ['Roughly 500 Mbps aggregate streaming egress', 'Roughly 5 Gbps aggregate streaming egress', 'Roughly 50 Gbps aggregate streaming egress', 'Roughly 500 Gbps aggregate streaming egress'], a: 2, ok: 'Spot on! `10,000 × 5 Mbps = 50,000 Mbps = 50 Gbps`.', no: 'Multiply concurrent viewers by per-stream bitrate.' },
+        { q: 'Where should a video\'s title, status (`PROCESSING` / `READY`), and manifest URL live?', o: ['Retained permanently inside a Kafka topic log', 'In PostgreSQL metadata; chunks in S3 + CDN', 'In Redis volatile memory without disk backups', 'Encoded directly inside viewer HTTP cookies'], a: 1, ok: 'Yes! Clean separation of metadata control plane from heavy media data plane.', no: 'Keep relational tables small and fast.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

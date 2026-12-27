@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 3.5: Cache Eviction (LRU vs. LFU) &amp; Stampedes | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="35">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>3.5 Eviction &amp; stampedes</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 3: Horizontal Scaling</a><span>/</span><span>Lesson 3.5</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 3.5 · Phase 3 Horizontal Scaling &amp; Cache</div>
+          <h1>Cache eviction (LRU vs. LFU) &amp; stampedes</h1>
+          <p class="hero-lead">RAM is finite — when Redis fills up, it must kick out old keys to fit new ones! Choosing <strong>LRU</strong> vs. <strong>LFU</strong> decides <em>which</em> key survives. And when one viral key expires simultaneously under heavy traffic, <strong>cache stampedes</strong> can crush PostgreSQL unless you defend against them.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 24 minutes</span>
+            <span class="meta-pill">Builds on 3.4</span>
+            <span class="meta-pill">Redis Eviction Policies</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Trace exact items evicted by <strong>LRU</strong> (oldest access) vs. <strong>LFU</strong> (fewest hits) vs. <strong>FIFO</strong>!</li>
+            <li>Explain why one-hit-wonder nightly scans flush LRU caches while LFU shields staples.</li>
+            <li>Stop <strong>stampedes</strong> (Singleflight + jitter), <strong>penetration</strong> (negative cache), and <strong>avalanches</strong>!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="sim">
+        <h2 class="sec-h" data-toc="Live LRU vs. LFU lab"><span class="sec-num">1</span>Interactive: watch LRU &amp; LFU evict <em>different</em> keys!</h2>
+        <p>Cache holds just <strong>3 slots</strong>. Current contents: <code>A</code> (<strong>10 hits</strong>, oldest timestamp), <code>B</code> (<strong>2 hits</strong>, middle), <code>C</code> (<strong>1 hit</strong>, newest). Toggle policy and event below to see genuinely different keys evicted!</p>
+        <div class="calc-card" aria-label="LRU vs LFU eviction simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="evPol">Eviction policy</label><span id="vPol">LRU</span></div>
+              <select id="evPol">
+                <option value="lru" selected>LRU — Least Recently Used (oldest touch)</option>
+                <option value="lfu">LFU — Least Frequently Used (lowest hits)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="evSeq">Incoming event</label><span id="vSeq">Insert D</span></div>
+              <select id="evSeq">
+                <option value="insertD" selected>Insert brand-new D (after A×10 oldest, B×2 mid, C×1 newest)</option>
+                <option value="scanXYZ">Nightly scan inserts X, Y, Z once each</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="evKick">Evicts: A</div><div class="calc-big-lbl">key removed to free 1 slot in 3-slot cache</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="evKeep">[B, C, D]</strong><span>keys surviving in RAM</span></div>
+              <div class="calc-sub"><strong id="evWhy">Oldest touch</strong><span>policy eviction reason</span></div>
+            </div>
+            <div class="calc-note" id="evNote">LRU evicts A (even though A was read 10×!) because A's last touch was oldest. Switch to LFU to see A survive!</div>
+            <p class="calc-disclaimer">Real-life Redis approximates LRU/LFU via small random key samples for minimal memory overhead.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Eviction policy</strong><p>The rule Redis runs when memory hits <code>maxmemory</code> to decide which existing key gets deleted.</p><div class="v-ex"><code>allkeys-lru</code>, <code>allkeys-lfu</code>, <code>volatile-ttl</code>.</div></div>
+          <div class="vocab-card"><strong>Cache stampede</strong><p>Viral hot key expires → 4,000 misses hit DB simultaneously ("thundering herd").</p><div class="v-ex">Fixed by Singleflight / mutex coalescing + stale-while-revalidate!</div></div>
+          <div class="vocab-card"><strong>Cache penetration</strong><p>Bots request fake nonexistent IDs (<code>/item/does-not-exist</code>) that miss Redis forever and hammer DB!</p><div class="v-ex">Fixed by short-TTL negative caching or Bloom Filter (Phase 7!).</div></div>
+          <div class="vocab-card"><strong>Cache avalanche</strong><p>50,000 keys given the exact same TTL all expire in the exact same second (or whole Redis restarts empty!).</p><div class="v-ex">Fixed by random ±10–20% TTL jitter + Redis HA!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="explorer">
+        <h2 class="sec-h" data-toc="3 failure defenses"><span class="sec-num">3</span>Explorer: Stampede vs. Penetration vs. Avalanche</h2>
+        <div id="cacheFailExplorer"></div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="LRU is not LFU"><span class="sec-num">4</span>LRU is not LFU</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>LRU (recency queue)</h3>
+            <svg viewBox="0 0 320 76" aria-label="LRU eviction queue">
+              <rect x="12" y="20" width="66" height="36" rx="7" fill="#f6e7e7" stroke="#9c3838" stroke-width="1.5"/><text x="45" y="36" text-anchor="middle" font-size="8.6" font-weight="800" fill="#8f2d2d">A (10×)</text><text x="45" y="48" text-anchor="middle" font-size="6.4" fill="#8f2d2d">EVICTED ✕</text>
+              <line x1="78" y1="38" x2="100" y2="38" stroke="#626872" stroke-width="1.4"/>
+              <rect x="100" y="20" width="66" height="36" rx="7" fill="#f7eedc" stroke="#a87122" stroke-width="1.4"/><text x="133" y="41" text-anchor="middle" font-size="8.4" font-weight="800" fill="#1c2128">B (2×)</text>
+              <line x1="166" y1="38" x2="188" y2="38" stroke="#626872" stroke-width="1.4"/>
+              <rect x="188" y="20" width="66" height="36" rx="7" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.4"/><text x="221" y="41" text-anchor="middle" font-size="8.4" font-weight="800" fill="#22593a">C (1×)</text>
+              <text x="284" y="41" text-anchor="middle" font-size="7.4" font-weight="800" fill="#245d6d">+ D new</text>
+            </svg>
+            <p>Shines for breaking news &amp; trends where what happened 1 minute ago matters most!</p>
+          </div>
+          <div class="cmp-card"><h3>LFU (frequency counters + decay)</h3>
+            <svg viewBox="0 0 320 76" aria-label="LFU eviction counts">
+              <rect x="12" y="20" width="66" height="36" rx="7" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="45" y="36" text-anchor="middle" font-size="8.6" font-weight="800" fill="#22593a">A (10×)</text><text x="45" y="48" text-anchor="middle" font-size="6.4" fill="#22593a">SAFE ✓</text>
+              <rect x="100" y="20" width="66" height="36" rx="7" fill="#f7eedc" stroke="#a87122" stroke-width="1.4"/><text x="133" y="41" text-anchor="middle" font-size="8.4" font-weight="800" fill="#1c2128">B (2×)</text>
+              <rect x="188" y="20" width="66" height="36" rx="7" fill="#f6e7e7" stroke="#9c3838" stroke-width="1.5"/><text x="221" y="36" text-anchor="middle" font-size="8.4" font-weight="800" fill="#8f2d2d">C (1×)</text><text x="221" y="48" text-anchor="middle" font-size="6.4" fill="#8f2d2d">EVICTED ✕</text>
+              <text x="284" y="41" text-anchor="middle" font-size="7.4" font-weight="800" fill="#245d6d">+ D new</text>
+            </svg>
+            <p>Shines for product catalogs where evergreen bestsellers shouldn't be flushed by one-off scans!</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Stampede vs. Singleflight"><span class="sec-num">5</span>Watch a stampede hit Postgres — and Singleflight stop it!</h2>
+        <div id="stmpPlayer"></div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Pick <strong>LRU</strong> for shifting recency; pick <strong>LFU</strong> to protect hot favorites from scans.</li>
+            <li>Always add <strong>±10–20% random jitter</strong> to TTLs (prevents midnight avalanches!).</li>
+            <li>Use Singleflight / mutex coalescing or proactive refresh for viral hot keys.</li>
+            <li>Cache short-TTL <code>NOT_FOUND</code> markers against fake-ID penetration floods.</li>
+            <li>Set explicit Redis <code>maxmemory</code> + <code>allkeys-lru</code>/<code>allkeys-lfu</code> on cache clusters.</li>
+            <li>Keep session/queue Redis separate from aggressively evicting cache Redis!</li>
+            <li>Alert when eviction rate jumps sharply (under-sized RAM signal!).</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't leave Redis on default <code>noeviction</code> expecting it to free cache RAM automatically!</li>
+            <li>Don't warm 50,000 keys with the exact same non-jittered TTL.</li>
+            <li>Don't let 4,000 simultaneous misses rebuild the exact same viral key in Postgres!</li>
+            <li>Don't mix durable login sessions inside a cache cluster configured to evict arbitrarily.</li>
+            <li>Don't use pure LFU without aging/decay (old dead hits stick in RAM forever!).</li>
+            <li>Don't ignore negative caching on public ID-lookup routes.</li>
+            <li>Don't forget a single Redis node holding 100% of hot keys can become a hot-shard bottleneck!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>LRU</strong> evicts oldest touch; <strong>LFU</strong> evicts lowest count (shields hot items from scans!).</li>
+          <li><strong>TTL jitter</strong> stops synchronized avalanche expirations cleanly.</li>
+          <li><strong>Singleflight / lock coalescing</strong> stops hot-key stampedes from crushing PostgreSQL.</li>
+          <li>Short-TTL <code>NOT_FOUND</code> caching (or Bloom filters) stops fake-ID penetration floods!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>At 2:00 PM daily, your celebrity homepage key expires and PostgreSQL spikes to 100% CPU for 4 seconds while 4,000 requests miss together. Name <strong>two fixes</strong> keeping DB CPU calm — and explain why <code>noeviction</code> on Redis hurts disposable caches!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>1) <strong>Singleflight coalescing</strong> lets only 1 request rebuild the key while 3,999 wait briefly (or read stale briefly). 2) <strong>Background proactive refresh + jittered TTL</strong> rebuilds before expiry! Meanwhile, <code>noeviction</code> rejects all new cache writes with OOM errors once RAM fills instead of freeing old cold keys.</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://redis.io/docs/latest/develop/reference/eviction/" target="_blank" rel="noopener noreferrer"><strong>Redis — Key Eviction Policies</strong><span>Official guide to <code>allkeys-lru</code>, <code>allkeys-lfu</code> &amp; sampling.</span></a>
+          <a class="ref-card" href="https://www.rfc-editor.org/info/rfc9111" target="_blank" rel="noopener noreferrer"><strong>RFC 9111 — HTTP Caching</strong><span>Stale-while-revalidate &amp; freshness semantics.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="3-4-caching-fundamentals.html">← 3.4 Caching fundamentals</a><a class="btn-solid" href="3-6-cdns-edge-caching.html">3.6 CDNs &amp; edge caching →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const pEl = document.getElementById('evPol'), sEl = document.getElementById('evSeq');
+      function upd() {
+        const pol = pEl.value, seq = sEl.value;
+        document.getElementById('vPol').textContent = pol.toUpperCase();
+        document.getElementById('vSeq').textContent = seq === 'insertD' ? 'Insert D' : 'Scan X, Y, Z';
+        if (seq === 'insertD') {
+          document.getElementById('evKick').textContent = pol === 'lru' ? 'Evicts: A' : 'Evicts: C';
+          document.getElementById('evKeep').textContent = pol === 'lru' ? '[B, C, D]' : '[A, B, D]';
+          document.getElementById('evWhy').textContent = pol === 'lru' ? 'Oldest timestamp' : 'Lowest count (1×)';
+          document.getElementById('evNote').textContent = pol === 'lru'
+            ? 'LRU kicks out A even though A was read 10×, because A\'s last touch was oldest! Switch to LFU to see A survive!'
+            : 'LFU protects popular A (10×) & B (2×) — evicting one-hit C (1×) instead!';
+        } else {
+          document.getElementById('evKick').textContent = pol === 'lru' ? 'Evicts: A, B, C!' : 'Evicts: X & Y';
+          document.getElementById('evKeep').textContent = pol === 'lru' ? '[X, Y, Z]' : '[A, B, Z]';
+          document.getElementById('evWhy').textContent = pol === 'lru' ? 'Scan wiped cache!' : 'A(10×) & B(2×) safe!';
+          document.getElementById('evNote').textContent = pol === 'lru'
+            ? 'One-off nightly scan completely flushed hot favorites A, B & C under LRU!'
+            : 'LFU shields frequent favorites A & B from one-time scan pollution!';
+        }
+      }
+      [pEl, sEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      const FAILS = [
+        { label: 'Stampede', color: '#9c3838', title: 'Cache Stampede (Thundering Herd)',
+          plain: 'One viral hot key expires and thousands of readers miss together — slamming PostgreSQL with identical queries.',
+          everyday: 'Every customer in a cafe runs into the kitchen together when the coffee pot empties!',
+          technical: '4,000 concurrent `SELECT * FROM home_feed`.',
+          breaks: ['DB CPU jumps 5% → 100% instantly.', 'Retries cascade into a multi-minute outage.'],
+          fix: ['Singleflight lock (only 1 leader rebuilds).', 'Proactive refresh slightly before TTL expires.'] },
+        { label: 'Penetration', color: '#a87122', title: 'Cache Penetration (Missing / Fake IDs)',
+          plain: 'Bots query nonexistent IDs (`fake-999`) that never exist in DB — bypassing Redis every single time!',
+          everyday: 'Prank callers asking for a dish not on the menu so the waiter walks to the kitchen endlessly.',
+          technical: 'Infinite misses directly hitting primary SQL index.',
+          breaks: ['Cache hit rate collapses even though Redis is healthy.'],
+          fix: ['Cache short-TTL `NOT_FOUND` sentinel (30–60 s).', 'Guard with a Bloom Filter (Phase 7!).'] },
+        { label: 'Avalanche', color: '#464878', title: 'Cache Avalanche (Mass Simultaneous Expiry)',
+          plain: '50,000 keys all expire in the exact same second (or whole Redis cluster restarts empty!).',
+          everyday: 'Every traffic light in a city turning green simultaneously.',
+          technical: 'Batch warm-up assigning fixed `TTL = 3600` to every key.',
+          breaks: ['DB gets crushed by a sudden midnight miss storm.'],
+          fix: ['Add random ±10–20% TTL jitter.', 'Use Redis HA + warm-up + rate limiting!'] },
+      ];
+      SDEngine.createExplorer('cacheFailExplorer', FAILS, (items, act) => {
+        let s = `<svg class="exp-svg" viewBox="0 0 220 176" aria-label="Three cache failure modes">`;
+        items.forEach((it, i) => {
+          const y = 14 + i * 52, on = i === act;
+          s += `<rect class="exp-hit" data-exp="${i}" x="14" y="${y}" width="192" height="42" rx="9" fill="${on ? it.color : '#fff'}" stroke="${it.color}" stroke-width="${on ? 2.4 : 1.4}"/>`;
+          s += `<text class="exp-hit" data-exp="${i}" x="110" y="${y + 25}" text-anchor="middle" font-size="10.5" font-weight="800" fill="${on ? '#fff' : it.color}">${it.label}</text>`;
+        });
+        return s + `</svg>`;
+      });
+
+      SDEngine.createSeqPlayer('stmpPlayer', {
+        lanes: [
+          { icon: '👥', name: '4,000 Users', sub: 'Same hot key!' },
+          { icon: '⚡', name: 'Redis', sub: 'Key expired!' },
+          { icon: '🔒', name: 'Singleflight', sub: '1 leader lock' },
+          { icon: '🐘', name: 'Postgres', sub: 'Primary DB' },
+        ],
+        chapters: [
+          { label: 'Stampede (DB crushed!)', steps: [
+            { from: 0, to: 1, pill: '4,000 GET home → MISS!', tone: 'bad', states: [['Waiting', 'warn'], ['EXPIRED!', 'bad'], ['Disabled', 'neutral'], ['Idle', 'neutral']], title: 'Hot key expires at peak traffic', body: 'All 4,000 requests miss simultaneously!', why: 'Without coalescing, every miss storms Postgres.', wireTitle: 'Cache state', wire: 'GET home_feed -> nil (×4,000)' },
+            { from: 1, to: 3, pill: '4,000 identical SQL queries!', tone: 'bad', states: [['Timeouts ✕', 'bad'], ['Empty', 'bad'], ['Bypassed', 'neutral'], ['CPU 100% ✕', 'bad']], title: 'Thundering herd melts PostgreSQL!', body: '4,000 workers compute the exact same homepage together.', why: 'Can take the whole site down for minutes.', wireTitle: 'DB overload', wire: '4,000 × SELECT * FROM home_feed -> CRASH!' },
+          ]},
+          { label: 'Singleflight fix (1 query!)', steps: [
+            { from: 0, to: 2, pill: '4,000 requests arrive', states: [['Waiting briefly', 'info'], ['MISS', 'warn'], ['1 leader elected!', 'ok'], ['Calm ✓', 'ok']], title: 'Only 1 request rebuilds the key', body: 'The other 3,999 wait briefly (or read stale copy) for the leader\'s result.', why: 'Cuts DB load from 4,000 queries → **1 query!**', wireTitle: 'Coalesced', wire: 'leader = req #1 (computing)\nreq #2..4000 -> awaiting leader' },
+            { from: 2, to: 3, pill: '1 SQL query → fill Redis!', tone: 'ok', states: [['All 4,000 OK ✓', 'ok'], ['Warm + jitter ✓', 'ok'], ['Done ✓', 'ok'], ['CPU 5% ✓', 'ok']], title: 'PostgreSQL barely notices!', body: 'Redis refills with jittered TTL and unblocks all 3,999 waiting readers together.', why: 'Cleanest defense against hot-key stampedes!', wireTitle: 'Saved', wire: 'DB queries: 1 (instead of 4,000!)' },
+          ]},
+        ]
+      });
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Cache holds 3 keys: A (10 hits, oldest), B (2 hits, mid), C (1 hit, newest). Inserting D evicts WHICH key under LRU vs. LFU?', o: ['LRU evicts C; LFU evicts A', 'LRU evicts A (oldest access); LFU evicts C (fewest hits)!', 'Both evict B', 'Both evict D'], a: 1, ok: 'Exact! LRU tracks *when*; LFU tracks *how often*.', no: 'LRU drops oldest timestamp (A); LFU drops lowest count (C)!' },
+        { q: 'Why does a nightly full-table scan hurt LRU caches worse than LFU?', o: ['LRU rejects scans', 'One-hit-wonder scan rows flush frequently-read favorites under LRU!', 'LFU deletes scan keys first', 'LRU runs on disk'], a: 1, ok: 'Spot on! LFU shields popular staples from scan pollution.', no: 'Recency-only LRU gets wiped by one-off scans.' },
+        { q: 'What prevents a "cache avalanche" where 50,000 warmed keys expire at midnight?', o: ['Removing all TTLs', 'Adding random TTL jitter (±10–20%) so expirations spread smoothly!', 'Using HTTP/1.1', 'Smaller keys'], a: 1, ok: 'Yes! Random jitter breaks synchronized herd spikes.', no: 'Never assign identical exact TTLs to massive batches.' },
+        { q: 'What is "Singleflight" (request coalescing)?', o: ['1 packet per TCP socket', 'Letting only ONE caller rebuild an expired hot key while other misses share the result!', '1 server globally', 'Disabling SSL'], a: 1, ok: 'Exact! Turns 4,000 duplicate DB queries into just 1.', no: 'Coalescing prevents hot-key stampedes.' },
+        { q: 'How do you defend Postgres against bots querying fake nonexistent `/products/fake-999` forever?', o: ['Increase Redis RAM only', 'Cache short-TTL negative markers (`NOT_FOUND`) and/or check a Bloom Filter first!', 'Remove primary keys', 'Switch to Write-Back'], a: 1, ok: 'Spot on! Stops cache penetration cold.', no: 'Missing IDs bypass caches forever unless negatively cached!' },
+        { q: 'What happens if a Redis cache runs with default `noeviction` and hits `maxmemory`?', o: ['Automatically switches to LRU', 'Rejects all new writes with OOM errors instead of evicting cold keys!', 'Deletes DB rows', 'Restarts cleanly'], a: 1, ok: 'Yes! Explicitly set `allkeys-lru` or `allkeys-lfu` on disposable caches.', no: '`noeviction` protects queues/sessions yet breaks disposable caches!' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

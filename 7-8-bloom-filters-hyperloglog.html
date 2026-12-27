@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 7.8: Bloom Filters &amp; HyperLogLog | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="78">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>7.8 Bloom Filters &amp; HyperLogLog</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 7: Distributed Systems</a><span>/</span><span>Lesson 7.8</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 7.8 · Phase 7 Distributed Systems Core</div>
+          <h1>Bloom Filters &amp; HyperLogLog</h1>
+          <p class="hero-lead">How do you check "has this username been taken?" or count "unique visitors today" across <strong>100 million users</strong> without spending <strong>gigabytes of RAM</strong>? Trade exactness for <strong>tiny, predictable memory</strong> using two probabilistic superstars: <strong>Bloom Filters</strong> ("definitely NO, or maybe YES") and <strong>HyperLogLog</strong> (~<strong>12 KB</strong> for billions of unique counts with ~<strong>0.81% standard error</strong>!).</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">Builds on 3.5 &amp; 4.1 LSM</span>
+            <span class="meta-pill">Redis Probabilistic Data Types</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Explain a Bloom Filter's golden guarantee: <strong>0% false negatives</strong> (definitely NOT present!) vs. tiny tunable false positives.</li>
+            <li>Explain why standard Bloom Filters <strong>cannot delete keys</strong> (use Counting Bloom / Cuckoo if deletes are needed!).</li>
+            <li>Use <strong>HyperLogLog</strong> (~12 KB RAM!) for approximate unique counts — and state accurately that <strong>~0.81% is the standard error, NOT a guaranteed maximum error!</strong></li>
+            <li>Apply Bloom Filters to <strong>stop cache penetration</strong> (Phase 3.5) and skip useless <strong>LSM SSTable reads</strong> (Phase 4.1)!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="sim">
+        <h2 class="sec-h" data-toc="Live Bloom Filter lab"><span class="sec-num">1</span>Interactive: add keys to a live 16-bit Bloom Filter!</h2>
+        <p>Click <em>Insert</em> to flip 3 hashed bits per item to <code>1</code>. Notice when you test a key: if even <strong>1 bit is <code>0</code></strong>, it is <strong>100% definitely NOT present</strong>. If all 3 bits happen to be <code>1</code>, it's <em>probably</em> present (occasional false positive!):</p>
+        <div class="calc-card" aria-label="Interactive 16-bit Bloom Filter">
+          <div class="calc-left">
+            <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+              <button type="button" class="btn-solid" data-bf="add:priya">Insert "priya"</button>
+              <button type="button" class="btn-solid" data-bf="add:rohan">Insert "rohan"</button>
+              <button type="button" class="btn-solid" data-bf="add:maya">Insert "maya"</button>
+              <button type="button" class="btn-out" data-bf="chk:priya">Check "priya"</button>
+              <button type="button" class="btn-out" data-bf="chk:arjun">Check "arjun"</button>
+              <button type="button" class="btn-out" data-bf="chk:neha">Check "neha"</button>
+              <button type="button" class="btn-out" data-bf="reset">Reset</button>
+            </div>
+            <div id="bfBits" style="display:grid;grid-template-columns:repeat(8,1fr);gap:0.3rem;"></div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="bfResult">Empty</div><div class="calc-big-lbl" id="bfSub">0 / 16 bits set</div></div>
+            <div class="calc-note" id="bfNote">Notice why deleting a key breaks standard Bloom filters: clearing a shared bit to 0 would falsely erase OTHER keys that hashed to that same bit!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Bloom Filter</strong><p>Bit array + <code>k</code> independent hash functions answering membership queries: <strong>definitely NO</strong> or <strong>probably YES</strong>!</p><div class="v-ex">~10 bits/item ≈ 1% false-positive rate!</div></div>
+          <div class="vocab-card"><strong>False negative (0%!)</strong><p>Saying "not present" when the item really was inserted — <strong>impossible</strong> in a standard Bloom Filter!</p><div class="v-ex">That's why Cassandra/RocksDB skip entire SSTables safely!</div></div>
+          <div class="vocab-card"><strong>HyperLogLog (HLL)</strong><p>Counts distinct elements (<code>PFADD</code> / <code>PFCOUNT</code>) using leading-zero bit patterns inside just <strong>~12 KB</strong> of memory!</p><div class="v-ex">Tracks 1 billion unique visitors in 12 KB instead of ~16 GB!</div></div>
+          <div class="vocab-card"><strong>Standard error (~0.81%)</strong><p>Statistical spread of estimates (≈1σ) for Redis's 16,384-bucket HLL — <em>NOT</em> a hard max ceiling! (~68% of estimates fall within ±0.81%; ~95% within ±1.62%!).</p><div class="v-ex">Never quote "0.81% guaranteed max error"!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="table">
+        <h2 class="sec-h" data-toc="Exact vs. probabilistic memory"><span class="sec-num">3</span>Bloom Filter vs. HyperLogLog &amp; 100M-user memory</h2>
+        <div class="cmp-grid" style="margin-bottom:0.9rem;">
+          <div class="cmp-card"><h3>Bloom Filter (membership test)</h3>
+            <svg viewBox="0 0 320 84" aria-label="Bloom filter bit array">
+              <text x="160" y="18" text-anchor="middle" font-size="7.2" font-weight="800" fill="#1a4c59">3 hash functions → shared bit array</text>
+              <rect x="28" y="28" width="264" height="24" rx="4" fill="#faf9f5" stroke="#245d6d" stroke-width="1.4"/>
+              <text x="160" y="43" text-anchor="middle" font-size="8.2" font-weight="800" fill="#245d6d">[ 0 | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 1 | 0 ]</text>
+              <text x="160" y="70" text-anchor="middle" font-size="6.7" font-weight="700" fill="#22593a">Any 0 → DEFINITELY NO (0% FN) · All 1s → MAYBE YES</text>
+            </svg>
+          </div>
+          <div class="cmp-card"><h3>HyperLogLog (distinct cardinality)</h3>
+            <svg viewBox="0 0 320 84" aria-label="HyperLogLog leading zero buckets">
+              <text x="160" y="18" text-anchor="middle" font-size="7.2" font-weight="800" fill="#7a4f12">hash(x) → 16,384 tiny registers (~12 KB!)</text>
+              <rect x="28" y="28" width="264" height="24" rx="4" fill="#f7eedc" stroke="#a87122" stroke-width="1.4"/>
+              <text x="160" y="43" text-anchor="middle" font-size="7.6" font-weight="800" fill="#7a4f12">max leading zeros per bucket → harmonic mean</text>
+              <text x="160" y="70" text-anchor="middle" font-size="6.7" font-weight="700" fill="#7a4f12">~0.81% standard error (1σ, NOT guaranteed max!)</text>
+            </svg>
+          </div>
+        </div>
+        <div class="tbl-wrap"><table class="ed-tbl">
+          <thead><tr><th>Problem</th><th>Exact <code>HashSet</code></th><th>Probabilistic structure</th><th>RAM saved &amp; caveat</th></tr></thead>
+          <tbody>
+            <tr><td><strong>"Does key exist?"</strong> (cache penetration / SSTable)</td><td>~3–6 GB</td><td><strong>Bloom Filter (~120 MB @ 1% FP)</strong></td><td>~30× smaller; 0% false negatives, 1% DB fallback!</td></tr>
+            <tr><td><strong>"How many unique visitors today?"</strong></td><td>~3–6 GB</td><td><strong>HyperLogLog (~12 KB!)</strong></td><td><strong>~250,000× smaller!</strong> ~0.81% <em>standard error</em> (approx!)</td></tr>
+            <tr><td><strong>Exact bank / unique-username DB check</strong></td><td>Exact SQL UNIQUE</td><td><em>NOT probabilistic!</em></td><td>Use Bloom only as a fast pre-filter, SQL for truth!</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch Bloom stop cache penetration"><span class="sec-num">4</span>Watch a Bloom Filter block 100K fake bot lookups before PostgreSQL</h2>
+        <div id="bfPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 probabilistic traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · TRYING TO DELETE FROM BLOOM</span><h4>Zeroed out bits for a deleted user — accidentally broke 3 healthy users!</h4></div>
+            <p>Multiple keys share the exact same bit positions — setting a bit back to <code>0</code> introduces false negatives!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Rebuild periodically, or use a <strong>Counting Bloom Filter / Cuckoo Filter</strong> if deletions are required!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · QUOTING "0.81% MAX ERROR"</span><h4>Billing dashboard used HyperLogLog and promised invoices accurate within 0.81%!</h4></div>
+            <p><code>0.81%</code> is the <strong>standard error</strong> (1σ), not a hard cap — rare outlier buckets can exceed ±2%!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use HLL strictly for approximate analytics/dashboards ("~1.42M unique views"); use exact SQL/dedup for billing!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · REJECTING SIGNUP SOLELY ON BLOOM</span><h4>Bloom returned "probably exists" (1% false positive) → told new user username was taken!</h4></div>
+            <p>Treating "maybe YES" as definite truth wrongly blocks ~1 in 100 real customers.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>If Bloom says <strong>NO → skip DB (100% free!)</strong>. If Bloom says <strong>MAYBE → confirm against PostgreSQL</strong>!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Use <strong>Bloom Filters</strong> as a fast negative pre-filter (blocks nonexistent lookups before DB/SSTables!).</li>
+            <li>Always double-check <strong>"MAYBE YES"</strong> against your real database when accuracy matters!</li>
+            <li>Use <strong>HyperLogLog</strong> (<code>PFADD</code> / <code>PFCOUNT</code>) for approximate unique counts in ~12 KB RAM!</li>
+            <li>State accurately that <strong>~0.81% is HLL's standard error</strong>, not a guaranteed ceiling!</li>
+            <li>Size Bloom Filters generously — once full (all bits = 1), false-positive rate hits 100%!</li>
+            <li>Use <strong>Counting Bloom / Cuckoo Filters</strong> if your workload needs safe deletions.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't delete entries from a standard bit-array Bloom Filter (causes false negatives!).</li>
+            <li>Don't use HyperLogLog for exact financial billing or security audit counts!</li>
+            <li>Don't reject a valid username solely because a Bloom Filter returned "probably yes."</li>
+            <li>Don't call <code>0.81%</code> a "guaranteed maximum error"!</li>
+            <li>Don't forget Bloom Filters can't list/enumerate the elements stored inside them!</li>
+            <li>Don't undersize a Bloom Filter for 1M keys when traffic grows to 50M keys.</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>Bloom Filter:</strong> "definitely NOT present" (0% false negatives!) or "probably present" (always verify against DB!).</li>
+          <li>Standard Bloom Filters <strong>cannot delete items</strong> safely without introducing false negatives.</li>
+          <li><strong>HyperLogLog:</strong> counts billions of unique items in <strong>~12 KB RAM</strong> (Redis <code>PFADD</code>/<code>PFCOUNT</code>).</li>
+          <li>Redis HLL's <strong>~0.81% is its *standard error*</strong> (1σ), NOT a guaranteed maximum error bound!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A streaming video platform wants to show "~2.4M unique viewers" on every video page (fine if off by ~1%), AND avoid hitting PostgreSQL for millions of random nonexistent <code>/v/fake-999</code> bot probes. Which two data structures do you pair — and which one checks the DB on a "YES"?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>1) <strong>HyperLogLog</strong> (<code>PFADD video:42:viewers userId</code>) tracks approximate unique viewers in ~12 KB per video (~0.81% standard error!). 2) <strong>Bloom Filter</strong> blocks nonexistent bot video IDs with 0% false negatives (if Bloom says NO → instant <code>404</code>!); if Bloom says MAYBE → verify in Redis/PostgreSQL to rule out the ~1% false positive!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://redis.io/docs/latest/develop/data-types/probabilistic/" target="_blank" rel="noopener noreferrer"><strong>Redis — Probabilistic Data Types</strong><span>Official Bloom Filter, Cuckoo Filter &amp; HyperLogLog documentation.</span></a>
+          <a class="ref-card" href="https://cassandra.apache.org/doc/latest/cassandra/architecture/storage_engine.html" target="_blank" rel="noopener noreferrer"><strong>Apache Cassandra — Bloom Filters</strong><span>How LSM engines skip unnecessary SSTable disk reads.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="7-7-distributed-locks-fencing.html">← 7.7 Distributed locks &amp; fencing</a><a class="btn-solid" href="7-mp-id-lease-service.html">Capstone: ID &amp; Lease Service →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      let bits = new Array(16).fill(0);
+      const inserted = new Set();
+      function hashes(s) {
+        let h1 = 7, h2 = 13, h3 = 31;
+        for (let i = 0; i < s.length; i++) {
+          const c = s.charCodeAt(i);
+          h1 = (h1 * 17 + c) & 15;
+          h2 = (h2 * 29 + c + 3) & 15;
+          h3 = (h3 * 43 + c + 7) & 15;
+        }
+        return [h1, h2, h3];
+      }
+      function paint(res, msg, hi = []) {
+        const el = document.getElementById('bfBits');
+        el.innerHTML = bits.map((b, i) => `<div style="text-align:center;padding:0.3rem 0;border-radius:5px;font-size:0.72rem;font-weight:800;background:${hi.includes(i) ? '#a87122' : (b ? '#245d6d' : '#eae7df')};color:${b || hi.includes(i) ? '#fff' : '#626872'};border:1px solid #cfc9bc;">${i}:${b}</div>`).join('');
+        document.getElementById('bfSub').textContent = `${bits.reduce((a, b) => a + b, 0)} / 16 bits set`;
+        if (res) document.getElementById('bfResult').textContent = res;
+        if (msg) document.getElementById('bfNote').textContent = msg;
+      }
+      document.querySelectorAll('[data-bf]').forEach(btn => btn.addEventListener('click', () => {
+        const act = btn.dataset.bf;
+        if (act === 'reset') { bits.fill(0); inserted.clear(); paint('Empty', 'Cleared all 16 bits!'); return; }
+        const [op, k] = act.split(':');
+        const hs = hashes(k);
+        if (op === 'add') {
+          hs.forEach(i => bits[i] = 1); inserted.add(k);
+          paint(`Inserted "${k}"`, `Set bits [${hs.join(', ')}] to 1!`, hs);
+        } else {
+          const allSet = hs.every(i => bits[i] === 1);
+          if (!allSet) paint('DEFINITELY NO ✓', `At least one of bits [${hs.join(', ')}] is 0 -> "${k}" is 100% NOT in set (0% false negative!).`, hs);
+          else if (inserted.has(k)) paint('MAYBE YES (real hit)', `All bits [${hs.join(', ')}] are 1 -> confirm in DB (real item "${k}"!).`, hs);
+          else paint('FALSE POSITIVE! ⚠️', `All bits [${hs.join(', ')}] happened to be 1 from OTHER keys -> DB confirms "${k}" does NOT exist!`, hs);
+        }
+      }));
+      paint();
+
+      SDEngine.createSeqPlayer('bfPlayer', {
+        lanes: [
+          { icon: '🤖', name: 'Bot Flood', sub: '100K fake IDs' },
+          { icon: '⚡', name: 'Bloom Filter', sub: 'RAM bit array' },
+          { icon: '🐘', name: 'PostgreSQL', sub: 'Shielded!' },
+        ],
+        chapters: [
+          { label: 'Stop cache penetration at 0 DB cost', steps: [
+            { from: 0, to: 1, pill: 'GET /user/fake-9991', tone: 'warn', states: [['Spamming', 'bad'], ['Check 3 bits → 0!', 'ok'], ['0% load! ✓', 'ok']], title: 'Step 1: Bot probes nonexistent ID → Bloom returns NO', body: 'At least 1 hashed bit is `0` — 100% guaranteed absent!', why: 'Instant `404` returned straight from edge RAM without touching SQL!', wireTitle: 'Check', wire: 'bloom.mightContain("fake-9991") -> FALSE -> 404 (0.1 ms)' },
+            { from: 1, to: 2, pill: '1% false pos → DB verifies', tone: 'info', states: [['Blocked', 'ok'], ['Maybe YES (1%)', 'info'], ['Tiny load ✓', 'ok']], title: 'Step 2: Only ~1% false positives ever reach PostgreSQL', body: '99% of fake bot attacks evaporate inside RAM before touching disk!', why: 'Massive shield for both cache penetration & LSM SSTable reads.', wireTitle: 'Savings', wire: '100,000 probes -> ~1,000 DB checks (99% blocked!)' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'When a Bloom Filter checks key `"arjun"` and returns `false` (at least one bit is 0), what is guaranteed?', o: ['99% chance absent', '`"arjun"` is **100% DEFINITELY NOT** in the set (0% false negatives)!', 'Maybe present', 'Key was deleted'], a: 1, ok: 'Exact! Zero false negatives is the Bloom Filter superpower.', no: 'If `"arjun"` had been inserted, all `k` of its bits would still be `1`!' },
+        { q: 'What happens when you try to delete a key from a standard bit-array Bloom Filter by flipping its bits back to 0?', o: ['Safe deletion', 'Those shared bits may also belong to *other* keys — silently creating forbidden false negatives!', 'Improves accuracy', 'Compresses RAM'], a: 1, ok: 'Spot on! Use Counting Bloom or Cuckoo Filters when deletions are required.', no: 'Bits are shared across multiple hashed keys.' },
+        { q: 'What is the accurate meaning of Redis HyperLogLog\'s `~0.81%` error figure?', o: ['Guaranteed hard maximum error', 'Standard error (1σ) — most estimates are close, though rare outliers can exceed 0.81%!', 'Minimum error', 'Memory overhead'], a: 1, ok: 'Yes! Never describe 0.81% as a guaranteed upper ceiling!', no: 'Roughly 68% of estimates fall within ±0.81% and ~95% within ±1.62%.' },
+        { q: 'Roughly how much RAM does Redis HyperLogLog use to count 100 million distinct visitors?', o: ['~12 GB', '~120 MB', 'Only **~12 KB**!', '~1 GB'], a: 2, ok: 'Exact! Tiny fixed footprint regardless of cardinality!', no: 'Redis HLL uses 16,384 6-bit registers ≈ 12 KB total.' },
+        { q: 'Why shouldn\'t you reject a brand-new user\'s signup solely because a Bloom Filter said "might exist"?', o: ['Bloom has ~1% false positives — always confirm "MAYBE YES" against your real DB unique constraint!', 'Bloom ignores strings', 'Bloom expires daily', 'SQL forbids Bloom'], a: 0, ok: 'Spot on! Only "NO" is guaranteed; "YES" means "check the DB."', no: 'A 1% false-positive rate would unfairly block 1 in 100 new users.' },
+        { q: 'Which workload should **NOT** use HyperLogLog?', o: ['Approximate unique daily site visitors', 'Exact customer invoice billing / financial ledger counts!', 'Unique hashtag impressions', 'Approximate ad reach'], a: 1, ok: 'Yes! Money & audit ledgers always require exact counts.', no: 'Probabilistic structures shine only where small error is acceptable.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

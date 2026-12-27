@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 10.6: C4 Model &amp; Trust Boundaries (Zoom-In Maps) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="106">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>10.6 C4 &amp; Trust Boundaries</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 10: Reading Designs &amp; UML</a><span>/</span><span>Lesson 10.6</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 10.6 · Bonus Phase 10 Reading Designs, UML &amp; 2-Way Flows</div>
+          <h1>C4 model &amp; trust boundaries</h1>
+          <p class="hero-lead">Why do architecture diagrams get unreadable? Because they mix CEO context, Docker containers, Java classes, and database indexes on <em>one</em> crowded slide! Simon Brown's <strong>C4 Model</strong> fixes this cleanly with <strong>4 zoom levels</strong> — just like Google Maps! Pair it with dashed <strong>Trust Boundaries</strong> to spot every security checkpoint instantly.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">c4model.com · DFD / STRIDE</span>
+            <span class="meta-pill">Context → Container → Component → Code</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Zoom smoothly across <strong>C4 Level 1 (Context), L2 (Container), L3 (Component), and L4 (Code)</strong>!</li>
+            <li>Pick the <strong>right zoom level for your audience</strong> (PM/Exec vs. SRE vs. Java dev).</li>
+            <li>Draw dashed <strong>Trust Boundaries</strong> showing every zone where un-trusted data crosses into privilege!</li>
+            <li>Apply a 30-second <strong>STRIDE security check</strong> right on every boundary crossing!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Analogy &amp; words you'll need</h2>
+        <div class="callout teal" style="margin-bottom:0.85rem;"><strong class="cl">Real-life analogy — Google Maps zoom slider</strong>You don't print every street lamp on a world map! Zoom out for continents (<strong>C4 L1 Context</strong>), zoom in for cities &amp; airports (<strong>L2 Container</strong>), zoom in for neighborhoods (<strong>L3 Component</strong>), and open street view only when fixing one room (<strong>L4 Code / UML</strong>).</div>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>C4 Container ≠ Docker</strong><p>In C4, a "Container" means any separately runnable unit: Spring Boot app, React SPA, Postgres DB, Redis, Kafka!</p></div>
+          <div class="vocab-card"><strong>Trust Boundary</strong><p>Dashed fence separating lower-trust zones (Internet) from higher-trust zones (Private VPC / PCI DB).</p></div>
+          <div class="vocab-card"><strong>DFD (Data-Flow Diagram)</strong><p>Highlights <em>what data</em> moves where (PII, card tokens, passwords) across every Trust Boundary.</p></div>
+          <div class="vocab-card"><strong>STRIDE Quick Check</strong><p>Spoofing · Tampering · Repudiation · Info Disclosure · DoS · Elevation of Privilege!</p></div>
+        </div>
+      </section>
+
+      <section class="sec" id="zoom">
+        <h2 class="sec-h" data-toc="4-level C4 zoom explorer"><span class="sec-num">2</span>Interactive: zoom in across all 4 C4 levels</h2>
+        <div id="c4Explorer"></div>
+      </section>
+
+      <section class="sec" id="trust">
+        <h2 class="sec-h" data-toc="Trust Boundary + DFD SVG"><span class="sec-num">3</span>Where security lives: Trust Boundaries on your C4 L2 map</h2>
+        <div class="cmp-card" style="margin-bottom:0.9rem;">
+          <svg viewBox="0 0 640 144" aria-label="Trust boundary data-flow diagram">
+            <!-- Internet Zone -->
+            <rect x="8" y="14" width="128" height="116" rx="8" fill="#f6e5e5" stroke="#9c3838" stroke-width="1.6" stroke-dasharray="6 4"/>
+            <text x="72" y="30" text-anchor="middle" font-size="6.4" font-weight="800" fill="#8f2d2d">UNTRUSTED · Internet</text>
+            <rect x="24" y="48" width="96" height="44" rx="6" fill="#ffffff" stroke="#9c3838"/><text x="72" y="68" text-anchor="middle" font-size="6.9" font-weight="800" fill="#8f2d2d">Customer Phone</text><text x="72" y="80" text-anchor="middle" font-size="5.5" fill="#8f2d2d">Any input can lie!</text>
+
+            <!-- Boundary Crossing 1 -->
+            <line x1="120" y1="70" x2="188" y2="70" stroke="#9c3838" stroke-width="2"/>
+            <rect x="134" y="46" width="42" height="18" rx="4" fill="#161d26"/><text x="155" y="58" text-anchor="middle" font-size="5.3" font-weight="800" fill="#e2bd78">TLS+WAF</text>
+
+            <!-- Private VPC Zone -->
+            <rect x="172" y="14" width="276" height="116" rx="8" fill="#e6eff1" stroke="#245d6d" stroke-width="1.6" stroke-dasharray="6 4"/>
+            <text x="310" y="30" text-anchor="middle" font-size="6.4" font-weight="800" fill="#1a4c59">INTERNAL · Private App VPC</text>
+            <rect x="188" y="48" width="102" height="44" rx="6" fill="#161d26"/><text x="239" y="67" text-anchor="middle" font-size="6.8" font-weight="800" fill="#eef2f6">API Gateway</text><text x="239" y="79" text-anchor="middle" font-size="5.4" fill="#96d1b0">JWT + Rate Limit</text>
+            <line x1="290" y1="70" x2="324" y2="70" stroke="#245d6d" stroke-width="1.6"/>
+            <rect x="324" y="48" width="108" height="44" rx="6" fill="#e6f0ea" stroke="#2b6848"/><text x="378" y="67" text-anchor="middle" font-size="6.8" font-weight="800" fill="#22593a">Order Service</text><text x="378" y="79" text-anchor="middle" font-size="5.4" fill="#22593a">AuthZ ownership ✓</text>
+
+            <!-- Boundary Crossing 2 -->
+            <line x1="432" y1="70" x2="494" y2="70" stroke="#a87122" stroke-width="2"/>
+            <rect x="444" y="46" width="40" height="18" rx="4" fill="#a87122"/><text x="464" y="58" text-anchor="middle" font-size="5.2" font-weight="800" fill="#fff">mTLS+SQL</text>
+
+            <!-- Restricted Data Zone -->
+            <rect x="478" y="14" width="154" height="116" rx="8" fill="#f7eedc" stroke="#a87122" stroke-width="1.6" stroke-dasharray="6 4"/>
+            <text x="555" y="30" text-anchor="middle" font-size="6.4" font-weight="800" fill="#7a4f12">RESTRICTED · Data Tier</text>
+            <rect x="494" y="48" width="122" height="44" rx="6" fill="#ffffff" stroke="#a87122"/><text x="555" y="67" text-anchor="middle" font-size="6.8" font-weight="800" fill="#7a4f12">PostgreSQL + KMS</text><text x="555" y="79" text-anchor="middle" font-size="5.4" fill="#7a4f12">No public IP! Secrets Vault</text>
+          </svg>
+        </div>
+        <div class="tbl-wrap"><table class="ed-tbl">
+          <thead><tr><th>Trust Crossing</th><th>Primary Threat (STRIDE)</th><th>Required Control</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Internet → Gateway</strong></td><td>Spoofing, DoS, Injection</td><td>TLS 1.3, WAF, Rate Limit, JWT AuthN, schema validation</td></tr>
+            <tr><td><strong>Gateway → Service</strong></td><td>Elevation of Privilege</td><td>Object-level AuthZ (<code>owner_id == caller_id</code>!), least privilege</td></tr>
+            <tr><td><strong>Service → Database</strong></td><td>Tampering, Info Disclosure</td><td>Prepared SQL, encrypted-at-rest, zero public DB IP, IAM creds</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch C4 zoom walkthrough"><span class="sec-num">4</span>Walk through zooming from CEO overview → security boundary → code</h2>
+        <div id="c4Player"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 C4 &amp; boundary mistakes</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · "CONTAINER" CONFUSION</span><h4>Thought a C4 Container diagram only showed Dockerfiles!</h4></div>
+            <p>Omitted Postgres, Redis, and the React SPA completely.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>In C4, <strong>Container = any independently deployable/runnable piece</strong> (API, SPA, DB, queue, mobile app!).</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · EXPOSED DB IN INTERNET ZONE</span><h4>Put PostgreSQL inside a public subnet relying only on a password!</h4></div>
+            <p>Zero network boundary separated attackers from the data store.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Keep databases strictly inside a <strong>Restricted Private Subnet</strong> with zero public IP + IAM/Vault credentials!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · HAND-DRAWING L4 FOR 100 CLASSES</span><h4>Spent 2 weeks hand-drawing C4 Level 4 diagrams — outdated before launch!</h4></div>
+            <p>Code moves way faster than manual UML maintenance.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Keep L1 &amp; L2 accurate in Git; generate L4 only on demand from your IDE when debugging a tricky module!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Start every design review at <strong>C4 L1 (Context) → L2 (Container)</strong> before diving into details!</li>
+            <li>Label <strong>technology choices</strong> explicitly on L2 boxes (e.g., <em>"Spring Boot 3 · PostgreSQL 16"</em>).</li>
+            <li>Draw dashed <strong>Trust Boundaries</strong> separating Internet, App VPC, and Restricted Data zones!</li>
+            <li>Highlight <strong>sensitive data flows</strong> (PII, card tokens, secrets) crossing any boundary.</li>
+            <li>Keep L1–L2 maintained in Git; generate L4 only selectively!</li>
+            <li>Pair diagrams with a brief <strong>legend</strong> explaining colors &amp; dashed boxes.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't mix CEO business actors and Java DAO helpers on the exact same slide!</li>
+            <li>Don't forget external third-party SaaS (Stripe, SMS, Auth0) on your L1 Context map!</li>
+            <li>Don't trust internal-zone services blindly without AuthZ or mTLS/network policies!</li>
+            <li>Don't put raw passwords or unencrypted card PANs inside app logs crossing boundaries!</li>
+            <li>Don't skip writing the <strong>arrow verb + protocol</strong> (e.g., <em>"Reads orders [JDBC/TLS]"</em>).</li>
+            <li>Don't treat C4 "Container" as meaning Kubernetes/Docker pods exclusively!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>C4 Model</strong> splits one messy diagram into 4 clean zoom levels (Context, Container, Component, Code).</li>
+          <li>In C4, <strong>Container</strong> = any runnable unit (API, SPA, DB, cache, queue), not just Docker.</li>
+          <li><strong>Trust Boundaries</strong> immediately show where TLS, AuthN, AuthZ, and validation must live!</li>
+          <li>Maintain <strong>L1 + L2</strong> carefully; draw L3 selectively and auto-generate L4 rarely.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A product manager asks <em>"Which external vendors does our Food Delivery app talk to?"</em> while a new Java dev asks <em>"Which controller calls our PricingEngine?"</em> Which <strong>exact C4 level</strong> answers each person cleanly?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><strong>PM → C4 Level 1 (System Context):</strong> shows users, our Food Delivery box, and external vendors (Stripe, Maps, SMS) with zero code clutter. <strong>New Java dev → C4 Level 3 (Component):</strong> zooms inside the Order API container to reveal Controller → Service → PricingEngine → Repository!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://c4model.com/" target="_blank" rel="noopener noreferrer"><strong>C4 Model — Official Guide</strong><span>Simon Brown's complete 4-level zoom handbook.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="10-5-state-activity-er-diagrams.html">← 10.5 State, Activity &amp; ER</a><a class="btn-solid" href="10-7-adrs-rfcs-tradeoff-matrices.html">10.7 ADRs, RFCs &amp; Trade-Offs →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createExplorer('c4Explorer', [
+        { label: 'L1 Context', title: 'Level 1: System Context (Everyone!)', def: 'Shows your system as ONE box surrounded by users and external third-party systems.', plain: 'Best slide for PMs, executives, and first-day onboarding!', everyday: ['World map showing countries and oceans only.'], technical: ['Answers: "Who uses it and what external SaaS does it call?"'], breaks: ['Adding Postgres or Redis clutter ruins executive clarity.'], fix: ['Save tech stacks for Level 2!'] },
+        { label: 'L2 Container', title: 'Level 2: Containers (High-Level Tech!)', def: 'Zooms inside your system to show runnable apps, SPAs, DBs, Redis, Kafka & protocols!', plain: 'The #1 most useful diagram for daily architecture reviews!', everyday: ['City map highlighting train stations, airports & highways.'], technical: ['Shows Trust Boundaries, deployment techs & sync vs. async hops.'], breaks: ['Confusing "Container" with Docker only leaves out DBs & SPAs.'], fix: ['Draw every runnable store & app with tech labels!'] },
+        { label: 'L3 Component', title: 'Level 3: Components (Inside 1 App)', def: 'Zooms inside ONE Container (e.g., Order API) to show controllers, domain services & adapters.', plain: 'Great when onboarding onto a complex Java microservice.', everyday: ['Floor plan of a single terminal showing gates & shops.'], technical: ['Verify layering & SOLID boundaries cleanly.'], breaks: ['Too fast-changing for sprawling manual maintenance.'], fix: ['Draw selectively only for complex core services!'] },
+        { label: 'L4 Code', title: 'Level 4: Code (UML Class / Auto-gen)', def: 'Class fields, interfaces & exact methods — matches Lesson 10.2 UML Class diagrams!', plain: 'Usually **auto-generated from IDE** on demand, rarely hand-drawn!', everyday: ['Inspecting the wiring inside one single room.'], technical: ['Helpful for tricky design-pattern modules (e.g., PaymentStrategy).'], breaks: ['Hand-drawn L4 rots within days of merging PRs.'], fix: ['Let the IDE inspect code directly!'] },
+      ], (items, active) => {
+        const cols = ['#245d6d', '#2b6848', '#464878', '#a87122'];
+        const widths = [110, 146, 182, 218];
+        return `<svg viewBox="0 0 320 96" aria-label="C4 4 zoom levels">
+          ${items.map((it, i) => {
+            const w = widths[i], x = 160 - w / 2, y = 8 + i * 21, sel = i === active;
+            return `<g data-exp="${i}" style="cursor:pointer">
+              <rect x="${x}" y="${y}" width="${w}" height="18" rx="5" fill="${sel ? cols[i] : '#faf9f5'}" stroke="${cols[i]}" stroke-width="${sel ? 2.2 : 1.1}"/>
+              <text x="160" y="${y + 12}" text-anchor="middle" font-size="6.4" font-weight="800" fill="${sel ? '#ffffff' : cols[i]}">${it.label}</text>
+            </g>`;
+          }).join('')}
+        </svg>`;
+      });
+
+      SDEngine.createSeqPlayer('c4Player', {
+        lanes: [
+          { icon: '🧭', name: 'L1 Context', sub: 'Users + Vendors' },
+          { icon: '🏗️', name: 'L2 Container', sub: 'VPC + Boundaries' },
+          { icon: '🧩', name: 'L3 Component', sub: 'Java modules' },
+        ],
+        chapters: [
+          { label: 'Zoom in cleanly for any question', steps: [
+            { from: 0, to: 1, pill: 'PM sees scope → Zoom to L2!', tone: 'info', states: [['Vendors clear ✓', 'ok'], ['Trust zones shown', 'info'], ['Hidden yet', 'neutral']], title: 'Step 1: Start zoomed out so everyone agrees on scope', body: 'Move to L2 Container to discuss PostgreSQL, Redis, Kafka & Trust Boundaries.', why: 'Zero confusion between business goals and infra.', wireTitle: 'L2 Box', wire: '[Order API: Java 21] --JDBC/TLS--> [PG 16 Primary]' },
+            { from: 1, to: 2, pill: 'Inspect Order API internals', tone: 'ok', states: [['Aligned', 'ok'], ['Secure VPC ✓', 'ok'], ['Strategy clean ✓', 'ok']], title: 'Step 2: Zoom to L3 only for the tricky service you are coding', body: 'Review CheckoutController → OrderService → PaymentStrategy → OutboxRepo.', why: 'Right detail at the right zoom level — zero diagram clutter!', wireTitle: 'L3 Map', wire: 'Controller -> Service -> Strategy(UPI/Card) -> Repo' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'In Simon Brown\'s **C4 Model**, what does the word "Container" mean?', o: ['Strictly a Docker image running on Kubernetes nodes', 'Any runnable unit (API, SPA, DB, queue)', 'A Java collection class like `List` or `HashMap`', 'A physical server rack inside a cloud region'], a: 1, ok: 'Exact! Postgres, Redis, React SPA, and Spring Boot are all C4 Containers.', no: 'C4 predates Docker popularity — it means separately runnable units.' },
+        { q: 'Which C4 level is the **single best view for everyday architecture reviews** showing DBs, caches & protocols?', o: ['Level 1: System Context overview diagram', 'Level 2: Container map with tech labels', 'Level 4: Hand-drawn class method diagrams', 'Server rack electrical wiring blueprint'], a: 1, ok: 'Spot on! L2 hits the perfect balance of clarity and technical reality.', no: 'L1 hides DBs/queues; L4 drowns reviewers in class fields.' },
+        { q: 'What is the main purpose of drawing a dashed **Trust Boundary** around your Private VPC & Database?', o: ['Marks crossings needing Auth, TLS & checks', 'Shows which team pays the monthly AWS bill', 'Marks microservices slated for quick removal', 'Indicates asynchronous Kafka event topics'], a: 0, ok: 'Yes! Security bugs concentrate right where data crosses boundaries.', no: 'Inspect every arrow crossing a dashed Trust Boundary with STRIDE.' },
+        { q: 'Why should teams rarely **hand-draw C4 Level 4 (Code)** diagrams for an entire codebase?', o: ['Git refuses to commit UML class image files', 'Code shifts fast; manual L4 rots quickly', 'Java compilers disallow external diagram links', 'Level 4 hides all interface implementations'], a: 1, ok: 'Exact! Maintain L1 & L2; auto-generate L4 only on demand.', no: 'Focus manual diagram energy on slow-changing high-value views.' },
+        { q: 'A VP asks *"Which external companies receive our customer data?"* Which C4 diagram answers cleanly?', o: ['Level 1: System Context map', 'Level 3: Internal Java controller components', 'Level 4: Private repository method signatures', 'Low-level TCP packet capture Wireshark trace'], a: 0, ok: 'Spot on! Zero technical noise — pure scope & third-party dependencies.', no: 'Audience decides zoom level!' },
+        { q: 'Which control belongs right on the **Internet → API Gateway** trust boundary crossing?', o: ['TLS 1.3, WAF, rate limit & JWT checks', 'Exposing PostgreSQL port 5432 directly online', 'Trusting caller-supplied `userId` with no auth', 'Disabling timeouts so slow clients finish'], a: 0, ok: 'Yes! Defense-in-depth starts at the outer untrusted boundary.', no: 'Never trust incoming network traffic without AuthN, validation & limits.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

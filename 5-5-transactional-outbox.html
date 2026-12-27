@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 5.5: The Transactional Outbox Pattern &amp; CDC | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="55">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>5.5 Transactional Outbox</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 5: Async &amp; Microservices</a><span>/</span><span>Lesson 5.5</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 5.5 · Phase 5 Async Systems &amp; Microservices</div>
+          <h1>The Transactional Outbox &amp; CDC</h1>
+          <p class="hero-lead">Almost every backend writes this bug once: save an order to <strong>PostgreSQL</strong>, then publish <code>OrderPlaced</code> to <strong>Kafka / SQS</strong>. What happens if your server crashes in the <strong>2 milliseconds between those two calls</strong>? The order exists forever in Postgres, yet the email, courier, and search index <em>never hear about it!</em> The <strong>Transactional Outbox</strong> makes both writes 100% atomic — zero lost events.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">Builds on 4.2 ACID &amp; 5.4</span>
+            <span class="meta-pill">Microservices.io &amp; Debezium</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Diagnose the <strong>dual-write problem</strong> (DB commit succeeds, broker publish fails — or vice versa!).</li>
+            <li>Write both the business row <strong>and</strong> an <code>outbox</code> event row inside <strong>one atomic local SQL transaction</strong>.</li>
+            <li>Compare <strong>Polling Relay</strong> vs. <strong>CDC (Debezium reading Postgres WAL)</strong>!</li>
+            <li>Explain why consumers still need <strong>idempotency</strong> (Outbox guarantees at-least-once publishing!).</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="why">
+        <h2 class="sec-h" data-toc="The outbox tray analogy"><span class="sec-num">1</span>Writing the check and dropping it in your own outbox tray</h2>
+        <p>Imagine you're a busy office manager. If you write a check in your ledger book and try to sprint to the post office down the block before anyone calls you, you might trip and forget to mail it — leaving your ledger and reality permanently out of sync.</p>
+        <p>Instead, place an <strong>Outbox Tray right on your desk</strong>. In one single unbroken motion, you write the check in the ledger <em>and</em> drop the sealed envelope into your own tray (<strong>one atomic PostgreSQL transaction!</strong>). Later, a reliable mailroom clerk (a <em>relay worker</em> or <em>Debezium CDC</em>) picks up every envelope, mails it to Kafka/SQS, and marks it sent. If the clerk crashes halfway, it simply tries again — so the consumer deduplicates by <code>event_id</code> (Lesson 5.4)!</p>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Dual-write problem</strong><p>Updating two independent systems (DB + Kafka) with no shared transaction — a crash between them creates silent permanent drift!</p><div class="v-ex">Order saved in Postgres, Kafka event vanished!</div></div>
+          <div class="vocab-card"><strong>Outbox table</strong><p>A normal SQL table sitting inside the <em>same</em> PostgreSQL database as <code>orders</code> holding pending events waiting to be published.</p><div class="v-ex"><code>outbox(id, aggregate_id, type, payload_json, published_at)</code></div></div>
+          <div class="vocab-card"><strong>Relay publisher</strong><p>Background worker polling unpublished outbox rows (<code>FOR UPDATE SKIP LOCKED</code>), publishing to broker, then marking sent.</p><div class="v-ex">Dead simple — zero extra infra to operate!</div></div>
+          <div class="vocab-card"><strong>CDC (Debezium)</strong><p>Change Data Capture reads PostgreSQL's <strong>WAL</strong> directly and streams committed outbox inserts straight into Kafka in milliseconds!</p><div class="v-ex">Zero polling load on your DB!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Dual write vs. Outbox"><span class="sec-num">3</span>Dual write is not Transactional Outbox</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>✕ Naive Dual Write (2 separate calls)</h3>
+            <svg viewBox="0 0 320 96" aria-label="Dual write failure gap">
+              <rect x="14" y="30" width="70" height="36" rx="6" fill="#e6eff1" stroke="#245d6d"/><text x="49" y="51" text-anchor="middle" font-size="7.6" font-weight="800" fill="#1a4c59">Order API</text>
+              <line x1="84" y1="38" x2="146" y2="24" stroke="#2b6848" stroke-width="1.8"/>
+              <rect x="146" y="10" width="150" height="28" rx="6" fill="#e6f0ea" stroke="#2b6848"/><text x="221" y="27" text-anchor="middle" font-size="7.4" font-weight="800" fill="#22593a">1. Postgres COMMIT ✓</text>
+              <line x1="84" y1="58" x2="146" y2="70" stroke="#9c3838" stroke-width="1.8" stroke-dasharray="4 3"/>
+              <text x="118" y="64" text-anchor="middle" font-size="9" font-weight="900" fill="#9c3838">✕</text>
+              <rect x="146" y="56" width="150" height="28" rx="6" fill="#f6e5e5" stroke="#9c3838"/><text x="221" y="73" text-anchor="middle" font-size="7.4" font-weight="800" fill="#8f2d2d">2. Kafka LOST on crash!</text>
+            </svg>
+            <p><strong>Silent permanent mismatch!</strong> Reversing the order (Kafka first, then DB) just flips the bug into phantom events for orders that rolled back!</p>
+          </div>
+          <div class="cmp-card"><h3>✓ Transactional Outbox (1 atomic DB commit!)</h3>
+            <svg viewBox="0 0 320 96" aria-label="Transactional outbox atomic commit">
+              <rect x="10" y="30" width="60" height="36" rx="6" fill="#e6eff1" stroke="#245d6d"/><text x="40" y="51" text-anchor="middle" font-size="7.3" font-weight="800" fill="#1a4c59">Order API</text>
+              <line x1="70" y1="48" x2="96" y2="48" stroke="#2b6848" stroke-width="1.8"/>
+              <rect x="96" y="14" width="112" height="68" rx="8" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.8"/>
+              <text x="152" y="30" text-anchor="middle" font-size="6.9" font-weight="800" fill="#22593a">1 Atomic SQL TX</text>
+              <rect x="106" y="36" width="92" height="17" rx="4" fill="#fff" stroke="#2b6848"/><text x="152" y="47" text-anchor="middle" font-size="6.5" fill="#1c2128">INSERT orders</text>
+              <rect x="106" y="57" width="92" height="17" rx="4" fill="#f7eedc" stroke="#a87122"/><text x="152" y="68" text-anchor="middle" font-size="6.5" fill="#7a4f12">INSERT outbox</text>
+              <line x1="208" y1="48" x2="236" y2="48" stroke="#245d6d" stroke-width="1.6" stroke-dasharray="3 2"/>
+              <rect x="236" y="28" width="74" height="40" rx="6" fill="#eaebf3" stroke="#464878"/><text x="273" y="46" text-anchor="middle" font-size="7.1" font-weight="800" fill="#464878">Relay / CDC</text><text x="273" y="58" text-anchor="middle" font-size="6.2" fill="#464878">→ Kafka ✓</text>
+            </svg>
+            <p><strong>Both rows commit OR both roll back together!</strong> Zero lost events, even if the app crashes immediately after commit.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="explorer">
+        <h2 class="sec-h" data-toc="Relay vs. Debezium CDC"><span class="sec-num">4</span>Compare the 2 ways to drain the outbox</h2>
+        <div id="obExplorer"></div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch crash recovery"><span class="sec-num">5</span>Watch a crash right after publishing — zero lost events!</h2>
+        <div id="obPlayer"></div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Java / SQL outbox snippet"><span class="sec-num">6</span>SQL: atomic write + duplicate-safe consumer</h2>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Broken dual write</span><span>BadOrderService.java</span></div>
+            <pre>orderRepo.save(order);       // Commits in Postgres!
+// ← If pod crashes here, OrderPlaced is LOST FOREVER!
+kafka.send("orders", event);</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ Atomic Outbox commit</span><span>OutboxOrderService.java</span></div>
+            <pre>@Transactional // Same Postgres DB — 1 ACID commit!
+void placeOrder(Order order, Event ev) {
+  orderRepo.save(order);
+  outboxRepo.save(new OutboxRow(ev.id(), ev.json()));
+} // Relay/Debezium publishes asynchronously later!</pre>
+          </div>
+        </div>
+        <div class="callout"><strong class="cl">Real PostgreSQL schema · Both tables you actually need</strong>Producer DB creates <code>outbox(id BIGSERIAL, event_id UUID UNIQUE, aggregate_id TEXT, event_type TEXT, payload JSONB, created_at TIMESTAMPTZ, published_at TIMESTAMPTZ)</code> with a partial index <code>CREATE INDEX idx_outbox_pending ON outbox(id) WHERE published_at IS NULL;</code>. Each consumer DB creates <code>processed_events(event_id UUID PRIMARY KEY, processed_at TIMESTAMPTZ)</code> and inserts inside the exact same transaction as its business update — rejecting duplicates atomically!</div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">7</span>Failure lab: 3 outbox mistakes</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · NO CONSUMER DEDUP</span><h4>Relay published <code>evt_91</code>, crashed before marking sent → published twice!</h4></div>
+            <p>Outbox delivers <strong>at-least-once</strong>! Without checking <code>processed_events(event_id)</code>, Email sends 2 receipts.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Store processed <code>event_id</code>s in a consumer table with a <code>UNIQUE</code> constraint (Lesson 5.4!) so repeats safely no-op!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · UNBOUNDED OUTBOX TABLE</span><h4>Never deleted published outbox rows — table hit 80M rows!</h4></div>
+            <p>Polling query slows down and disk fills steadily even though every event already shipped.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Add a partial index <code>WHERE published_at IS NULL</code> and run a nightly cleanup deleting rows older than 7 days (or delete immediately after CDC/ACK)!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · REVERSING DUAL WRITE</span><h4>"We'll publish to Kafka FIRST, then save to Postgres!"</h4></div>
+            <p>If Postgres rolls back due to an insufficient-stock constraint, Kafka already told Email &amp; Warehouse to ship a phantom order!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Never reverse a dual write thinking it fixes atomicity — use the Outbox table so both share 1 local commit!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">8</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Insert the business row and outbox row inside the <strong>exact same local SQL transaction</strong>.</li>
+            <li>Include a globally unique <strong><code>event_id</code> (UUID)</strong> inside every outbox payload.</li>
+            <li>Deduplicate by <code>event_id</code> on every downstream consumer (at-least-once → effectively-once!).</li>
+            <li>Use <code>FOR UPDATE SKIP LOCKED</code> when running multiple polling relay workers safely.</li>
+            <li>Create a partial index on unpublished rows and prune old published rows regularly!</li>
+            <li>Monitor <strong>oldest unpublished outbox row age</strong> to catch a stalled relay/CDC connector instantly.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't assume calling Postgres then Kafka back-to-back is atomic — crashes happen in the gap!</li>
+            <li>Don't assume Kafka publishing first solves dual writes (creates phantom events on rollback!).</li>
+            <li>Don't skip consumer idempotency just because you added an Outbox table.</li>
+            <li>Don't deploy Debezium + Kafka Connect on day 1 if a simple 30-line polling worker suffices!</li>
+            <li>Don't forget WAL disk retention alerts when using Debezium (a stopped connector pins WAL logs!).</li>
+            <li>Don't store giant unindexed payloads inside the outbox table indefinitely.</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">9</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">10</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>A dual write (Postgres + Kafka) can always fail halfway — leaving silent permanent drift!</li>
+          <li><strong>Transactional Outbox</strong> saves business state + event row inside <strong>1 atomic local DB commit</strong>.</li>
+          <li>Drain via a simple <strong>polling relay</strong> (small/mid scale) or <strong>Debezium CDC</strong> reading the WAL (high scale).</li>
+          <li>Outbox gives <strong>at-least-once</strong> publishing — pair with <strong>idempotent consumers</strong>!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Your Outbox relay polls <code>SELECT ... WHERE published_at IS NULL LIMIT 50</code> across 2 worker pods. What happens if both pods grab the exact same <code>evt_91</code>? Which SQL clause prevents that — and what STILL happens if Pod 1 crashes right after calling <code>kafka.send()</code> before setting <code>published_at</code>?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Add <code>FOR UPDATE SKIP LOCKED</code> so Pod 2 automatically skips rows locked by Pod 1 and grabs the next 50 unpublished rows! Still, if Pod 1 crashes <em>after</em> <code>kafka.send()</code> succeeds and <em>before</em> marking <code>published_at = NOW()</code>, the row stays pending and gets published a second time — which is why downstream consumers MUST deduplicate on <code>processed_events(event_id)</code>!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://microservices.io/patterns/data/transactional-outbox.html" target="_blank" rel="noopener noreferrer"><strong>Microservices.io — Transactional Outbox</strong><span>Canonical pattern diagram, trade-offs &amp; polling vs. CDC.</span></a>
+          <a class="ref-card" href="https://dataintensive.net/" target="_blank" rel="noopener noreferrer"><strong>Designing Data-Intensive Applications</strong><span>Chapter 11 — Change Data Capture (CDC) &amp; keeping derived systems in sync.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="5-4-idempotency-keys.html">← 5.4 Idempotency keys</a><a class="btn-solid" href="5-6-microservices-grpc-graphql.html">5.6 Microservices, gRPC &amp; GraphQL →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createExplorer('obExplorer', [
+        { label: 'Polling Relay', title: 'Simple Polling Worker (great starting choice!)', def: 'A small Java scheduled task queries `SELECT ... FROM outbox WHERE published_at IS NULL ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED`.', plain: 'Easy to read, debug, and deploy — zero extra infrastructure beyond your existing Postgres + app!', everyday: ['Clerk walking by the desk tray once every second to mail new envelopes.'], technical: ['`SKIP LOCKED` lets 2–3 relay pods poll in parallel without double-grabbing the same row.'], breaks: ['Adds modest DB polling load; ~200–1000 ms latency between commit and publish.'], fix: ['Use a partial index `ON outbox (id) WHERE published_at IS NULL` to keep polls fast!'] },
+        { label: 'CDC (Debezium)', title: 'Log-based CDC reading Postgres WAL', def: 'Debezium tails PostgreSQL\'s Write-Ahead Log directly and forwards committed `outbox` inserts straight to Kafka.', plain: 'Near-zero polling overhead and sub-100 ms event propagation at huge write volumes!', everyday: ['A security camera copying every sealed envelope straight out of the tray the moment it lands!'], technical: ['Eliminates `SELECT` polling queries completely using logical replication slots.'], breaks: ['Extra moving part (Kafka Connect). A stalled connector prevents WAL cleanup — **disk can fill to 100%!**'], fix: ['Monitor replication-slot lag & alert aggressively if Debezium stops reading!'] },
+      ], (items, active) => {
+        const colors = ['#245d6d', '#464878'];
+        const labels = ['SELECT ... SKIP LOCKED', 'Tail Postgres WAL'];
+        return `<svg viewBox="0 0 320 96" aria-label="Polling relay vs Debezium CDC">
+          ${items.map((it, i) => {
+            const x = 18 + i * 148, sel = i === active;
+            return `<g data-exp="${i}" style="cursor:pointer">
+              <rect x="${x}" y="14" width="136" height="68" rx="9" fill="${sel ? '#ffffff' : '#faf9f5'}" stroke="${sel ? colors[i] : '#d8d2c6'}" stroke-width="${sel ? 2.4 : 1.2}"/>
+              <text x="${x + 68}" y="40" text-anchor="middle" font-size="8.6" font-weight="800" fill="${sel ? colors[i] : '#4a525d'}">${it.label}</text>
+              <text x="${x + 68}" y="58" text-anchor="middle" font-size="6.8" fill="#626872">${labels[i]}</text>
+              <rect x="${x + 28}" y="66" width="80" height="8" rx="4" fill="${sel ? colors[i] : '#e4e0d7'}"/>
+            </g>`;
+          }).join('')}
+        </svg>`;
+      });
+
+      SDEngine.createSeqPlayer('obPlayer', {
+        lanes: [
+          { icon: '☕', name: 'Order API', sub: '1 local TX' },
+          { icon: '🐘', name: 'Postgres', sub: 'orders + outbox' },
+          { icon: '🚚', name: 'Relay', sub: 'Publishes events' },
+          { icon: '📨', name: 'Kafka + Email', sub: 'Dedup by event_id' },
+        ],
+        chapters: [
+          { label: 'Crash after publish → safe duplicate!', steps: [
+            { from: 0, to: 1, pill: 'COMMIT order + outbox row', tone: 'ok', states: [['40 ms OK!', 'ok'], ['Both rows saved ✓', 'ok'], ['Idle', 'neutral'], ['Idle', 'neutral']], title: 'Step 1: Both rows commit atomically!', body: 'Order #91 and Outbox row `evt_91` share one single ACID commit.', why: 'Even if Order API crashes 1 ms later, `evt_91` is safe!', wireTitle: 'SQL', wire: 'BEGIN; INSERT orders(91); INSERT outbox(evt_91); COMMIT;' },
+            { from: 2, to: 3, pill: 'Publish evt_91 → Kafka', tone: 'ok', states: [['Done', 'ok'], ['evt_91 unpublished', 'info'], ['Sending...', 'info'], ['Email sent #1 ✓', 'ok']], title: 'Step 2: Relay publishes evt_91 to Kafka', body: 'Email service checks `processed_events(evt_91)`, sends receipt, and records `evt_91`.', why: 'Now watch what happens if Relay crashes right here!', wireTitle: 'Kafka', wire: 'topic: orders · key: 91 · eventId: "evt_91"' },
+            { from: 2, to: 2, pill: 'CRASH before mark sent! ✕', tone: 'bad', states: [['Done', 'ok'], ['Still unpublished!', 'warn'], ['Restarted!', 'warn'], ['Already got evt_91', 'ok']], title: 'Step 3: Relay restarts & re-sends evt_91', body: 'Relay sees `published_at IS NULL`, so it safely publishes `evt_91` a second time and marks it sent.', why: 'Outbox guarantees **at-least-once**, never lost!', wireTitle: 'Retry', wire: 'Re-publish evt_91 -> UPDATE outbox SET published_at=NOW()' },
+            { from: 2, to: 3, pill: 'Duplicate evt_91 ignored ✓', tone: 'ok', states: [['Done', 'ok'], ['Marked sent ✓', 'ok'], ['Clean!', 'ok'], ['Skipped dupe ✓', 'ok']], title: 'Step 4: Consumer deduplicates cleanly — 1 email total!', body: 'Email worker sees `evt_91` already exists in `processed_events` and skips cleanly!', why: 'Outbox + Idempotent Consumer = rock-solid zero-loss, zero-duplicate workflow!', wireTitle: 'Dedup', wire: 'INSERT processed_events(evt_91) ON CONFLICT DO NOTHING -> 0 rows -> ACK' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'What bug does the Transactional Outbox pattern directly eliminate?', o: ['Slow CSS rendering', 'The dual-write gap where Postgres commits an order but the Kafka/SQS publish fails (or vice versa)!', 'TLS certificate expiry', 'B-Tree write amplification'], a: 1, ok: 'Exact! Both order and outbox row share one local ACID commit.', no: 'Two separate network writes can never be atomic without an outbox or distributed TX.' },
+        { q: 'Does publishing to Kafka FIRST and saving to Postgres SECOND solve the dual-write problem?', o: ['Yes completely', 'NO — if Postgres rolls back, Kafka emits a phantom event for an order that never existed!', 'Only with JSON', 'Only on replicas'], a: 1, ok: 'Spot on! Reversing the order just flips lost events into phantom events.', no: 'Both orders of naive dual writes fail on crashes/rollbacks.' },
+        { q: 'Why must downstream consumers STILL be idempotent when using Transactional Outbox?', o: ['Because SQL loses rows', 'Because if the relay/CDC crashes after publishing to Kafka but before marking sent, it publishes the same `event_id` again (at-least-once)!', 'Because Kafka deletes events', 'Because HTTP is stateless'], a: 1, ok: 'Yes! Outbox guarantees zero lost events; consumer dedup prevents duplicate side effects.', no: 'At-least-once publishing always requires idempotent receivers.' },
+        { q: 'Why is a Debezium CDC replication slot risky if the Debezium connector stays down for 2 days?', o: ['It encrypts rows', 'PostgreSQL holds onto unconsumed WAL logs, potentially filling disk to 100% and halting writes!', 'It drops indexes', 'It stops HTTPS'], a: 1, ok: 'Exact! Always monitor replication-slot lag & WAL disk usage!', no: 'Inactive replication slots prevent Postgres from reclaiming WAL segments.' },
+        { q: 'Which SQL clause lets 3 polling relay pods safely claim different outbox rows in parallel?', o: ['`ORDER BY RANDOM()`', '`FOR UPDATE SKIP LOCKED`!', '`DISTINCT ON`', '`ALLOW FILTERING`'], a: 1, ok: 'Spot on! Each pod grabs unlocked pending rows without blocking the others.', no: '`SKIP LOCKED` is built for multi-worker SQL polling queues.' },
+        { q: 'What happens if you never clean up old published rows from your `outbox` table?', o: ['Nothing — Postgres deletes them', 'Table bloat & slower queries/backups over time — always prune published rows periodically!', 'Kafka compacts Postgres', 'Outbox stops allowing INSERTs'], a: 1, ok: 'Yes! Use a partial index on unpublished rows and schedule regular cleanup.', no: 'Keep outbox tables small by deleting/archiving published rows.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

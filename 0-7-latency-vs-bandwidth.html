@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 0.7: Latency vs. Bandwidth | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="07">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>0.7 Latency vs. bandwidth</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 0: Foundations</a><span>/</span><span>Lesson 0.7</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 0.7 · Phase 0 How the Internet Talks</div>
+          <h1>Latency vs. bandwidth</h1>
+          <p class="hero-lead">Paying for a 1 Gbps fiber plan makes big video downloads finish fast — yet it <strong>does not</strong> make a cross-ocean ping faster than light! Understanding <strong>latency</strong> (delay) vs. <strong>bandwidth</strong> (capacity) explains why chatty APIs crawl even on super-fast internet.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 18 minutes</span>
+            <span class="meta-pill">Builds on 0.6</span>
+            <span class="meta-pill">HPBN · Speed of Light Limits</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Tell <strong>latency</strong> (pipe length / travel time) apart from <strong>bandwidth</strong> (pipe width / volume per sec).</li>
+            <li>Calculate why 20 sequential small API calls feel painfully slow across 120 ms RTT.</li>
+            <li>Explain why <strong>batching, CDNs, and HTTP/2</strong> beat buying wider fiber for small web pages!</li>
+            <li>Know why <strong>p99 tail latency</strong> matters far more than average latency at scale.</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="calc">
+        <h2 class="sec-h" data-toc="Interactive RTT vs. Fiber calc"><span class="sec-num">1</span>Interactive: watch chatty APIs stall on fast fiber!</h2>
+        <p>Think of a highway: <strong>Bandwidth</strong> is how many <em>lanes</em> wide the road is (more cars per hour). <strong>Latency</strong> is how <em>long</em> the trip takes for one single sports car to reach the other city. Adding 10 extra lanes doesn't shrink Mumbai → New York distance by a single meter!</p>
+        <div class="calc-card" aria-label="Latency vs bandwidth simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="lbRtt">Network round-trip latency (RTT)</label><span id="vRtt">80 ms</span></div>
+              <input type="range" id="lbRtt" min="5" max="250" step="5" value="80">
+            </div>
+            <div><div class="calc-row-top"><label for="lbBw">Bandwidth (Mbps)</label><span id="vBw">100 Mbps</span></div>
+              <input type="range" id="lbBw" min="5" max="1000" step="5" value="100">
+            </div>
+            <div><div class="calc-row-top"><label for="lbCalls">Sequential API calls (waterfall)</label><span id="vCalls">10 calls</span></div>
+              <input type="range" id="lbCalls" min="1" max="25" step="1" value="10">
+            </div>
+            <div><div class="calc-row-top"><label for="lbKb">Total JSON payload size</label><span id="vKb">50 KB</span></div>
+              <input type="range" id="lbKb" min="10" max="5000" step="10" value="50">
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="lbTotal">804 ms</div><div class="calc-big-lbl">estimated load time (RTT × calls + transfer)</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="lbLatPart">800 ms (99%)</strong><span>waiting on round-trips!</span></div>
+              <div class="calc-sub"><strong id="lbBwPart">4 ms (1%)</strong><span>actual data transfer!</span></div>
+            </div>
+            <div class="calc-note" id="lbNote">Notice bumping bandwidth from 100 → 1,000 Mbps barely saves 3 ms — batching those 10 calls into 1 saves <strong>720 ms!</strong></div>
+            <p class="calc-disclaimer">Simplified linear formula: (sequential calls × RTT) + (bytes × 8 / bandwidth). Excludes server compute time.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Latency (RTT)</strong><p>Time for one tiny signal to go client → server → client (measured in milliseconds).</p><div class="v-ex">Light in fiber: ~200 km/ms — Mumbai ↔ US East can never be faster than ~150–200 ms RTT!</div></div>
+          <div class="vocab-card"><strong>Bandwidth</strong><p>Maximum data volume per second a link can carry (Mbps / Gbps).</p><div class="v-ex">Crucial for 4K video downloads &amp; large database backups!</div></div>
+          <div class="vocab-card"><strong>Throughput</strong><p>Actual useful work completed per second (e.g., requests/sec or real MB/s after overhead).</p><div class="v-ex">Always lower than theoretical peak bandwidth.</div></div>
+          <div class="vocab-card"><strong>Request waterfall</strong><p>Calling API B only after API A returns, then C after B — multiplying RTT penalty every hop!</p><div class="v-ex">Fix with parallel requests or a single batched endpoint.</div></div>
+          <div class="vocab-card"><strong>Average vs. p99</strong><p><code>p99 = 800 ms</code> means 1 in 100 users waits 800 ms+ — even when the average looks "fine" at 90 ms!</p><div class="v-ex">Tail latency hits your busiest, highest-value shoppers hardest (Phase 8!).</div></div>
+          <div class="vocab-card"><strong>CDN / Edge server</strong><p>Places servers geographically close to users to shrink physical RTT dramatically.</p><div class="v-ex">Drops cross-ocean 180 ms RTT down to ~15 ms local hop (Phase 3!).</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Pipe analogy"><span class="sec-num">3</span>Pipe width is not pipe length</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>High Latency (long skinny delay)</h3>
+            <svg viewBox="0 0 320 74" aria-label="Long pipe high latency">
+              <rect x="12" y="26" width="296" height="22" rx="11" fill="#f6e7e7" stroke="#9c3838" stroke-width="1.5"/>
+              <text x="160" y="40" text-anchor="middle" font-size="8" font-weight="800" fill="#8f2d2d">12,000 km ocean cable (~180 ms RTT!)</text>
+            </svg>
+            <p>Even 100 bytes waits for light to travel thousands of kilometers there and back!</p>
+          </div>
+          <div class="cmp-card"><h3>High Bandwidth (wide fat pipe)</h3>
+            <svg viewBox="0 0 320 74" aria-label="Wide pipe high bandwidth">
+              <rect x="44" y="10" width="232" height="54" rx="12" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.6"/>
+              <text x="160" y="40" text-anchor="middle" font-size="8.4" font-weight="800" fill="#22593a">10 Gbps capacity (many lanes!)</text>
+            </svg>
+            <p>Huge files fly through once flowing — yet the <em>first byte</em> still waits on latency!</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">4</span>Failure lab: 3 speed-diagnosis traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · BUYING MORE BANDWIDTH</span><h4>Upgraded 100 Mbps → 1 Gbps; API still takes 1.2 s!</h4></div>
+            <p>A mobile home screen makes 12 sequential 2 KB calls over 100 ms cellular latency. Upgrading ISP bandwidth changed total time by 0.01%!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>That workload is <strong>latency-bound</strong>, not bandwidth-bound! Batch those 12 calls into 1–2 endpoints or run independent ones in parallel (<code>Promise.all</code> / <code>CompletableFuture</code>).</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · N+1 QUERY WATERFALL</span><h4>Backend runs 101 sequential SQL calls for 1 page!</h4></div>
+            <p>Fetching 100 orders then looping <code>SELECT * FROM items WHERE order_id = ?</code> turns a 1 ms DB hop into 100+ ms waiting!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use a SQL <code>JOIN</code> or <code>WHERE order_id IN (...)</code> batch query so PostgreSQL answers in <strong>1 round-trip</strong> instead of 101!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · TRUSTING AVERAGE LATENCY</span><h4>"Avg is 60 ms!" while checkout p99 is 4.2 seconds</h4></div>
+            <p>100 fast cached homepage hits hide 1 slow checkout query timing out for real paying customers.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always track <strong>p50, p95, and p99</strong> percentiles per endpoint — averages lie!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">5</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Check whether a slow flow is <strong>latency-bound</strong> (too many hops!) or <strong>bandwidth-bound</strong> (huge files!).</li>
+            <li>Batch chatty API/SQL calls and run independent calls in parallel.</li>
+            <li>Use CDNs and regional replicas to physically move data closer to distant users.</li>
+            <li>Enable gzip/Brotli compression for large JSON/JS/CSS responses.</li>
+            <li>Measure <strong>p95 &amp; p99</strong> tail latencies per route, never just global averages!</li>
+            <li>Reuse pooled keep-alive connections so you don't pay extra handshake RTTs.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't upgrade from 100 Mbps to 10 Gbps expecting cross-ocean pings to drop below light speed!</li>
+            <li>Don't write sequential <code>for</code> loops firing 1 HTTP or SQL call per item (N+1!).</li>
+            <li>Don't assume satellite/mobile links have low latency just because download speed looks fast.</li>
+            <li>Don't ship huge uncompressed 10 MB images straight to mobile phones.</li>
+            <li>Don't ignore fast <code>500</code> errors pulling average latency down during outages.</li>
+            <li>Don't forget a single 50 ms microservice hop × 10 serial hops = 500 ms added!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">6</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">7</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>Latency</strong> = travel delay (RTT); <strong>Bandwidth</strong> = volume per second (Mbps/Gbps).</li>
+          <li>Small chatty apps suffer from <strong>latency × number of sequential calls</strong> — batch them!</li>
+          <li>Physics caps cross-ocean RTT — only <strong>caching &amp; CDNs</strong> shrink distance.</li>
+          <li>Track <strong>p95 / p99</strong> latency rather than hiding slow checkouts inside averages!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A mobile screen takes <strong>1,200 ms</strong> to load 8 tiny 3 KB endpoints sequentially over a 140 ms 4G connection. Without buying faster servers, suggest <strong>two fixes</strong> that drop load time below 250 ms!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>1) <strong>Batch into 1 combined endpoint</strong> (or run independent calls in parallel over one HTTP/2 socket!): <code>1 × 140 ms</code> ≈ <strong>145 ms</strong> instead of <code>8 × 140 ms</code> = 1,120 ms! 2) Serve cacheable fragments from a nearby <strong>CDN</strong> (drops RTT from 140 ms → ~20 ms!).</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://hpbn.co/primer-on-latency-and-bandwidth/" target="_blank" rel="noopener noreferrer"><strong>HPBN — Latency &amp; Bandwidth</strong><span>Ilya Grigorik's classic visual breakdown.</span></a>
+          <a class="ref-card" href="https://www.cloudflare.com/learning/performance/glossary/what-is-latency/" target="_blank" rel="noopener noreferrer"><strong>Cloudflare — What is Latency?</strong><span>RTT, fiber speed &amp; edge reduction explained simply.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="0-6-opening-a-website.html">← 0.6 Opening a website</a><a class="btn-solid" href="0-8-apis-json-rest.html">0.8 APIs, JSON &amp; REST →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const rEl = document.getElementById('lbRtt'), bEl = document.getElementById('lbBw'),
+            cEl = document.getElementById('lbCalls'), kEl = document.getElementById('lbKb');
+      function upd() {
+        const rtt = +rEl.value, bw = +bEl.value, calls = +cEl.value, kb = +kEl.value;
+        const latMs = rtt * calls;
+        const bwMs = Math.max(0.1, (kb * 8 / 1000) / bw * 1000);
+        const tot = latMs + bwMs;
+        const lp = Math.round(latMs / tot * 100), bp = 100 - lp;
+        document.getElementById('vRtt').textContent = `${rtt} ms`;
+        document.getElementById('vBw').textContent = `${bw} Mbps`;
+        document.getElementById('vCalls').textContent = `${calls} call${calls > 1 ? 's' : ''}`;
+        document.getElementById('vKb').textContent = `${kb} KB`;
+        document.getElementById('lbTotal').textContent = `${Math.round(tot)} ms`;
+        document.getElementById('lbLatPart').textContent = `${Math.round(latMs)} ms (${lp}%)`;
+        document.getElementById('lbBwPart').textContent = `${bwMs.toFixed(1)} ms (${bp}%)`;
+        document.getElementById('lbNote').textContent = lp >= 80
+          ? `Latency-bound! Batching ${calls} sequential calls into 1 cuts wait from ${Math.round(tot)} ms → ~${Math.round(rtt + bwMs)} ms!`
+          : `Bandwidth-bound! Compressing the ${kb} KB payload or moving it to a CDN shrinks transfer time fast!`;
+      }
+      [rEl, bEl, cEl, kEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Upgrading a home connection from 100 Mbps to 1 Gbps mostly speeds up which task?', o: ['Cross-ocean tiny 1 KB pings', 'Downloading a large 4 GB video file or backup archive!', 'Reducing speed-of-light travel time', 'Fixing unindexed SQL queries'], a: 1, ok: 'Exact! Wider pipe = faster big transfers; it doesn\'t shorten physical distance!', no: 'Bandwidth helps volume per second, not round-trip distance.' },
+        { q: 'A mobile page fires 12 sequential 2 KB API calls over 100 ms RTT. What dominates total load time?', o: ['JSON download bandwidth', 'Latency × 12 sequential round-trips (~1,200 ms)!', 'HTTPS certificate size', 'CPU clock speed'], a: 1, ok: 'Spot on! Batching those 12 calls into 1 saves over 1 full second!', no: 'Chatty sequential waterfalls multiply RTT penalty every hop.' },
+        { q: 'What does `p99 latency = 900 ms` tell you?', o: ['99% of requests take exactly 900 ms', '1 in 100 requests takes 900 ms or longer (even if the average looks fast!)', '99% of requests fail', 'Average latency is 900 ms'], a: 1, ok: 'Yes! Tail percentiles expose real pain hidden inside averages.', no: '`p99` marks the slowest 1% threshold of requests.' },
+        { q: 'What is the N+1 query waterfall bug?', o: ['Adding 1 backup server', 'Fetching N rows then firing N extra sequential DB queries in a loop instead of 1 batched JOIN/IN!', 'Opening 1 extra TCP port', 'Caching 1 key too long'], a: 1, ok: 'Exact! Always fetch related rows in 1–2 batched queries.', no: 'Loops executing 1 SQL/HTTP call per item multiply latency linearly.' },
+        { q: 'Why can\'t engineers reduce direct Mumbai → US East fiber RTT to 10 ms?', o: ['DNS forbids fast fiber', 'Physical speed of light in fiber (~200 km/ms) sets a hard lower bound!', 'TCP disables fast links', 'Java limits sockets to 100 ms'], a: 1, ok: 'Spot on! Move content/servers closer (CDN/replicas) instead of fighting physics!', no: 'Distance ÷ speed of light sets an unbreakable latency floor.' },
+        { q: 'Which combo helps BOTH bandwidth AND latency for global static assets?', o: ['Bigger database CPU', 'Compression (Brotli/gzip) + placing assets on a nearby CDN edge!', 'Disabling keep-alive', 'Longer JSON keys'], a: 1, ok: 'Yes! Smaller bytes + shorter physical distance = instant load!', no: 'Shrink bytes for bandwidth, move closer for latency.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

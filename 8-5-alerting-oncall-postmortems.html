@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 8.5: Alerting, On-Call &amp; Blameless Postmortems | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="85">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>8.5 Alerting &amp; postmortems</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 8: Observability &amp; SRE</a><span>/</span><span>Lesson 8.5</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 8.5 · Phase 8 Observability, Capacity Math &amp; SRE</div>
+          <h1>Alerting, on-call &amp; blameless postmortems</h1>
+          <p class="hero-lead">If your phone buzzes 15 times every night for "CPU &gt; 80%" when users feel zero pain, soon you'll silence alerts completely — and sleep straight through the <em>real</em> checkout outage! Learn <strong>symptom-based alerting</strong>, healthy <strong>on-call runbooks</strong>, and <strong>blameless postmortems</strong> that fix broken systems instead of blaming exhausted humans.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 18 minutes</span>
+            <span class="meta-pill">Builds on 8.3 &amp; 8.4</span>
+            <span class="meta-pill">Google SRE Workbook</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Separate <strong>urgent pages</strong> (real user pain, actionable right now!) from <strong>tickets</strong> (fix during office hours!).</li>
+            <li>Write crisp <strong>runbooks</strong> linking straight from every paging alert!</li>
+            <li>Run a <strong>blameless postmortem</strong> uncovering systemic missing guardrails instead of pointing fingers.</li>
+            <li>Stop alert fatigue by deleting or tuning noisy un-actionable alerts aggressively!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="classifier">
+        <h2 class="sec-h" data-toc="Page vs. ticket vs. drop"><span class="sec-num">1</span>Interactive: should this wake Priya up at 3 AM?</h2>
+        <div id="alClf"></div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Symptom-based alert</strong><p>Alerts on <em>what users actually suffer</em> (checkout 5xx spike, slow p99, queue stuck) — NOT internal causes like CPU %!</p><div class="v-ex">Fewer pages, way higher signal!</div></div>
+          <div class="vocab-card"><strong>Alert fatigue</strong><p>When noisy false alarms desensitize engineers so they dismiss real emergencies reflexively.</p><div class="v-ex">Target ≤2–3 actionable pages per week per rotation!</div></div>
+          <div class="vocab-card"><strong>Runbook</strong><p>Short 1-page action doc linked right inside every alert: impact, dashboard link, top 3 checks, rollback command &amp; escalation!</p><div class="v-ex">Saves sleepy 3 AM engineers precious minutes!</div></div>
+          <div class="vocab-card"><strong>Blameless postmortem</strong><p>Written timeline + root causes + preventive action items assuming humans acted with good intentions — fixing <em>missing guardrails</em>!</p><div class="v-ex">Never write "Priya forgot to run script" — ask why no CI guard prevented it!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Blaming vs. blameless postmortem"><span class="sec-num">3</span>Blaming humans is NOT fixing systems</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>✕ Blaming postmortem (hides bugs!)</h3>
+            <svg viewBox="0 0 320 82" aria-label="Blaming postmortem hides future errors">
+              <rect x="14" y="16" width="292" height="50" rx="7" fill="#f6e5e5" stroke="#9c3838"/>
+              <text x="160" y="37" text-anchor="middle" font-size="7.5" font-weight="800" fill="#8f2d2d">"Root cause: Dev ran wrong SQL flag."</text>
+              <text x="160" y="53" text-anchor="middle" font-size="6.7" fill="#8f2d2d">Fix: "Be more careful next time." → Happens again!</text>
+            </svg>
+          </div>
+          <div class="cmp-card"><h3>✓ Blameless postmortem (prevents repeats!)</h3>
+            <svg viewBox="0 0 320 82" aria-label="Blameless postmortem adds system guardrails">
+              <rect x="14" y="16" width="292" height="50" rx="7" fill="#e6f0ea" stroke="#2b6848"/>
+              <text x="160" y="37" text-anchor="middle" font-size="7.5" font-weight="800" fill="#22593a">"Why could 1 CLI typo wipe prod?"</text>
+              <text x="160" y="53" text-anchor="middle" font-size="6.7" fill="#22593a">Fix: Dry-run CI gate + read-only default + PITR drill!</text>
+            </svg>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Clean incident response flow"><span class="sec-num">4</span>Trace a calm 4-step incident: Mitigate FIRST, debug LATER!</h2>
+        <div id="alPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 alerting &amp; postmortem failures</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · NO RUNBOOK LINK</span><h4>Alert fired "HIGH_ERROR_RATE_SVC_B" with zero links or dashboards!</h4></div>
+            <p>On-call wasted 20 minutes hunting Slack &amp; Git just to figure out which repo owned Service B.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Enforce a rule: <strong>every paging alert MUST link a runbook + RED dashboard + owner team</strong>!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · DEBUGGING BEFORE ROLLING BACK</span><h4>Spend 45 min reading logs while Checkout stays down — a 30s rollback existed!</h4></div>
+            <p>Ego/curiosity delayed user recovery dramatically.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p><strong>Mitigate first, root-cause second!</strong> Roll back or flip the feature flag immediately, restore users, then investigate calmly with preserved logs!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · POSTMORTEM ACTIONS WITH NO OWNER</span><h4>Great doc written — zero action items ever scheduled → exact same outage 2 months later!</h4></div>
+            <p>Follow-ups buried in a Wiki page nobody re-read.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Give every P0/P1 action item a <strong>Jira ticket, named owner, and due date</strong> reviewed weekly!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Page ONLY on <strong>urgent, user-impacting, actionable symptoms</strong>!</li>
+            <li>Attach a <strong>runbook + dashboard link</strong> to every single paging alert.</li>
+            <li><strong>Mitigate first</strong> (rollback / flag off / shed load) before deep root-cause debugging!</li>
+            <li>Write <strong>blameless postmortems</strong> asking "what systemic guard was missing?"</li>
+            <li>Assign owners &amp; due dates to every postmortem prevention ticket.</li>
+            <li>Hold weekly alert-hygiene reviews deleting noisy false alarms!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't page 3 AM on-call for CPU 82% when latency &amp; error rates are totally fine!</li>
+            <li>Don't shame engineers publicly for honest mistakes (they'll stop reporting bugs early!).</li>
+            <li>Don't leave postmortem action items sitting unowned in a forgotten Google Doc.</li>
+            <li>Don't run a 1-person on-call rotation (guaranteed burnout!).</li>
+            <li>Don't skip writing a brief customer-facing status note during major outages.</li>
+            <li>Don't forget to silence/mute duplicate cascading alerts (group by root incident!).</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>Page strictly on <strong>actionable user symptoms</strong> (fast error-budget burn, checkout 5xx) — turn slow causes into office-hours tickets!</li>
+          <li>Every alert carries a <strong>runbook + dashboard link</strong>.</li>
+          <li>During an outage: <strong>Mitigate first (rollback / kill switch), investigate second!</strong></li>
+          <li><strong>Blameless postmortems</strong> uncover missing guardrails — with owned, dated follow-up tickets!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A deploy accidentally changed a config value to <code>timeout=5ms</code>, taking down Checkout for 12 minutes until rolled back. Write <strong>2 blameless postmortem action items</strong> that permanently prevent this class of outage!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>1) <strong>Validation guardrail (CI/config schema):</strong> Reject any timeout config outside safe bounds (e.g., <code>100ms..10s</code>) automatically before deploy! 2) <strong>Automated Canary rollback:</strong> Abort and roll back any release automatically if checkout 5xx exceeds 1% during a 1% traffic canary stage (Lesson 8.6)!</p></details>
+        <div class="code-cmp" style="margin-top:0.9rem;">
+          <div class="code-box good">
+            <div class="code-box-head"><span>1-page Blameless Postmortem template</span><span>postmortem.md</span></div>
+            <pre># INC-142: Checkout 5xx spike (12 min)
+Summary: Config timeout=5ms aborted DB calls.
+Impact: ~1,400 failed orders; 27% error budget burned.
+Timeline (UTC): 02:01 deploy → 02:03 page → 02:13 rollback.
+Action items (owner + due date):
+- [ ] Schema range check in CI (@priya, Jan 3)
+- [ ] Auto-rollback Canary gate (@rohan, Jan 10)</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>1-page Alert Runbook template</span><span>runbook.md</span></div>
+            <pre># Alert: CheckoutFastBurn (5xx &gt; 2% for 5m)
+Owner: #team-checkout | Dashboard: /d/checkout-red
+1. Check latest deploy timestamp (last 30 min).
+2. Mitigate FIRST: kubectl rollout undo deploy/checkout
+   OR flip flag checkout_v2=false.
+3. Confirm 5xx &lt; 0.2% before investigating logs!
+Escalate: @checkout-lead if unrecovered in 10 min.</pre>
+          </div>
+        </div>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://sre.google/workbook/on-call/" target="_blank" rel="noopener noreferrer"><strong>Google SRE Workbook — On-Call &amp; Alerting</strong><span>Preventing alert fatigue &amp; running healthy rotations.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="8-4-slis-slos-error-budgets.html">← 8.4 SLIs, SLOs &amp; error budgets</a><a class="btn-solid" href="8-6-safe-deployments-flags.html">8.6 Safe deployments &amp; flags →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createClassifier('alClf', 'Page, Ticket, or Drop?', ['Page 3 AM', 'Ticket (Day)', 'Drop / Delete'], [
+        { title: 'Checkout 5xx error rate jumped to 12% right after deploy', desc: 'Customers cannot pay right now; rolling back restores revenue immediately.', ans: 'Page 3 AM', why: 'Urgent, user-facing, actionable symptom — page on-call immediately!' },
+        { title: 'CPU hit 81% on Pod #4 while p99 is 40 ms & errors are 0%', desc: 'No user feels any pain; plenty of headroom remains.', ans: 'Drop / Delete', why: 'Classic noisy cause-based alert causing alert fatigue — use dashboard trends, not a page!' },
+        { title: 'Disk forecasted to reach 90% in 18 days', desc: 'Real upcoming risk, zero urgent outage tonight.', ans: 'Ticket (Day)', why: 'Plenty of time to expand disk or clean logs calmly during working hours!' },
+        { title: 'Dead-Letter Queue (DLQ) depth > 0 for payment refunds', desc: 'Real customer refunds failed all retries and await inspection.', ans: 'Page 3 AM', why: 'Stuck customer money needs timely awareness & runbook-guided resolution!' },
+      ]);
+
+      SDEngine.createSeqPlayer('alPlayer', {
+        lanes: [
+          { icon: '🚨', name: 'Alert', sub: 'Burn-rate + link' },
+          { icon: '👩‍💻', name: 'On-Call', sub: 'Priya' },
+          { icon: '🚀', name: 'Rollback / Flag', sub: 'Mitigate 1st!' },
+          { icon: '📝', name: 'Postmortem', sub: 'Blameless!' },
+        ],
+        chapters: [
+          { label: 'Calm 4-step incident flow', steps: [
+            { from: 0, to: 1, pill: 'Page: /checkout 5xx=9% + Runbook', tone: 'bad', states: [['Firing', 'bad'], ['Opens link ✓', 'info'], ['Ready', 'neutral'], ['Later', 'neutral']], title: 'Step 1: High-signal alert lands with runbook', body: 'Priya immediately sees what broke, impact, and the rollback command.', why: 'Zero frantic searching at 3 AM.', wireTitle: 'Page', wire: 'ALERT: CheckoutFastBurn · runbook: /rb/checkout' },
+            { from: 1, to: 2, pill: 'Rollback v4.2 → v4.1 (30s!)', tone: 'ok', states: [['Auto-clears ✓', 'ok'], ['Users saved!', 'ok'], ['v4.1 live ✓', 'ok'], ['Scheduled', 'info']], title: 'Step 2: Mitigate FIRST — restore users in 30 seconds!', body: 'Rolls back the bad release immediately BEFORE diving deep into stack traces.', why: 'Cuts outage duration dramatically.', wireTitle: 'Recovery', wire: '5xx dropped 9% -> 0.05% · TTR: 3 min' },
+            { from: 2, to: 3, pill: 'Write blameless doc + tickets', tone: 'ok', states: [['Resolved ✓', 'ok'], ['Rested', 'ok'], ['Protected', 'ok'], ['2 guards added ✓', 'ok']], title: 'Step 3: Turn incident into permanent system guards', body: 'Team adds config bounds check + automated canary rollback with named owners & dates.', why: 'Every incident makes the whole system stronger!', wireTitle: 'Follow-up', wire: 'JIRA-412: timeout schema check · JIRA-413: canary gate' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Which alert should actually **page** the on-call engineer at 3 AM?', o: ['CPU hit 82% with 0 errors', 'Checkout 5xx jumped to 10% (fast error-budget burn!)', 'Disk will fill in 22 days', '1 minor warning log'], a: 1, ok: 'Exact! Urgent, user-facing, actionable symptom.', no: 'Only interrupt sleep for real user impact requiring immediate action.' },
+        { q: 'During a live Checkout outage caused by deploy `v4.2`, what should on-call do FIRST?', o: ['Read code for 45 min to prove root cause', 'Mitigate first: roll back `v4.2` (or flip feature flag off!) to restore users immediately, then debug calmly!', 'Write the postmortem during outage', 'Restart PostgreSQL'], a: 1, ok: 'Spot on! Shorten customer pain first; root-cause calmly afterward.', no: 'Keep mitigation separated from deep investigation.' },
+        { q: 'What defines a **blameless postmortem**?', o: ['Nobody talks about the outage', 'Focuses on missing system guardrails/processes assuming people acted in good faith — instead of blaming individuals!', 'Deletes logs afterward', 'Only managers attend'], a: 1, ok: 'Yes! Blame causes engineers to hide mistakes; blameless learning prevents repeats.', no: 'Fix the system that allowed a single human slip to break production.' },
+        { q: 'What makes a paging alert "actionable"?', o: ['Sending 20 duplicate pings', 'Linking directly to a clear runbook, dashboard, and concrete mitigation steps!', 'Using all-caps subject lines', 'Hiding team ownership'], a: 1, ok: 'Exact! Every page should tell a sleepy engineer what to inspect and do next.', no: 'Runbooks cut mean time to recovery (MTTR) dramatically.' },
+        { q: 'What happens if postmortem action items have NO named owner or due date?', o: ['They auto-complete', 'They stay buried in a forgotten wiki doc and the exact same outage happens again!', 'CI fixes them', 'Error budget doubles'], a: 1, ok: 'Spot on! Track prevention tickets with owners and weekly review.', no: 'Unowned action items rarely get prioritized.' },
+        { q: 'Why delete or tune noisy false-positive alerts aggressively?', o: ['To stop **alert fatigue**, ensuring real emergencies still get immediate attention!', 'To save 1 KB RAM', 'Alerts expire legally', 'To hide SLAs'], a: 0, ok: 'Yes! High-signal alerts save both uptime and engineer burnout.', no: 'If everything pages, nothing feels urgent!' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

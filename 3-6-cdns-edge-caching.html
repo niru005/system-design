@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 3.6: CDNs &amp; Edge Caching | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="36">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>3.6 CDNs &amp; edge caching</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 3: Horizontal Scaling</a><span>/</span><span>Lesson 3.6</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 3.6 · Phase 3 Horizontal Scaling &amp; Cache</div>
+          <h1>CDNs &amp; edge caching</h1>
+          <p class="hero-lead">Why haul a 2 MB logo all the way from Virginia to a phone in Bengaluru? A <strong>Content Delivery Network (CDN)</strong> caches public static assets in 300+ cities worldwide — slashing latency by <strong>10×</strong>, absorbing DDoS floods, and cutting expensive origin bandwidth bills!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 22 minutes</span>
+            <span class="meta-pill">Builds on 0.7 &amp; 3.4</span>
+            <span class="meta-pill">Cloudflare CDN &amp; RFC 9111</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Compare <strong>CDN OFF vs. CDN ON</strong> honestly (origin bandwidth, RTT &amp; egress cost!).</li>
+            <li>Ship instant zero-stale updates using <strong>content-hashed filenames</strong> (<code>app.a8f2c1.js</code>).</li>
+            <li>Stop catastrophic CDN leaks using <strong><code>Cache-Control: private, no-store</code></strong>.</li>
+            <li>Lock down origin servers so attackers cannot bypass the CDN shield!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="calc">
+        <h2 class="sec-h" data-toc="CDN OFF vs. ON simulator"><span class="sec-num">1</span>Interactive: watch CDN ON vs. OFF change latency &amp; egress!</h2>
+        <div class="calc-card" aria-label="CDN traffic and cost simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="cdnOn">CDN status</label><span id="vCdnOn">CDN ON (Edge)</span></div>
+              <select id="cdnOn">
+                <option value="0">CDN OFF (every user fetches origin!)</option>
+                <option value="1" selected>CDN ON (served from nearby city edge!)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="cdnHit">Edge cache hit ratio</label><span id="vCdnHit">95%</span></div>
+              <input type="range" id="cdnHit" min="50" max="99" step="1" value="95">
+            </div>
+            <div><div class="calc-row-top"><label for="cdnTb">Monthly static downloads (TB)</label><span id="vCdnTb">10 TB/mo</span></div>
+              <input type="range" id="cdnTb" min="1" max="100" step="1" value="10">
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="cdnLat">18 ms</div><div class="calc-big-lbl">estimated RTT for distant global visitors</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="cdnOrig">0.5 TB/mo</strong><span>data pulled from origin server!</span></div>
+              <div class="calc-sub"><strong id="cdnCost">Lower (~86% off)</strong><span>origin egress burden</span></div>
+            </div>
+            <div class="calc-note" id="cdnNote">95% of requests finish at a local edge PoP (~18 ms) — origin barely handles 0.5 TB/mo instead of 10 TB/mo!</div>
+            <p class="calc-disclaimer">Simplified estimate (180 ms origin RTT vs. 18 ms edge RTT). With CDN OFF, 100% hits origin directly at full egress cost!</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Edge PoP</strong><p>A CDN mini-datacenter placed in a major city right near users (Mumbai, London, Tokyo).</p><div class="v-ex">Shrinks cross-ocean 180 ms RTT down to ~18 ms!</div></div>
+          <div class="vocab-card"><strong>Pull CDN</strong><p>Edge fetches missing assets lazily from your origin/S3 once, then caches for everyone nearby.</p><div class="v-ex">Cloudflare, CloudFront, Fastly.</div></div>
+          <div class="vocab-card"><strong>Cache busting</strong><p>Putting a content hash in asset filenames so every new deploy gets a brand-new URL automatically!</p><div class="v-ex"><code>app.a8f2c1.js</code> cached safely for 1 full year!</div></div>
+          <div class="vocab-card"><strong><code>Cache-Control: private</code></strong><p>Explicitly forbids shared CDNs/proxies from caching personalized user data.</p><div class="v-ex">Always pair with <code>no-store</code> on sensitive endpoints!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="CDN OFF vs. CDN ON"><span class="sec-num">3</span>Direct origin fetch is not edge caching</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>CDN OFF (180 ms · FULL egress!)</h3>
+            <svg viewBox="0 0 320 84" aria-label="Direct origin fetch">
+              <rect x="10" y="24" width="66" height="36" rx="6" fill="#f6e7e7" stroke="#9c3838" stroke-width="1.5"/><text x="43" y="45" text-anchor="middle" font-size="7.6" font-weight="800" fill="#8f2d2d">Bengaluru</text>
+              <line x1="76" y1="42" x2="232" y2="42" stroke="#9c3838" stroke-width="2" stroke-dasharray="4 3"/>
+              <text x="154" y="34" text-anchor="middle" font-size="7" font-weight="700" fill="#9c3838">12,000 km · 180 ms!</text>
+              <rect x="232" y="22" width="78" height="40" rx="7" fill="#f6e7e7" stroke="#9c3838" stroke-width="1.5"/><text x="271" y="40" text-anchor="middle" font-size="8" font-weight="800" fill="#1c2128">Origin S3</text><text x="271" y="53" text-anchor="middle" font-size="6.6" fill="#8f2d2d">100% load</text>
+            </svg>
+            <p>Every visitor crosses oceans to the exact same origin — highest latency, highest egress cost, zero DDoS shield.</p>
+          </div>
+          <div class="cmp-card"><h3>CDN ON (18 ms · edge hit!)</h3>
+            <svg viewBox="0 0 320 84" aria-label="CDN edge PoP caching">
+              <rect x="10" y="24" width="66" height="36" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="43" y="45" text-anchor="middle" font-size="7.6" font-weight="800" fill="#22593a">Bengaluru</text>
+              <line x1="76" y1="42" x2="122" y2="42" stroke="#2b6848" stroke-width="2"/>
+              <rect x="122" y="20" width="84" height="44" rx="7" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.6"/><text x="164" y="39" text-anchor="middle" font-size="7.8" font-weight="800" fill="#1c2128">Mumbai PoP</text><text x="164" y="52" text-anchor="middle" font-size="6.6" fill="#22593a">HIT! 18 ms ✓</text>
+              <line x1="206" y1="42" x2="236" y2="42" stroke="#626872" stroke-width="1.2" stroke-dasharray="3 2"/>
+              <rect x="236" y="24" width="74" height="36" rx="6" fill="#faf9f5" stroke="#c8c2b4" stroke-width="1.3"/><text x="273" y="45" text-anchor="middle" font-size="7.6" font-weight="700" fill="#626872">Origin (5%)</text>
+            </svg>
+            <p>95% served locally from Mumbai in ~18 ms! Origin pulls only misses and stays shielded from floods.</p>
+          </div>
+        </div>
+        <div class="code-cmp">
+          <div class="code-box good">
+            <div class="code-box-head"><span>Hashed static bundle (1 year safe!)</span><span>app.a8f2c1.js</span></div>
+            <pre>Cache-Control: public, max-age=31536000, immutable
+// New deploy writes app.d41b9e.js — instant update!</pre>
+          </div>
+          <div class="code-box bad">
+            <div class="code-box-head"><span>Personalized user endpoint (NEVER cache publicly!)</span><span>GET /api/me</span></div>
+            <pre>Cache-Control: private, no-store
+// Stops User A's profile ever leaking to User B!</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch CDN edge pull & hit"><span class="sec-num">4</span>Watch Visitor #1 fill the edge PoP &amp; Visitor #2 fly!</h2>
+        <div id="cdnPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 scary CDN mistakes</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">CRITICAL · DATA LEAK</span><h4>CDN caches User A's <code>/api/profile</code> and serves it to User B!</h4></div>
+            <p>Overly broad edge rule cached <code>GET /api/*</code> — leaking private emails &amp; invoices across strangers!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always return <strong><code>Cache-Control: private, no-store</code></strong> on authenticated endpoints! Cache only public shared assets on CDN.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · STALE JS AFTER DEPLOY</span><h4>Users run yesterday's broken <code>app.js</code> for 30 days!</h4></div>
+            <p>Unhashed <code>/app.js</code> carried a 30-day TTL — browsers refused to download the bugfix.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use content-hashed filenames (<code>app.a8f2c1.js</code>) + <code>immutable</code> 1-year TTL, while keeping <code>index.html</code> short/<code>no-cache</code>!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · ORIGIN BYPASS</span><h4>Attacker discovers raw origin IP and hits it directly!</h4></div>
+            <p>Origin accepted public HTTPS from everywhere — bypassing CDN DDoS/WAF shields entirely.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Firewall origin to accept traffic <strong>strictly from CDN IP ranges / private link</strong>!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Serve images, videos, CSS, JS, and public HTML through a <strong>CDN</strong>.</li>
+            <li>Use hashed filenames (<code>app.a8f2c1.js</code>) + <code>immutable</code> 1-year caching!</li>
+            <li>Set <code>Cache-Control: private, no-store</code> on personalized or authenticated endpoints.</li>
+            <li>Keep <code>index.html</code> uncached/short TTL so new hashed bundles appear right away.</li>
+            <li>Restrict origin firewall strictly to CDN IP ranges!</li>
+            <li>Serve public assets from cookieless subdomains to maximize edge hit ratio!</li>
+            <li>Use targeted purge APIs for rare emergency content takedowns.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't ever let shared CDNs cache private user profiles, carts, or auth tokens!</li>
+            <li>Don't cache mutable unhashed <code>/app.js</code> for months expecting instant deploys.</li>
+            <li>Don't report CDN savings when CDN is turned OFF!</li>
+            <li>Don't leave raw origin IPs exposed directly to attackers bypassing DDoS shields.</li>
+            <li>Don't forget CORS headers when serving fonts/scripts from a separate CDN domain.</li>
+            <li>Don't send user session cookies on static asset requests if avoidable.</li>
+            <li>Don't nuke/purge the <em>entire</em> CDN cache on one tiny edit (causes origin stampede!).</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>A <strong>CDN</strong> caches public assets near users — slashing RTT ~10× and origin egress bills!</li>
+          <li><strong>Hashed filenames</strong> + uncached <code>index.html</code> give both instant deploys and 1-year hit rates.</li>
+          <li>Always mark private data <strong><code>private, no-store</code></strong> so CDNs never leak across users!</li>
+          <li>Lock down origin IPs so traffic cannot bypass CDN/WAF protection.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Your team deploys a CSS fix, yet customers still see broken buttons for 2 days. Explain why — and write the exact filename + header pair for BOTH <code>index.html</code> and the CSS bundle!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>The old unhashed <code>style.css</code> sat cached at CDN/browser! Fix: emit <strong><code>style.91ab2c.css</code></strong> with <code>Cache-Control: public, max-age=31536000, immutable</code>, and serve <strong><code>index.html</code></strong> with <code>Cache-Control: no-cache</code> so browsers immediately grab the new hash!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://www.cloudflare.com/learning/cdn/what-is-a-cdn/" target="_blank" rel="noopener noreferrer"><strong>Cloudflare — What is a CDN?</strong><span>Edge PoPs, pull caching &amp; DDoS offloading.</span></a>
+          <a class="ref-card" href="https://www.rfc-editor.org/info/rfc9111" target="_blank" rel="noopener noreferrer"><strong>RFC 9111 — HTTP Caching</strong><span>Official <code>private</code>, <code>no-store</code>, <code>immutable</code> &amp; <code>max-age</code> rules.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="3-5-cache-eviction-stampedes.html">← 3.5 Eviction &amp; stampedes</a><a class="btn-solid" href="3-7-rate-limiting.html">3.7 Rate limiting &amp; throttling →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const onEl = document.getElementById('cdnOn'), hEl = document.getElementById('cdnHit'), tbEl = document.getElementById('cdnTb');
+      function upd() {
+        const on = onEl.value === '1', hit = on ? +hEl.value : 0, tb = +tbEl.value;
+        hEl.disabled = !on;
+        const origTb = tb * (1 - hit / 100);
+        document.getElementById('vCdnOn').textContent = on ? 'CDN ON (Edge)' : 'CDN OFF (Origin only)';
+        document.getElementById('vCdnHit').textContent = on ? `${hit}%` : '0% (OFF)';
+        document.getElementById('vCdnTb').textContent = `${tb} TB/mo`;
+        document.getElementById('cdnLat').textContent = on ? `${Math.round(hit / 100 * 18 + (1 - hit / 100) * 180)} ms` : '180 ms';
+        document.getElementById('cdnOrig').textContent = `${origTb.toFixed(1)} TB/mo`;
+        document.getElementById('cdnCost').textContent = on ? `Lower (~${Math.round(hit * 0.9)}% saved)` : 'FULL egress cost!';
+        document.getElementById('cdnNote').textContent = on
+          ? `Edge PoPs serve ${hit}% locally (~18 ms)! Origin handles only ${origTb.toFixed(1)} TB/mo instead of ${tb} TB/mo.`
+          : `CDN is OFF — 100% of ${tb} TB/mo travels all the way from your origin server at 180 ms RTT & full egress cost!`;
+      }
+      [onEl, hEl, tbEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createSeqPlayer('cdnPlayer', {
+        lanes: [
+          { icon: '📱', name: 'Visitor #1', sub: 'Bengaluru (cold)' },
+          { icon: '📱', name: 'Visitor #2', sub: 'Bengaluru (warm)' },
+          { icon: '🌍', name: 'Mumbai PoP', sub: 'CDN Edge (18 ms)' },
+          { icon: '🗄', name: 'Origin S3', sub: 'Virginia (180 ms)' },
+        ],
+        chapters: [
+          { label: 'Cold MISS → Warm Edge HIT!', steps: [
+            { from: 0, to: 2, pill: 'GET app.a8f2c1.js', states: [['Loading', 'info'], ['Idle', 'neutral'], ['Edge MISS', 'warn'], ['Ready', 'ok']], title: 'Visitor #1 misses empty Mumbai PoP', body: 'First user in that city triggers a lazy pull from Origin S3.', why: 'Only 1 visitor pays the ocean trip!', wireTitle: 'CDN header', wire: 'cf-cache-status: MISS' },
+            { from: 2, to: 3, pill: 'Pull once (180 ms)', states: [['Waiting', 'warn'], ['Idle', 'neutral'], ['Caching 1 yr!', 'info'], ['Sending file', 'ok']], title: 'Edge PoP fetches & caches for 1 year', body: 'Because filename contains a hash, edge caches safely with `immutable`!', why: 'Origin is spared for all future visitors in India!', wireTitle: 'Origin reply', wire: 'Cache-Control: public, max-age=31536000, immutable' },
+            { from: 1, to: 2, pill: 'GET app.a8f2c1.js (HIT!)', tone: 'ok', states: [['Done ✓', 'ok'], ['Loaded 18 ms! ✓', 'ok'], ['Edge HIT! ✓', 'ok'], ['0 work! ✓', 'ok']], title: 'Visitor #2 flies in 18 ms!', body: 'Origin S3 wasn\'t even woken up — 10× faster and zero origin egress!', why: 'Scales static assets globally effortlessly.', wireTitle: 'CDN header', wire: 'cf-cache-status: HIT (18 ms ✓)' },
+          ]},
+        ]
+      });
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'With the CDN turned OFF, where do static asset requests go?', o: ['Nearby CDN edge PoP anyway', '100% straight to the origin server at full latency and full egress cost!', 'DNS resolver', 'Redis automatically'], a: 1, ok: 'Exact! CDN OFF means zero edge offload and zero latency savings.', no: 'Only an active CDN serves from nearby PoPs.' },
+        { q: 'What header MUST be sent on `/api/my-account` to prevent a CDN leaking User A\'s profile to User B?', o: ['`Cache-Control: public, max-age=86400`', '`Cache-Control: private, no-store`', '`Content-Encoding: gzip`', '`Connection: keep-alive`'], a: 1, ok: 'Spot on! Never allow shared proxies/CDNs to cache private user data!', no: 'Always mark personalized endpoints `private, no-store`.' },
+        { q: 'How do modern web apps safely cache JS/CSS for 1 full year yet deploy instant updates?', o: ['Disable browser caching', 'Content-hashed filenames (`app.a8f2c1.js`) + short/no-cache `index.html`!', 'Ask users to press Ctrl+F5', 'Rename the domain'], a: 1, ok: 'Yes! New code generates a brand-new URL hash automatically.', no: 'Hashed filenames give instant cache-busting!' },
+        { q: 'Why restrict your origin firewall to accept HTTPS only from your CDN\'s IP ranges?', o: ['CDNs refuse HTTP/2 otherwise', 'Prevents attackers from bypassing CDN DDoS & WAF protection straight against your origin!', 'Reduces JSON size', 'Saves TLS cert cost'], a: 1, ok: 'Exact! Blocks direct-to-origin bypass attacks.', no: 'Force all public traffic through the edge shield.' },
+        { q: 'Why avoid purging the ENTIRE CDN cache whenever 1 single article changes?', o: ['Purging deletes S3 too', 'Flushing everything at once triggers a giant origin miss stampede!', 'Browsers reject purges', 'DNS expires'], a: 1, ok: 'Spot on! Use targeted single-URL purges to keep the other 99.9% warm.', no: 'Targeted purges protect origin from cold-cache floods.' },
+        { q: 'Which asset type belongs on a public CDN?', o: ['`POST /api/transfer-money`', 'Public images, videos, hashed JS/CSS & static marketing HTML!', 'Private user inbox JSON', 'Database WAL logs'], a: 1, ok: 'Yes! CDNs shine for public, cacheable, read-heavy assets.', no: 'Never cache private or mutating API responses publicly.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

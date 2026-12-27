@@ -1,0 +1,688 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 2.4: The 5 SOLID Principles (All 5 in Java) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="24">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>2.4 The 5 SOLID principles</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar" aria-label="Course navigation"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 2: LLD (Java)</a><span>/</span><span>Lesson 2.4</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 2.4 · Phase 2 LLD Foundations (Java)</div>
+          <h1>The 5 SOLID principles, step by step</h1>
+          <p class="hero-lead">SOLID sounds like heavy academic theory, yet it is really <strong>five calm everyday habits</strong> that stop Java classes from turning into fragile 2,400-line monsters. Follow one grocery-delivery backend as each principle fixes a real, painful bug — and learn when <em>not</em> to use them.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 30 minutes</span>
+            <span class="meta-pill">Builds on 2.2 OOP &amp; 2.3 UML</span>
+            <span class="meta-pill">Java 21 · Before &amp; After code</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Explain all five letters (<strong>S · O · L · I · D</strong>) in plain English using a real team example.</li>
+            <li>Read messy Java code and refactor it safely with <strong>Before → After</strong> patterns for every principle.</li>
+            <li>Spot subtle traps like Liskov violations, fat interfaces, and field-injection coupling.</li>
+            <li>Use <strong>Dependency Inversion (DIP)</strong> to run checkout unit tests in milliseconds with zero network calls.</li>
+            <li>Judge when <em>not</em> to add extra interfaces or abstractions (avoiding over-engineering!).</li>
+          </ul>
+        </div>
+      </header>
+
+      <!-- SECTION 1: WHY SOLID EXISTS + DARK CALCULATOR -->
+      <section class="sec" id="why">
+        <h2 class="sec-h" data-toc="Why SOLID exists"><span class="sec-num">1</span>Why SOLID exists</h2>
+        <p>When <strong>Priya</strong> launches her grocery-delivery app, putting order validation, GST tax, discount coupons, Stripe charging, PDF receipts, and PostgreSQL inserts inside one <code>OrderProcessor.java</code> file feels super fast. Everything is in one place, and there are only two developers.</p>
+        <p>Six months later, the team has grown to eight engineers. Finance tweaks the GST formula every quarter. Marketing adds a new coupon every festival. Ops wants to switch from Stripe to Razorpay. Because all five jobs live inside the <strong>exact same class</strong>, every small change risks breaking checkout, causes painful Git merge conflicts, and forces engineers to re-test everything from scratch.</p>
+        <p>Use the sliders below to see how fast maintenance work multiplies when unrelated jobs share one crowded file:</p>
+
+        <div class="calc-card" aria-label="Change blast-radius simulator">
+          <div class="calc-left">
+            <div>
+              <div class="calc-row-top"><label for="slJobs">Unrelated jobs packed in 1 class</label><span id="vJobs">5 jobs</span></div>
+              <input type="range" id="slJobs" min="1" max="8" step="1" value="5">
+            </div>
+            <div>
+              <div class="calc-row-top"><label for="slDevs">Engineers editing that file</label><span id="vDevs">6 devs</span></div>
+              <input type="range" id="slDevs" min="1" max="15" step="1" value="6">
+            </div>
+            <div>
+              <div class="calc-row-top"><label for="slChg">Changes per job per month</label><span id="vChg">4 edits</span></div>
+              <input type="range" id="slChg" min="1" max="10" step="1" value="4">
+            </div>
+            <div>
+              <div class="calc-row-top"><label for="slMin">Re-test &amp; review overhead / edit</label><span id="vMin">35 min</span></div>
+              <input type="range" id="slMin" min="10" max="90" step="5" value="35">
+            </div>
+          </div>
+          <div class="calc-right">
+            <div>
+              <div class="calc-big" id="cEdits">240</div>
+              <div class="calc-big-lbl">risky touches to that single file per year</div>
+            </div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="cHours">140 hrs</strong><span>re-testing unrelated code / yr</span></div>
+              <div class="calc-sub"><strong id="cPairs">15 pairs</strong><span>potential dev collision pairs</span></div>
+            </div>
+            <div class="calc-note" id="cNote">Because 5 jobs share 1 class, a 10-line coupon tweak forces engineers to carefully re-check tax, payments, and receipts too.</div>
+            <p class="calc-disclaimer">These are illustrative assumptions to show how coupling grows — not industry statistics. Collision pairs use n×(n−1)/2.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 2: WORDS YOU'LL NEED -->
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <p>Before diving into the five principles, here are the six plain-English terms that keep coming up whenever engineers talk about clean Java design. Skim them once; you can always scroll back.</p>
+        <div class="vocab-grid">
+          <div class="vocab-card">
+            <strong>Cohesion</strong>
+            <p>How closely the code inside one class belongs together around a single job.</p>
+            <div class="v-ex">High cohesion: <code>TaxCalculator</code> only computes tax. Low cohesion: it also sends SMS messages.</div>
+          </div>
+          <div class="vocab-card">
+            <strong>Coupling</strong>
+            <p>How tightly one class depends on the internal details of another class.</p>
+            <div class="v-ex">Tight coupling means renaming one method in <code>StripeClient</code> breaks 14 other files.</div>
+          </div>
+          <div class="vocab-card">
+            <strong>Contract</strong>
+            <p>The promise a class or interface makes to callers: what inputs it accepts, what it returns, and what errors it may throw.</p>
+            <div class="v-ex">If <code>List.add()</code> promises to append items, silently refusing violates the contract.</div>
+          </div>
+          <div class="vocab-card">
+            <strong>Reason to change</strong>
+            <p>A specific person, team, or business rule whose edits force you to open a file.</p>
+            <div class="v-ex">Finance owns tax rules; Marketing owns coupons; Ops owns database migrations.</div>
+          </div>
+          <div class="vocab-card">
+            <strong>Dependency Injection (DI)</strong>
+            <p>Handing a class the helpers it needs (usually through its constructor) instead of letting it run <code>new</code> inside.</p>
+            <div class="v-ex"><code>new CheckoutService(paymentGw)</code> — works in plain Java without Spring!</div>
+          </div>
+          <div class="vocab-card">
+            <strong>Test double / Fake</strong>
+            <p>A tiny stand-in implementation used in unit tests so tests never call real banks, SMTP servers, or PostgreSQL.</p>
+            <div class="v-ex"><code>FakePaymentGateway</code> always returns <code>PAID</code> in 0.1 ms with zero internet needed.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 3: INTERACTIVE RING EXPLORER -->
+      <section class="sec" id="overview">
+        <h2 class="sec-h" data-toc="The 5 principles up close"><span class="sec-num">3</span>Each principle up close</h2>
+        <p><strong>SOLID</strong> is an acronym popularized by Robert C. Martin combining five object-oriented design principles. Notice they are not unrelated rules — each one protects a specific pressure point as software changes over time. Select any circle on the ring or a tab below to inspect it.</p>
+        <div id="solidExplorer"></div>
+      </section>
+
+      <!-- SECTION 4: ALL 5 IN REAL JAVA (BEFORE -> AFTER) -->
+      <section class="sec" id="java-walkthrough">
+        <h2 class="sec-h" data-toc="All 5 in real Java"><span class="sec-num">4</span>All 5 principles in real Java (Before vs. After)</h2>
+        <p>Short slogans are easy to memorize and easy to forget. Let's walk through <strong>every single letter</strong> on Priya's grocery-delivery backend, comparing the tempting shortcut (red) with the clean Java refactor (green).</p>
+
+        <!-- S: SRP -->
+        <div class="prin-card" id="srp">
+          <div class="prin-head">
+            <span class="prin-badge" style="background:#245d6d;">S</span>
+            <div><h3>Single Responsibility Principle (SRP)</h3><span>"A class should have one, and only one, reason to change."</span></div>
+          </div>
+          <p><strong>Important nuance beginners miss:</strong> SRP does <em>not</em> mean "every class has only one method"! It means grouping code that changes for the <strong>same stakeholder or business rule</strong>. Tax calculation changes when Finance updates GST; email formatting changes when Marketing updates branding — so those two belong in separate classes even if they run during the same checkout.</p>
+          <div class="code-cmp">
+            <div class="code-box bad">
+              <div class="code-box-head"><span>✕ Before — 4 stakeholders in 1 class</span><span>OrderProcessor.java</span></div>
+              <pre>public class OrderProcessor {
+  public void checkout(Order order) {
+    // 1. Finance rule (GST tax)
+    long tax = Math.round(order.subtotal() * 0.18);
+    // 2. Database persistence (Ops/DBA)
+    jdbc.update("INSERT INTO orders ...", order.id(), tax);
+    // 3. PDF receipt layout (Legal)
+    byte[] pdf = buildPdfInvoice(order, tax);
+    // 4. Email delivery (Marketing/Vendor)
+    smtpClient.send(order.email(), "Receipt", pdf);
+  }
+}</pre>
+              <div class="code-box-note">Tweaking the PDF logo risks accidentally breaking SQL inserts or tax math — and you cannot test tax without SMTP + JDBC!</div>
+            </div>
+            <div class="code-box good">
+              <div class="code-box-head"><span>✓ After — Focused collaborators</span><span>Clean separation</span></div>
+              <pre>public class CheckoutCoordinator {
+  private final TaxCalculator tax;
+  private final OrderRepository repo;
+  private final ReceiptMailer mailer;
+
+  public void checkout(Order order) {
+    long taxPaise = tax.calculateGst(order.subtotal());
+    repo.save(order.withTax(taxPaise));
+    mailer.sendReceipt(order, taxPaise);
+  }
+}
+// Each helper changes for ONE reason &amp; tests alone!</pre>
+              <div class="code-box-note">Now <code>TaxCalculator</code> can be unit-tested in 2 ms with zero database, and Marketing edits email templates without touching orders.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- O: OCP -->
+        <div class="prin-card" id="ocp">
+          <div class="prin-head">
+            <span class="prin-badge" style="background:#2b6848;">O</span>
+            <div><h3>Open / Closed Principle (OCP)</h3><span>"Open for extension, closed for modification."</span></div>
+          </div>
+          <p>When a business rule keeps getting new variants — coupons, shipping tiers, export formats — a giant <code>if/else</code> chain forces you to reopen and edit already-tested code every single time. OCP lets you <strong>add a new class</strong> implementing an interface instead of risking regressions in the old branches.</p>
+          <div class="code-cmp">
+            <div class="code-box bad">
+              <div class="code-box-head"><span>✕ Before — Edit working code every promo</span><span>DiscountCalc.java</span></div>
+              <pre>public long apply(String type, long subtotal) {
+  if (type.equals("FLAT_100")) {
+    return Math.max(0, subtotal - 10_000);
+  } else if (type.equals("VIP_10")) {
+    return subtotal - (subtotal * 10 / 100);
+  } else if (type.equals("DIWALI_15")) {
+    // Keep editing THIS proven method forever!
+    return subtotal - (subtotal * 15 / 100);
+  }
+  return subtotal;
+}</pre>
+              <div class="code-box-note">Every new campaign edits live checkout code. One misplaced parenthesis breaks <code>VIP_10</code> during peak sale!</div>
+            </div>
+            <div class="code-box good">
+              <div class="code-box-head"><span>✓ After — Plug in new policies cleanly</span><span>DiscountPolicy.java</span></div>
+              <pre>@FunctionalInterface
+public interface DiscountPolicy {
+  long apply(long subtotalPaise);
+}
+
+public class DiscountService {
+  private final Map&lt;String, DiscountPolicy&gt; rules;
+
+  public DiscountService(Map&lt;String, DiscountPolicy&gt; r) {
+    this.rules = Map.copyOf(r);
+  }
+  public long apply(String code, long sub) {
+    return rules.getOrDefault(code, s -&gt; s).apply(sub);
+  }
+}</pre>
+              <div class="code-box-note">Adding <code>HOLI_20</code> adds one new policy entry — <code>DiscountService</code> stays untouched and already tested!</div>
+            </div>
+          </div>
+          <div class="callout amber"><strong class="cl">Pragmatic check · Don't over-abstract Day 1</strong>If you only have <em>one</em> discount rule that rarely changes, a simple <code>if</code> is cleaner! Apply OCP along axes that have <strong>already changed twice</strong> (the "Rule of Three").</div>
+        </div>
+
+        <!-- L: LSP -->
+        <div class="prin-card" id="lsp">
+          <div class="prin-head">
+            <span class="prin-badge" style="background:#a87122;">L</span>
+            <div><h3>Liskov Substitution Principle (LSP)</h3><span>"Subtypes must be safe drop-in replacements for their base type."</span></div>
+          </div>
+          <p>In math, a Square is a Rectangle. In Java, if <code>Rectangle</code> promises that <code>setWidth(5)</code> leaves <code>height</code> unchanged, a <code>Square</code> subclass that secretly overwrites <code>height</code> breaks callers expecting a Rectangle! The exact same bug happens constantly in backend code with <strong>read-only subclasses</strong>.</p>
+          <div class="code-cmp">
+            <div class="code-box bad">
+              <div class="code-box-head"><span>✕ Before — Surprise crash at runtime</span><span>ReadOnlyCache.java</span></div>
+              <pre>public interface KeyValueStore {
+  String get(String k);
+  void put(String k, String v);
+}
+
+public class ReadOnlySnapshot implements KeyValueStore {
+  public String get(String k) { return data.get(k); }
+  public void put(String k, String v) {
+    throw new UnsupportedOperationException("read only!");
+  }
+}
+// Caller expecting KeyValueStore crashes at runtime!</pre>
+              <div class="code-box-note">The compiler says "OK!", yet any method calling <code>store.put(...)</code> explodes in production when handed a snapshot.</div>
+            </div>
+            <div class="code-box good">
+              <div class="code-box-head"><span>✓ After — Honest split contracts</span><span>Readable / Writable</span></div>
+              <pre>public interface ReadableStore {
+  String get(String key);
+}
+
+public interface WritableStore extends ReadableStore {
+  void put(String key, String value);
+}
+
+public class ReadOnlySnapshot implements ReadableStore {
+  public String get(String key) { return data.get(key); }
+}
+// Compiler guarantees nobody calls put() on a snapshot!</pre>
+              <div class="code-box-note">Every subtype fully honors every promise of its interface — turning runtime surprises into compile-time safety!</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- I: ISP -->
+        <div class="prin-card" id="isp">
+          <div class="prin-head">
+            <span class="prin-badge" style="background:#464878;">I</span>
+            <div><h3>Interface Segregation Principle (ISP)</h3><span>"Clients should not be forced to depend on methods they don't use."</span></div>
+          </div>
+          <p>ISP works hand-in-hand with LSP. When you design one giant "all-in-one" interface, simpler classes are forced to stub out meaningless methods (empty bodies, returning <code>null</code>, or throwing exceptions). Splitting fat interfaces into small, role-focused capabilities keeps every implementation honest.</p>
+          <div class="code-cmp">
+            <div class="code-box bad">
+              <div class="code-box-head"><span>✕ Before — Giant "kitchen-sink" interface</span><span>DeliveryVehicle.java</span></div>
+              <pre>public interface DeliveryVehicle {
+  void driveTo(String address);
+  void refuelPetrol(int liters);
+  void chargeBattery(int kWh);
+}
+
+public class Bicycle implements DeliveryVehicle {
+  public void driveTo(String a) { /* ok */ }
+  public void refuelPetrol(int l) { /* dummy! */ }
+  public void chargeBattery(int k) { /* dummy! */ }
+}</pre>
+              <div class="code-box-note">Every bicycle, scooter, and EV inherits awkward methods that make zero sense for it — forcing callers to guess what actually works.</div>
+            </div>
+            <div class="code-box good">
+              <div class="code-box-head"><span>✓ After — Small capability interfaces</span><span>Role-specific</span></div>
+              <pre>public interface Deliverable { void driveTo(String addr); }
+public interface Fuelable    { void refuelPetrol(int l); }
+public interface Chargeable  { void chargeBattery(int k); }
+
+public class Bicycle implements Deliverable {
+  public void driveTo(String addr) { /* pedals cleanly */ }
+}
+public class ElectricScooter
+    implements Deliverable, Chargeable { /* exact fit! */ }</pre>
+              <div class="code-box-note">Each class implements <em>only</em> what it truly supports — zero empty stubs, zero fake exceptions!</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- D: DIP -->
+        <div class="prin-card" id="dip">
+          <div class="prin-head">
+            <span class="prin-badge" style="background:#9c3838;">D</span>
+            <div><h3>Dependency Inversion Principle (DIP)</h3><span>"High-level rules should depend on abstractions, not concrete tools."</span></div>
+          </div>
+          <p>Your core business logic (calculating totals, reserving stock, preventing double charges) is the most valuable code you own. External vendors (Stripe, Razorpay, SendGrid, AWS S3) change frequently. DIP puts a clean <strong>interface owned by your domain</strong> between the two, so your core never breaks when a vendor changes.</p>
+          <div class="code-cmp">
+            <div class="code-box bad">
+              <div class="code-box-head"><span>✕ Before — Locked directly to Stripe</span><span>CheckoutService.java</span></div>
+              <pre>public class CheckoutService {
+  // Creates concrete SDK right inside business logic!
+  private final StripeClient stripe = new StripeClient("sk_live");
+
+  public boolean pay(String orderId, long paise) {
+    return stripe.createCharge(orderId, paise).ok();
+  }
+}
+// Unit tests hit the real internet &amp; fail offline!</pre>
+              <div class="code-box-note">Switching to Razorpay edits checkout logic directly. Running 100 tests requires mocking internals or calling Stripe sandboxes!</div>
+            </div>
+            <div class="code-box good">
+              <div class="code-box-head"><span>✓ After — Interface injected via constructor</span><span>CheckoutService.java</span></div>
+              <pre>public interface PaymentGateway {
+  PaymentResult charge(String orderId, long paise);
+}
+
+public class CheckoutService {
+  private final PaymentGateway gateway;
+  public CheckoutService(PaymentGateway gateway) {
+    this.gateway = Objects.requireNonNull(gateway);
+  }
+  public boolean pay(String orderId, long paise) {
+    return gateway.charge(orderId, paise).succeeded();
+  }
+}</pre>
+              <div class="code-box-note">Production passes <code>new StripeAdapter()</code>; tests pass <code>(id, amt) -&gt; PaymentResult.OK</code> in 0.1 ms!</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 5: SIDE-BY-SIDE SVG COMPARISON -->
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Direct new vs. DIP"><span class="sec-num">5</span>Direct <code>new</code> is not Dependency Inversion</h2>
+        <p>Beginners often mix up <strong>Dependency Inversion</strong> (a design principle about which way arrows point) with <strong>Dependency Injection</strong> (how you pass objects in at runtime) and frameworks like Spring. Look at the arrow direction on both diagrams:</p>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>Without DIP (locked to vendor details)</h3>
+            <svg viewBox="0 0 320 96" aria-label="Tight coupling arrow pointing to Stripe">
+              <rect x="12" y="26" width="116" height="44" rx="7" fill="#f6e7e7" stroke="#9c3838" stroke-width="1.5"/>
+              <text x="70" y="45" text-anchor="middle" font-size="8.4" font-weight="800" fill="#1c2128">CheckoutService</text>
+              <text x="70" y="58" text-anchor="middle" font-size="6.8" fill="#8f2d2d">High-level rules</text>
+              <line x1="128" y1="48" x2="188" y2="48" stroke="#9c3838" stroke-width="2"/>
+              <polygon points="190,48 182,43 182,53" fill="#9c3838"/>
+              <text x="158" y="38" text-anchor="middle" font-size="6.9" font-weight="700" fill="#9c3838">imports &amp; new</text>
+              <rect x="192" y="26" width="116" height="44" rx="7" fill="#f6e7e7" stroke="#9c3838" stroke-width="1.5"/>
+              <text x="250" y="45" text-anchor="middle" font-size="8.4" font-weight="800" fill="#8f2d2d">StripeSDK</text>
+              <text x="250" y="58" text-anchor="middle" font-size="6.8" fill="#8f2d2d">Low-level HTTP</text>
+              <text x="160" y="86" text-anchor="middle" font-size="7.1" font-weight="700" fill="#8f2d2d">If Stripe SDK changes v2 → Checkout must recompile!</text>
+            </svg>
+            <p>High-level policy depends straight on low-level HTTP plumbing. Changes ripple upward into core domain rules.</p>
+          </div>
+          <div class="cmp-card"><h3>With DIP (both point to the interface!)</h3>
+            <svg viewBox="0 0 320 96" aria-label="Both arrows point inward to PaymentGateway interface">
+              <rect x="8" y="26" width="88" height="44" rx="7" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/>
+              <text x="52" y="45" text-anchor="middle" font-size="7.6" font-weight="800" fill="#1c2128">CheckoutSvc</text>
+              <text x="52" y="58" text-anchor="middle" font-size="6.6" fill="#22593a">High-level</text>
+              <line x1="96" y1="48" x2="114" y2="48" stroke="#2b6848" stroke-width="1.8"/>
+              <polygon points="116,48 109,44 109,52" fill="#2b6848"/>
+              <rect x="116" y="20" width="88" height="56" rx="7" fill="#e6eff1" stroke="#245d6d" stroke-width="1.7"/>
+              <text x="160" y="39" text-anchor="middle" font-size="6.9" font-weight="800" fill="#245d6d">&laquo;interface&raquo;</text>
+              <text x="160" y="53" text-anchor="middle" font-size="7.8" font-weight="800" fill="#1c2128">PaymentGW</text>
+              <text x="160" y="66" text-anchor="middle" font-size="6.3" fill="#245d6d">Owned by domain</text>
+              <line x1="224" y1="48" x2="206" y2="48" stroke="#2b6848" stroke-width="1.8" stroke-dasharray="3 2"/>
+              <polygon points="204,48 211,44 211,52" fill="#2b6848"/>
+              <rect x="224" y="26" width="88" height="44" rx="7" fill="#fff" stroke="#2b6848" stroke-width="1.4"/>
+              <text x="268" y="45" text-anchor="middle" font-size="7.6" font-weight="800" fill="#1c2128">StripeAdapter</text>
+              <text x="268" y="58" text-anchor="middle" font-size="6.6" fill="#626872">or Razorpay / Fake</text>
+              <text x="160" y="88" text-anchor="middle" font-size="7.1" font-weight="700" fill="#22593a">Right arrow reversed (inverted!) — vendor plugs into domain!</text>
+            </svg>
+            <p>Both sides point inward toward the domain's contract. Vendors become replaceable plugins around your core!</p>
+          </div>
+        </div>
+        <p>The two work differently when something breaks. Without DIP, a breaking Stripe SDK upgrade forces Priya's team to edit checkout logic, order validation, and unit tests all at once. With DIP, <code>CheckoutService</code> doesn't even import Stripe — only the tiny <code>StripeAdapter</code> changes, and the entire checkout test suite keeps passing untouched.</p>
+        <h3 style="font-size:0.94rem;font-weight:800;margin:0.95rem 0 0.3rem;color:var(--text);">Where does <code>new StripeAdapter()</code> actually go?</h3>
+        <p>A common beginner puzzle: "If <code>CheckoutService</code> can't call <code>new StripeAdapter()</code>, who does?" Answer: <strong>one single wiring file at the very edge of your app</strong> — often called the <strong>composition root</strong> (<code>Main.java</code> or your Spring <code>@Configuration</code> class). That single file knows about concrete adapters and hands them into your clean services via constructors.</p>
+        <div class="callout"><strong class="cl">Subtle detail · You don't need Spring for DIP!</strong>DIP works in 5 lines of plain Java: <code>new CheckoutService(new StripeAdapter())</code> in <code>Main.java</code>. Spring just automates that constructor wiring once you have 50 services instead of 3!</div>
+      </section>
+
+      <!-- SECTION 6: ANIMATED MULTI-CHAPTER PLAYER -->
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch DIP at work"><span class="sec-num">6</span>Watch it at work: running checkout unit tests</h2>
+        <p>Compare running the exact same unit test suite in two designs: coupled directly to <code>StripeClient</code> versus inverted through <code>PaymentGateway</code>. Press Play or step through both chapters.</p>
+        <div id="dipPlayer"></div>
+      </section>
+
+      <!-- SECTION 7: INTERACTIVE CLASSIFIER -->
+      <section class="sec" id="classify">
+        <h2 class="sec-h" data-toc="Spot the violation"><span class="sec-num">7</span>Which SOLID principle broke? (or is it fine?)</h2>
+        <p>Real pull requests aren't labeled with textbook names — and not every simple class is a violation! Pick the best match for each scenario below.</p>
+        <div id="solidClassifier"></div>
+      </section>
+
+      <!-- SECTION 8: FAILURE LAB -->
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">8</span>Failure lab: 4 subtle SOLID mistakes in real PRs</h2>
+        <p>Even teams that memorize SOLID still hit these four sneaky traps. Read each symptom, try diagnosing it yourself, then expand to check the root cause and fix.</p>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · OVER-SRP</span><h4>35 tiny files to save 1 user profile</h4></div>
+            <p>A PR splits a 60-line user-update method into 14 single-line classes (<code>NameNullChecker</code>, <code>EmailTrimHelper</code>, <code>BioLengthRule</code>…). Nobody can trace what happens when a user clicks Save.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p><strong>Wrong mental model of SRP.</strong> SRP means one <em>reason to change</em>, not one line of code per class! Keep cohesive validation rules together inside one clear <code>UserProfileValidator</code> class until a distinct stakeholder or reuse case actually appears.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · SILENT LSP BUG</span><h4>Subtype swallows writes instead of throwing</h4></div>
+            <p>To "avoid crashing" like <code>UnsupportedOperationException</code>, a developer makes <code>ReadOnlyUserRepo.save(u)</code> simply do nothing and return <code>u</code>! Tests pass, yet production quietly loses updates.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p><strong>Silent data loss is even worse than a crash!</strong> Callers expect <code>save()</code> to actually persist the record. That still violates LSP — split <code>UserReader</code> from <code>UserWriter</code> so read-only callers never see a <code>save()</code> method at all.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · HIDDEN DIP</span><h4><code>@Autowired</code> field injection hides coupling</h4></div>
+            <p>A Spring service has 9 private <code>@Autowired</code> fields and a blank constructor. In a plain JUnit test, calling <code>new OrderService()</code> throws <code>NullPointerException</code> on line 1.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p><strong>Field injection hides dependencies and encourages SRP bloat!</strong> Switch to <strong>constructor injection</strong> with <code>private final</code> fields. The moment your constructor hits 7+ parameters, it loudly flags that the class is doing too many jobs (SRP warning bell!).</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 4 · WRONG OCP AXIS</span><h4>Preparing for imaginary future requirements</h4></div>
+            <p>A startup spends two weeks building a generic plugin engine with 8 interfaces so it could theoretically switch from PostgreSQL to MongoDB, Cassandra, or Excel — yet never leaves PostgreSQL.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p><strong>Premature OCP adds complexity with zero payoff.</strong> Abstract along axes that <em>actually vary</em> (payment providers, notification channels, discount rules). Behind a clean repository boundary, wait for real second requirements before designing plugin frameworks.</p></details>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 9: TRADE-OFFS / WHEN NOT TO USE SOLID -->
+      <section class="sec" id="tradeoffs">
+        <h2 class="sec-h" data-toc="When NOT to use SOLID"><span class="sec-num">9</span>Trade-offs: when NOT to apply full SOLID</h2>
+        <p>Every abstraction has a price: extra files to jump between, slightly more indirection for new readers, and upfront design time. Senior engineers treat SOLID as a <strong>toolkit, not a religion</strong>.</p>
+        <div class="tbl-wrap"><table class="ed-tbl">
+          <thead><tr><th>Situation</th><th>Best pragmatic approach</th><th>Why</th></tr></thead>
+          <tbody>
+            <tr><td><strong>One-off script or 80-line prototype</strong></td><td>Plain cohesive functions in 1–2 files</td><td>Speed to validate the idea beats architectural polish that may get deleted tomorrow.</td></tr>
+            <tr><td><strong>Simple CRUD with 1 implementation</strong></td><td>One clean class (no <code>FooServiceImpl</code> twin!)</td><td>Adding an interface with zero second implementation or mock need is pure noise.</td></tr>
+            <tr><td><strong>Core domain money / checkout / pricing</strong></td><td>Strong SRP + OCP + DIP + immutable types</td><td>High churn, real revenue risk, and multiple variants — SOLID pays back fast!</td></tr>
+            <tr><td><strong>Third-party vendor SDKs (Stripe, SMS)</strong></td><td>Always wrap behind a small DIP interface</td><td>Vendors fail, raise prices, and release breaking v2 APIs — keep them isolated.</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <!-- SECTION 10: DO'S AND DON'TS -->
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">10</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Group code that changes for the <strong>same stakeholder or rule</strong> (true SRP cohesion).</li>
+            <li>Use <strong>constructor injection</strong> with <code>private final</code> fields so dependencies stay visible and immutable.</li>
+            <li>Extract an OCP interface once a second or third variant shows up (Rule of Three).</li>
+            <li>Split read-only vs. writable capabilities (<code>ReadableStore</code> / <code>WritableStore</code>) to satisfy LSP and ISP at compile time.</li>
+            <li>Keep third-party HTTP/vendor SDKs behind small domain-owned interfaces (DIP).</li>
+            <li>Count constructor parameters as a smell detector — 6+ collaborators usually signals an SRP split is due.</li>
+            <li>Write unit tests using tiny in-memory fakes to prove your decoupling actually works!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't create 1-line micro-classes for every <code>if</code> statement in the name of SRP.</li>
+            <li>Don't create <code>UserService</code> + <code>UserServiceImpl</code> twins when only one implementation exists and nobody fakes it.</li>
+            <li>Don't throw <code>UnsupportedOperationException</code> or silently ignore calls in subclasses (LSP violation!).</li>
+            <li>Don't stuff unrelated capabilities into one giant 15-method interface forcing dummy stubs.</li>
+            <li>Don't call <code>new StripeClient()</code> or read <code>System.getenv()</code> deep inside business-logic classes.</li>
+            <li>Don't confuse Spring's <code>@Autowired</code> field injection with good Dependency Inversion.</li>
+            <li>Don't apply abstractions blindly — ask: <em>"What real change or test does this make easier?"</em></li>
+          </ul></div>
+        </div>
+      </section>
+
+      <!-- SECTION 11: QUIZ (7 QUESTIONS) -->
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">11</span>Check your understanding</h2>
+        <p>Seven questions covering real Java scenarios, subtle traps, and pragmatic judgment. Click an answer to see immediately why it is right or wrong.</p>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 7 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <!-- SECTION 12: TAKEAWAYS, EXERCISE & VERIFIED READING -->
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">12</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 5 anchors</h3><ul>
+          <li><strong>S — Single Responsibility:</strong> One stakeholder reason to change (cohesion, not 1-line files).</li>
+          <li><strong>O — Open / Closed:</strong> Add new variants via new classes/policies rather than repeatedly hacking proven <code>if/else</code> blocks.</li>
+          <li><strong>L — Liskov Substitution:</strong> Every subtype keeps every promise of its base type — no surprise exceptions or silent no-ops.</li>
+          <li><strong>I — Interface Segregation:</strong> Small, role-focused interfaces prevent meaningless stub methods.</li>
+          <li><strong>D — Dependency Inversion:</strong> High-level domain rules depend on interfaces; concrete vendor adapters plug in from the edge (<code>Main</code> / config).</li>
+        </ul></div>
+
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A class <code>ReportService</code> parses uploaded CSVs, calculates GST tax, renders a PDF with company branding, emails the CFO via SendGrid, and saves an audit row in PostgreSQL. It also supports a <code>ReadOnlyArchiveReport</code> subclass that throws <code>UnsupportedOperationException</code> inside <code>save()</code>. Identify <strong>three</strong> SOLID violations and sketch the Java interfaces/classes you would split out!</div>
+        <details class="hint-box"><summary>Hint (open after trying)</summary><p>Count how many distinct teams could ask you to edit <code>ReportService</code>, look at how SendGrid is instantiated/called, and look closely at what <code>ReadOnlyArchiveReport.save()</code> does to callers.</p></details>
+        <details class="hint-box"><summary>Sample answer</summary><p><strong>Violations:</strong> (1) <strong>SRP</strong> — 5 different reasons to change (CSV format, GST law, PDF design, email vendor, DB schema); (2) <strong>DIP</strong> — depending straight on concrete SendGrid/PostgreSQL instead of interfaces; (3) <strong>LSP + ISP</strong> — <code>ReadOnlyArchiveReport</code> promising <code>save()</code> and throwing at runtime. <strong>Clean split:</strong> <code>CsvParser</code>, <code>TaxCalculator</code>, <code>PdfRenderer</code>, <code>EmailSender</code> (interface with <code>SendGridAdapter</code>), <code>AuditReader</code> + <code>AuditWriter extends AuditReader</code>, orchestrated by a tiny 20-line <code>ReportCoordinator</code> using constructor injection!</p></details>
+
+        <div class="ref-grid">
+          <a class="ref-card" href="https://openlibrary.org/works/OL8253430W/Agile_Software_Development" target="_blank" rel="noopener noreferrer"><strong>Agile Software Development (PPP)</strong><span>Robert C. Martin's original chapters introducing SRP, OCP, LSP, ISP &amp; DIP.</span></a>
+          <a class="ref-card" href="https://www.oreilly.com/library/view/effective-java-3rd/9780134686097/" target="_blank" rel="noopener noreferrer"><strong>Effective Java (3rd ed.)</strong><span>Joshua Bloch on interfaces, composition &amp; honoring type contracts.</span></a>
+          <a class="ref-card" href="https://refactoring.guru/design-patterns" target="_blank" rel="noopener noreferrer"><strong>Refactoring.Guru — Patterns</strong><span>See how OCP, DIP &amp; ISP directly power Strategy, Adapter &amp; Decorator.</span></a>
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/index.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 Core API</strong><span>Notice how JDK splits clean focused interfaces (<code>Readable</code>, <code>Closeable</code>, <code>Comparable</code>).</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="2-3-uml-diagrams.html">← 2.3 UML Class &amp; Sequence</a><a class="btn-solid" href="2-5-clean-code-immutability.html">2.5 Clean code &amp; immutability →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc" aria-label="On this page"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+
+      // 1. Blast-radius dark calculator
+      const jEl = document.getElementById('slJobs'), dEl = document.getElementById('slDevs'),
+            cEl = document.getElementById('slChg'), mEl = document.getElementById('slMin');
+      function updCalc() {
+        const jobs = +jEl.value, devs = +dEl.value, chg = +cEl.value, mins = +mEl.value;
+        const editsYr = jobs * chg * 12;
+        const hrsYr = Math.round((editsYr * mins) / 60);
+        const pairs = (devs * (devs - 1)) / 2;
+        document.getElementById('vJobs').textContent = `${jobs} job${jobs > 1 ? 's' : ''}`;
+        document.getElementById('vDevs').textContent = `${devs} dev${devs > 1 ? 's' : ''}`;
+        document.getElementById('vChg').textContent = `${chg} edit${chg > 1 ? 's' : ''}`;
+        document.getElementById('vMin').textContent = `${mins} min`;
+        document.getElementById('cEdits').textContent = editsYr.toLocaleString();
+        document.getElementById('cHours').textContent = `${hrsYr.toLocaleString()} hrs`;
+        document.getElementById('cPairs').textContent = `${pairs} pair${pairs === 1 ? '' : 's'}`;
+        document.getElementById('cNote').textContent = jobs === 1
+          ? 'Focused class! Only changes belonging to that single job ever open this file — fast reviews and tiny blast radius.'
+          : `Because ${jobs} unrelated jobs share 1 file, a small edit forces careful re-testing of the other ${jobs - 1} job(s) and risks collisions across ${pairs} developer pair(s).`;
+      }
+      [jEl, dEl, cEl, mEl].forEach(el => el.addEventListener('input', updCalc));
+      updCalc();
+
+      // 2. Upgraded S·O·L·I·D Ring Explorer (with official def + bulleted breaks/fixes!)
+      const SOLID = [
+        {
+          label: 'S · SRP', color: '#245d6d',
+          title: 'S — Single Responsibility Principle',
+          def: '"A module should be responsible to one, and only one, actor." — Robert C. Martin',
+          plain: 'Keep code that changes for the same business stakeholder together — split code that changes for different teams.',
+          everyday: 'In a restaurant, chefs cook, cashiers bill, and riders deliver — nobody drives a bike while chopping onions.',
+          technical: 'Separate `TaxCalculator`, `OrderRepository`, `PdfRenderer`, and `ReceiptMailer` instead of one `OrderProcessor`.',
+          breaks: [
+            'Tweaking PDF footer styling breaks GST math in the same file.',
+            'Git merge conflicts erupt daily as Finance, Legal, and Ops edit one class.',
+            'Unit-testing tax forces mocking SMTP and JDBC.'
+          ],
+          fix: [
+            'Ask: "Which person or team asks us to edit this file?"',
+            'Keep tightly related helpers cohesive — don\'t create 1-line classes.',
+            'Use 6+ constructor parameters as an early warning to split.'
+          ]
+        },
+        {
+          label: 'O · OCP', color: '#2b6848',
+          title: 'O — Open / Closed Principle',
+          def: '"Software entities should be open for extension, but closed for modification." — Bertrand Meyer',
+          plain: 'Add new variants by adding new classes implementing a contract, rather than repeatedly reopening working if/else blocks.',
+          everyday: 'A wall socket lets you plug in a lamp, toaster, or charger without rewiring the house.',
+          technical: '`interface DiscountPolicy` with `FlatCoupon`, `VipPercent`, and `DiwaliPromo` registered in a `Map`.',
+          breaks: [
+            'Adding promo #9 breaks promo #2 inside a giant `switch` statement.',
+            'Engineers fear editing proven checkout logic during peak sales.',
+            'Identical `if (type == ...)` blocks multiply across 6 different classes.'
+          ],
+          fix: [
+            'Identify axes that genuinely keep gaining variants (payments, exports, discounts).',
+            'Define a small interface (`Strategy`, Lesson 2.8) for that axis.',
+            'Wait for the Rule of Three — don\'t abstract hypothetical one-offs!'
+          ]
+        },
+        {
+          label: 'L · LSP', color: '#a87122',
+          title: 'L — Liskov Substitution Principle',
+          def: '"Subtypes must be substitutable for their base types without altering correctness." — Barbara Liskov',
+          plain: 'If code expects a parent type, dropping in ANY child class must work cleanly with zero surprise crashes or hidden side effects.',
+          everyday: 'If you rent "a Car", pressing the brake must slow down — never fold the mirrors and accelerate!',
+          technical: '`ReadOnlySnapshot` must NOT implement a writable `KeyValueStore` and throw `UnsupportedOperationException` on `put()`.',
+          breaks: [
+            'Subclasses throw unexpected `UnsupportedOperationException`.',
+            'Subclasses silently swallow writes (even worse: quiet data loss!).',
+            'Callers sprinkle `if (!(x instanceof ReadOnly))` checks everywhere.'
+          ],
+          fix: [
+            'Split read-only vs. writable contracts (`ReadableStore` vs. `WritableStore`).',
+            'Never tighten preconditions or weaken promises in an overridden method.',
+            'Prefer composition over risky inheritance when behaviors diverge.'
+          ]
+        },
+        {
+          label: 'I · ISP', color: '#464878',
+          title: 'I — Interface Segregation Principle',
+          def: '"Clients should not be forced to depend upon interfaces they do not use." — Robert C. Martin',
+          plain: 'Many tiny, focused capability interfaces beat one giant "do-everything" interface.',
+          everyday: 'A bicycle shouldn\'t come with a petrol tank cap or EV fast-charging port just to be called a "Vehicle".',
+          technical: 'Split `DeliveryVehicle` into `Deliverable`, `Fuelable`, and `Chargeable` — just like Java splits `Readable` & `Closeable`.',
+          breaks: [
+            'Simple classes fill up with empty dummy methods (`// do nothing`).',
+            'Changing one unrelated method forces recompiling 18 innocent classes.',
+            'Callers can\'t tell which methods actually work vs. throw.'
+          ],
+          fix: [
+            'Design interfaces around what each specific *caller* needs.',
+            'Combine small capabilities on classes (`implements Deliverable, Chargeable`).',
+            'Treat `TODO: unsupported` stubs as an ISP alarm bell!'
+          ]
+        },
+        {
+          label: 'D · DIP', color: '#9c3838',
+          title: 'D — Dependency Inversion Principle',
+          def: '"High-level modules should not depend on low-level modules. Both should depend on abstractions." — Robert C. Martin',
+          plain: 'Protect core business rules from vendor churn by inserting a clean interface owned by your domain.',
+          everyday: 'Your reading lamp plugs into a standard socket — you never solder copper wires straight into the power plant.',
+          technical: '`CheckoutService` takes `PaymentGateway` via its constructor; `StripeAdapter` implements it at the app edge.',
+          breaks: [
+            '`new StripeClient()` inside business logic makes offline tests impossible.',
+            'Upgrading a vendor SDK v2 forces rewriting domain calculations.',
+            'Swapping SMS or cloud storage providers leaks vendor DTOs everywhere.'
+          ],
+          fix: [
+            'Pass dependencies through the constructor (`private final`).',
+            'Keep the interface shaped in *your* domain words, not Stripe\'s.',
+            'Wire concrete adapters once in `Main.java` or Spring `@Configuration`.'
+          ]
+        },
+      ];
+      SDEngine.createExplorer('solidExplorer', SOLID, (items, act) => {
+        const cx = 110, cy = 110, R = 74;
+        let s = `<svg class="exp-svg" viewBox="0 0 220 220" aria-label="SOLID five principles ring">`;
+        s += `<circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="#d9d4c8" stroke-width="2" stroke-dasharray="4 4"/>`;
+        s += `<circle cx="${cx}" cy="${cy}" r="30" fill="#161d26"/><text x="${cx}" y="${cy + 4}" text-anchor="middle" font-size="11" font-weight="800" fill="#e2bd78">SOLID</text>`;
+        items.forEach((it, i) => {
+          const ang = (-90 + i * 72) * Math.PI / 180;
+          const x = cx + R * Math.cos(ang), y = cy + R * Math.sin(ang), on = i === act;
+          s += `<circle class="exp-hit" data-exp="${i}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${on ? 30 : 25}" fill="${it.color}" opacity="${on ? 1 : 0.72}" stroke="${on ? '#161d26' : '#fff'}" stroke-width="${on ? 2.5 : 1.5}"/>`;
+          s += `<text class="exp-hit" data-exp="${i}" x="${x.toFixed(1)}" y="${(y + 3).toFixed(1)}" text-anchor="middle" font-size="8.6" font-weight="800" fill="#fff">${it.label}</text>`;
+        });
+        return s + `</svg>`;
+      });
+
+      // 3. Multi-chapter Sequence Lane Player (Coupled vs DIP Unit Test)
+      SDEngine.createSeqPlayer('dipPlayer', {
+        lanes: [
+          { icon: '🧪', name: 'JUnit Test', sub: 'CI pipeline' },
+          { icon: '🛒', name: 'CheckoutSvc', sub: 'Domain rules' },
+          { icon: '🔌', name: 'PaymentGW', sub: 'Interface / seam' },
+          { icon: '💳', name: 'Stripe / Fake', sub: 'Adapter' },
+        ],
+        chapters: [
+          { label: 'Without DIP (fails offline!)', steps: [
+            { from: 0, to: 1, pill: 'new CheckoutService()', states: [['Running test', 'info'], ['Creates Stripe!', 'bad'], ['Missing!', 'neutral'], ['Real HTTP!', 'bad']], title: 'Test cannot swap out Stripe', body: '`CheckoutService` immediately instantiates `new StripeClient("sk_live")` inside its own constructor — bypassing any interface.', why: 'Zero test seam exists between domain rules and external HTTP!', wireTitle: 'CheckoutService.java', wire: 'private final StripeClient stripe =\n    new StripeClient("sk_live_..."); // hardcoded!' },
+            { from: 1, to: 3, pill: 'POST api.stripe.com', tone: 'bad', dropAt: 0.72, states: [['FAILED ✕', 'bad'], ['Waiting 5s...', 'bad'], ['Bypassed', 'neutral'], ['Network down!', 'bad']], title: 'Slow network call crashes CI build!', body: 'No internet or expired sandbox key causes a timeout **even though your coupon math was 100% right!**', why: 'External flakiness breaks fast local feedback loops.', wireTitle: 'CI Output', wire: 'TEST FAILED after 5,021 ms:\nUnknownHostException: api.stripe.com' },
+            { from: 3, to: 0, pill: '5,021 ms — FLAKY ✕', dashed: true, tone: 'bad', states: [['18s/suite ✕', 'bad'], ['Blocked', 'bad'], ['None', 'neutral'], ['Error', 'bad']], title: 'Developers stop running tests locally', body: 'When unit tests take seconds and fail randomly, teams skip writing tests — letting real bugs slip to production.', why: 'Tight coupling quietly kills engineering velocity.', wireTitle: 'Impact', wire: '100 tests × 5s network = 8+ minutes per run!' },
+          ]},
+          { label: 'With DIP (4 ms & swappable!)', steps: [
+            { from: 0, to: 1, pill: 'new Checkout(fakeGw)', tone: 'ok', states: [['Passing Fake', 'ok'], ['Clean seam ✓', 'ok'], ['PaymentGW', 'info'], ['FakeGW ready', 'ok']], title: 'Test injects a 1-line Fake via constructor', body: 'No Spring, no mocks library, no network key — plain Java constructor injection!', why: 'The domain owns the `PaymentGateway` interface.', wireTitle: 'CheckoutTest.java', wire: 'PaymentGateway fake = (id, amt) -> Result.PAID;\nvar svc = new CheckoutService(fake);' },
+            { from: 1, to: 2, pill: 'charge("ord-7", 9000)', states: [['Asserting', 'info'], ['Discount OK', 'ok'], ['Dispatched', 'info'], ['In-memory!', 'ok']], title: 'Business logic calls the domain contract', body: '`CheckoutService` has no idea whether it is talking to Stripe, Razorpay, or a test lambda.', why: 'Exact same bytecode runs in tests and in production!', wireTitle: 'Domain call', wire: 'PaymentResult res = gateway.charge("ord-7", 9000);\nassertTrue(res.succeeded());' },
+            { from: 3, to: 0, pill: 'PAID (0.4 ms ✓)', dashed: true, tone: 'ok', states: [['GREEN (4 ms) ✓', 'ok'], ['Verified ✓', 'ok'], ['Clean ✓', 'ok'], ['0 HTTP calls!', 'ok']], title: 'Deterministic millisecond test suite!', body: 'All 100 checkout tests finish in **<0.2 seconds** offline. And adding `RazorpayAdapter` next quarter touches zero lines inside `CheckoutService`!', why: 'DIP buys both fast tests AND painless vendor switches.', wireTitle: 'CI Output', wire: 'PASS: 100 tests in 0.14s (0 network calls ✓)' },
+          ]},
+        ]
+      });
+
+      // 4. Interactive Violation Classifier (6 items, including 1 "Fine as-is!")
+      SDEngine.createClassifier('solidClassifier', 'Spot the SOLID principle (or clean code!)', ['SRP', 'OCP', 'LSP', 'ISP', 'DIP', 'Fine as-is!'], [
+        { title: 'Every new festival coupon forces editing a 9-branch `if/else` in `PriceEngine`', desc: 'Working discounts keep getting touched every month.', ans: 'OCP', why: 'Extract a `DiscountPolicy` interface so new promos add a class instead of editing proven code.' },
+        { title: '`GuestUser implements Account` leaves `refundOrder()` and `changePlan()` throwing exceptions', desc: 'Forced to implement methods guests cannot perform.', ans: 'ISP', why: 'Fat interface! Split read/browse abilities from paid-account actions.' },
+        { title: '`InvoiceService` calls `new SendGridClient()` directly inside its method body', desc: 'Cannot test invoice generation without SendGrid API keys.', ans: 'DIP', why: 'Inject an `EmailSender` interface through the constructor and create `SendGridAdapter` in `Main`.' },
+        { title: '`Square extends Rectangle` silently overwrites `height` inside `setWidth()`', desc: 'Breaks caller math expecting `width` and `height` to stay independent.', ans: 'LSP', why: 'Subtype violates the behavioral contract of its parent `Rectangle`.' },
+        { title: 'One `UserManager` class hashes passwords, runs SQL, builds CSVs, and posts to Slack', desc: 'Four separate teams keep editing the same file.', ans: 'SRP', why: 'Four unrelated stakeholder reasons to change packed into one class!' },
+        { title: 'An 80-line CLI script reads one CSV and prints totals, with zero extra interfaces', desc: 'Runs once a month on one laptop; one owner.', ans: 'Fine as-is!', why: 'Pragmatic judgment! Don\'t force 6 interfaces onto a tiny single-purpose script.' },
+      ]);
+
+      // 5. Shuffled Quiz (7 rich questions!)
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'What does "one reason to change" in SRP actually mean?', o: ['Every Java class must contain at most 1 method', 'A class should serve one cohesive business actor/rule rather than mixing unrelated teams\' concerns', 'Never write more than 50 lines per file', 'Each variable needs its own helper class'], a: 1, ok: 'Exact! Cohesion by stakeholder prevents unrelated edits from colliding.', no: 'SRP is about cohesive responsibility for one actor — not literally one method per class!' },
+        { q: 'Which scenario violates the Liskov Substitution Principle (LSP) in the sneakiest way?', o: ['Using `final` on a utility class', '`ReadOnlyUserStore.save(u)` quietly doing nothing instead of persisting, while callers expect it to save!', 'Declaring a Java `record` with 3 fields', 'Naming an interface with an adjective like `Closeable`'], a: 1, ok: 'Spot on! Both surprise exceptions AND silent no-ops violate the parent contract.', no: 'Silent broken promises cause quiet production data loss — split `Readable` and `Writable`!' },
+        { q: 'Your `DiscountService` holds a `Map<String, DiscountPolicy>`. Adding `NEWYEAR_20` adds one new class without editing `DiscountService`. Which principle shines here?', o: ['ISP', 'OCP — Open / Closed Principle', 'LSP', 'None — it violates SRP'], a: 1, ok: 'Yes! Open for extension (new policy class), closed for modification (core untouched!).', no: 'Extending behavior via new implementations without modifying proven code is OCP.' },
+        { q: 'Why does Dependency Inversion (DIP) place `PaymentGateway` in the *domain* package instead of inside the Stripe SDK package?', o: ['Java forbids interfaces in vendor packages', 'So business rules define the clean contract they need and vendor adapters conform to *it*', 'Interfaces compile faster inside domain packages', 'Stripe charges less API fee'], a: 1, ok: 'Exact! Whoever owns the interface dictates the shape — inverting dependency onto the adapter.', no: 'The domain must own the contract so Stripe/Razorpay details never leak into core rules.' },
+        { q: 'Why is constructor injection usually preferred over `@Autowired` field injection in Java?', o: ['Field injection stops the JVM from starting', 'Constructor injection keeps fields `final`, makes dependencies explicit for tests, and loudly warns when a class grows too big', 'Constructors run twice as fast as CPU cache', 'Spring removed field support in Java 8'], a: 1, ok: 'Spot on! Plain `new Service(fake)` works cleanly in tests, and 7+ constructor params flag an SRP issue.', no: 'Hidden `@Autowired` fields mask coupling and make plain unit testing painful.' },
+        { q: 'Which Java JDK pair is a textbook real-world example of Interface Segregation (ISP)?', o: ['`Object` and `String`', 'Small focused capability interfaces like `Readable`, `Appendable`, `Closeable`, and `Comparable`', '`HashMap` and `ArrayList`', '`Math` and `System`'], a: 1, ok: 'Yes! Classes mix and match just the tiny capabilities they genuinely support.', no: 'ISP favors small single-role capability interfaces rather than one giant base contract.' },
+        { q: 'When is it BETTER to skip creating an interface and extra SOLID layers?', o: ['Whenever calling a third-party payment API', 'Inside a tiny 1-off script or single-implementation CRUD helper with zero second variant or mock need', 'When building core checkout pricing rules', 'When two subtypes have incompatible write permissions'], a: 1, ok: 'Great judgment! SOLID is a tool to cut real change cost — not a mandatory tax on simple code.', no: 'Reserve extra abstractions for real churn, multiple variants, or painful test boundaries.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

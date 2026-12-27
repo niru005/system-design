@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 0.5: HTTP &amp; HTTPS Basics | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="05">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>0.5 HTTP &amp; HTTPS basics</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 0: Foundations</a><span>/</span><span>Lesson 0.5</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 0.5 · Phase 0 How the Internet Talks</div>
+          <h1>HTTP &amp; HTTPS basics</h1>
+          <p class="hero-lead">Once TCP connects two computers, they need a shared language for asking and answering questions. <strong>HTTP</strong> defines verbs, headers, and status codes — and <strong>HTTPS (HTTP + TLS 1.3)</strong> wraps every single byte in encryption so Wi-Fi snoopers can't read or tamper with it.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 22 minutes</span>
+            <span class="meta-pill">Builds on 0.4</span>
+            <span class="meta-pill">RFC 9110, RFC 8446 &amp; RFC 9113</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Read the 4 parts of an HTTP request (method, path, headers, body).</li>
+            <li>Recognize the 5 status-code families (<code>2xx</code>, <code>3xx</code>, <code>4xx</code>, <code>5xx</code>) and tell <code>401</code> vs <code>403</code> apart!</li>
+            <li>Explain why <strong>TLS 1.3</strong> is essential AND note browsers only run HTTP/2 over HTTPS.</li>
+            <li>Know the difference between <strong>HTTP/1.1, HTTP/2, and HTTP/3</strong> in plain English!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Method (verb)</strong><p>What action the client wants on a resource.</p><div class="v-ex"><code>GET</code> read · <code>POST</code> create · <code>PUT</code>/<code>PATCH</code> update · <code>DELETE</code> remove.</div></div>
+          <div class="vocab-card"><strong>Headers</strong><p>Key-value metadata attached to every request/response (auth tokens, content type, caching rules).</p><div class="v-ex"><code>Authorization: Bearer ...</code> · <code>Cache-Control: max-age=60</code>.</div></div>
+          <div class="vocab-card"><strong>TLS 1.3</strong><p>Modern encryption layer wrapping HTTP into HTTPS — protects privacy, integrity, and verifies the real server via certificate!</p><div class="v-ex">Adds just <strong>1 RTT</strong> on cold handshake (RFC 8446)!</div></div>
+          <div class="vocab-card"><strong><code>401</code> vs. <code>403</code></strong><p><code>401 Unauthorized</code> = "Who are you? Sign in!" · <code>403 Forbidden</code> = "I know you, yet you lack permission!"</p><div class="v-ex">Classic interview &amp; API debugging distinction!</div></div>
+          <div class="vocab-card"><strong>Multiplexing (HTTP/2)</strong><p>Sending dozens of requests/responses concurrently over <em>one single</em> encrypted connection!</p><div class="v-ex">Browsers require HTTPS (TLS) to enable HTTP/2!</div></div>
+          <div class="vocab-card"><strong>Idempotent verb</strong><p>Calling it twice produces the same final state as calling it once (<code>GET</code>, <code>PUT</code>, <code>DELETE</code> — not plain <code>POST</code>!).</p><div class="v-ex">Prevents double charges on network retries (Phase 5!).</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="HTTP/1.1 vs H2 vs H3"><span class="sec-num">2</span>Plain HTTP is not HTTPS (and H1 vs. H2 vs. H3)</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>Plain HTTP (readable by snoopers!)</h3>
+            <p>Password headers, cookies, and order JSON travel in clear text across cafe Wi-Fi — attackers can read or inject scripts silently! Also stuck on older <strong>HTTP/1.1</strong> in browsers.</p>
+          </div>
+          <div class="cmp-card"><h3>HTTPS (HTTP + TLS 1.3)</h3>
+            <p>Proves the server owns its real certificate, encrypts every header &amp; body byte, AND unlocks multiplexed <strong>HTTP/2</strong> (or QUIC <strong>HTTP/3</strong>) — often making HTTPS <em>faster</em> than plain HTTP/1.1!</p>
+          </div>
+        </div>
+        <div class="tbl-wrap"><table class="ed-tbl">
+          <thead><tr><th>Version</th><th>Transport</th><th>Big Upgrade</th><th>Key Caveat</th></tr></thead>
+          <tbody>
+            <tr><td><strong>HTTP/1.1</strong></td><td>TCP</td><td>Keep-alive connection reuse</td><td>1 request in flight per connection (opens 6 parallel sockets!)</td></tr>
+            <tr><td><strong>HTTP/2</strong></td><td>TCP + TLS</td><td>Multiplexes many streams on 1 socket</td><td>Browsers use H2 over HTTPS only; 1 lost TCP packet stalls all streams!</td></tr>
+            <tr><td><strong>HTTP/3</strong></td><td>UDP (QUIC) + TLS 1.3</td><td>Independent streams — no cross-stream stalls!</td><td>Discovered via <code>Alt-Svc</code> header or DNS <code>HTTPS</code> record; falls back to TCP</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section class="sec" id="classify">
+        <h2 class="sec-h" data-toc="Pick the status code"><span class="sec-num">3</span>Practice: match the HTTP status code</h2>
+        <div id="statusClassifier"></div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch HTTPS & TLS 1.3"><span class="sec-num">4</span>Watch plain HTTP leak vs. TLS 1.3 lock it down</h2>
+        <div id="httpsPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 everyday HTTP mistakes</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · ALWAYS RETURNING 200 OK</span><h4><code>200 OK {"error": "failed"}</code> breaks monitoring!</h4></div>
+            <p>Load balancers, caches, and dashboards rely on HTTP status codes. Returning <code>200</code> on failures hides a live 100% outage inside green graphs!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use honest status codes: <code>400</code> bad input, <code>401</code> login needed, <code>403</code> denied, <code>404</code> missing, <code>429</code> rate limit, <code>500</code>/<code>503</code> server error!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · EXPIRED TLS CERTIFICATE</span><h4>Browser blocks site with giant red warning overnight</h4></div>
+            <p>Everything runs smoothly on port <code>443</code>, yet nobody automated Let's Encrypt / cert renewal — shutting down all customers at midnight.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Automate renewal (ACME / Cert-Manager / ACM) and alert <strong>14–30 days</strong> before expiry!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · MUTATING VIA GET</span><h4>Link prefetcher deletes rows accidentally!</h4></div>
+            <p>An endpoint like <code>GET /orders/42/delete</code> gets triggered automatically by a browser prefetcher or email scanner!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p><code>GET</code> must always be <strong>safe &amp; read-only</strong>! Use <code>POST</code>/<code>PUT</code>/<code>DELETE</code> for changes.</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Serve every public API and website over <strong>HTTPS (TLS 1.3)</strong> — redirect <code>:80 → :443</code>!</li>
+            <li>Return accurate status codes (<code>400</code>, <code>401</code>, <code>403</code>, <code>404</code>, <code>429</code>, <code>503</code>).</li>
+            <li>Keep <code>GET</code> strictly read-only and safe to cache/prefetch.</li>
+            <li>Automate TLS certificate renewal and alert weeks before expiration.</li>
+            <li>Remember <code>401</code> = unauthenticated; <code>403</code> = authenticated yet forbidden!</li>
+            <li>Use proper <code>Cache-Control</code> headers on static JS/CSS/images for instant repeat visits.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't send passwords, tokens, or personal data over plain HTTP!</li>
+            <li>Don't return <code>200 OK</code> wrapping an error JSON body!</li>
+            <li>Don't use <code>GET</code> endpoints to create, update, or delete data.</li>
+            <li>Don't expect browsers to negotiate HTTP/2 over unencrypted plain HTTP!</li>
+            <li>Don't ignore HTTP/3's TCP fallback — corporate networks sometimes block UDP 443.</li>
+            <li>Don't disable TLS certificate verification in production Java HTTP clients!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>HTTP</strong> carries method + path + headers + body; honest status codes power monitoring &amp; retries.</li>
+          <li><strong>HTTPS (TLS 1.3)</strong> protects privacy, prevents tampering, proves server identity, and unlocks HTTP/2 &amp; HTTP/3!</li>
+          <li><strong>401</strong> = "Sign in first"; <strong>403</strong> = "No permission"; <strong>429</strong> = "Slow down!"; <strong>5xx</strong> = server trouble.</li>
+          <li>Keep <code>GET</code> read-only and automate TLS certificate renewals!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A client hits <code>GET /admin/users</code> with a <em>valid</em> regular-user login token. Which status code should the server return — <code>401</code> or <code>403</code> — and why?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Return <strong><code>403 Forbidden</code></strong>! We <em>know</em> who the user is (authentication succeeded), yet they lack the admin role required for that endpoint. Reserve <code>401 Unauthorized</code> for missing, invalid, or expired login tokens!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://datatracker.ietf.org/doc/html/rfc9110" target="_blank" rel="noopener noreferrer"><strong>RFC 9110 — HTTP Semantics</strong><span>Methods, headers, idempotency &amp; status codes.</span></a>
+          <a class="ref-card" href="https://datatracker.ietf.org/doc/html/rfc8446" target="_blank" rel="noopener noreferrer"><strong>RFC 8446 — TLS 1.3</strong><span>Modern 1-RTT encryption standard powering HTTPS.</span></a>
+          <a class="ref-card" href="https://datatracker.ietf.org/doc/html/rfc9113" target="_blank" rel="noopener noreferrer"><strong>RFC 9113 — HTTP/2</strong><span>Stream multiplexing over one TLS connection.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="0-4-tcp-vs-udp.html">← 0.4 Packets, TCP vs. UDP</a><a class="btn-solid" href="0-6-opening-a-website.html">0.6 Opening a website ★ →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createClassifier('statusClassifier', 'Pick the right status code', ['201', '401', '403', '404', '429', '503'], [
+        { title: 'New order created successfully', desc: 'POST /orders inserted a row.', ans: '201', why: '`201 Created` signals a brand-new resource exists!' },
+        { title: 'Missing or expired JWT login token', desc: 'Server doesn\'t know who is calling.', ans: '401', why: '`401 Unauthorized` asks the client to sign in first.' },
+        { title: 'Regular user tries deleting another user\'s order', desc: 'Valid login, zero permission!', ans: '403', why: '`403 Forbidden` = authenticated, yet not allowed.' },
+        { title: 'Bot sends 500 requests in 1 second', desc: 'Rate limiter blocks the flood.', ans: '429', why: '`429 Too Many Requests` tells clients to slow down!' },
+        { title: 'Database is briefly restarting during failover', desc: 'Server cannot serve right now.', ans: '503', why: '`503 Service Unavailable` signals temporary server trouble.' },
+        { title: 'Requested `/orders/999999` does not exist', desc: 'Valid request, missing resource.', ans: '404', why: '`404 Not Found` clearly reports absence.' },
+      ]);
+      SDEngine.createSeqPlayer('httpsPlayer', {
+        lanes: [
+          { icon: '💻', name: 'Browser', sub: 'User on Wi-Fi' },
+          { icon: '👀', name: 'Wi-Fi Router', sub: 'Middleman' },
+          { icon: '🔒', name: 'Server :443', sub: 'TLS 1.3 cert' },
+        ],
+        chapters: [
+          { label: 'Plain HTTP (exposed!)', steps: [
+            { from: 0, to: 1, pill: 'Authorization: secret!', tone: 'bad', states: [['Unencrypted', 'bad'], ['READABLE! ✕', 'bad'], ['Waiting', 'neutral']], title: 'Snooper reads every header & password!', body: 'Plain HTTP sends readable text — anyone on the path sees tokens and can alter responses!', why: 'Never ship plain HTTP for real apps!', wireTitle: 'Exposed wire', wire: 'POST /login HTTP/1.1\n{"user":"priya","pass":"hunter2"}  <-- VISIBLE!' },
+          ]},
+          { label: 'HTTPS / TLS 1.3 (locked!)', steps: [
+            { from: 0, to: 2, pill: 'TLS 1.3 ClientHello', states: [['Verifying cert', 'info'], ['Sees gibberish', 'ok'], ['Cert + Key OK', 'ok']], title: '1-RTT handshake proves server identity', body: 'Browser validates the server\'s signed certificate and agrees on fresh encryption keys!', why: 'Prevents fake-server impersonation & snooping.', wireTitle: 'TLS 1.3', wire: 'Handshake: 1 RTT -> AEAD session keys derived ✓' },
+            { from: 0, to: 2, pill: 'Encrypted HTTP/2 ✓', tone: 'ok', states: [['Locked! ✓', 'ok'], ['Random bytes', 'ok'], ['Decrypted OK', 'ok']], title: 'Payload unreadable in transit', body: 'Wi-Fi observers see only encrypted bytes — AND HTTP/2 multiplexing kicks in cleanly!', why: 'Security + modern speed together.', wireTitle: 'Protected wire', wire: 'TLS record: 8a 3f c1 99 0e 44 b7 ... (encrypted!)' },
+          ]},
+        ]
+      });
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'What is the exact difference between HTTP `401` and `403`?', o: ['They mean the exact same thing', '`401` = missing/invalid login (who are you?); `403` = logged in, yet lacking permission!', '`403` happens only on GET', '`401` means server crashed'], a: 1, ok: 'Exact! Authentication (`401`) vs. Authorization (`403`).', no: 'Know who they are + denied = `403`; don\'t know who they are = `401`.' },
+        { q: 'Why do modern browsers run HTTP/2 only over HTTPS (encrypted TLS)?', o: ['TLS makes text shorter', 'HTTPS ensures middleboxes don\'t break HTTP/2 framing and protects privacy by default', 'Port 80 blocks JSON', 'HTTP/2 disables status codes'], a: 1, ok: 'Spot on! Real-world browser policy ties HTTP/2 to TLS.', no: 'Cleartext HTTP/2 (`h2c`) is not used by standard web browsers.' },
+        { q: 'What makes `GET /orders/42/delete` a serious HTTP mistake?', o: ['Paths cannot contain numbers', '`GET` must be safe & read-only — link prefetchers or crawlers could accidentally delete data!', 'HTTPS rejects `GET`', 'Browsers cache `DELETE`'], a: 1, ok: 'Yes! Always use `POST`/`PUT`/`DELETE` for state mutations.', no: 'Never perform destructive actions inside a `GET` handler!' },
+        { q: 'Why is returning `200 OK` with `{"error": "DB down"}` dangerous?', o: ['JSON forbids error keys', 'Monitoring, load balancers, and retries think the request succeeded, hiding live outages!', 'TLS drops `200` replies', 'Browsers ignore `200` bodies'], a: 1, ok: 'Exact! Honest status codes power alerts and clients accurately.', no: 'Use proper `4xx`/`5xx` codes instead of disguising errors as `200`.' },
+        { q: 'What is HTTP/3\'s big advantage over HTTP/2 on flaky mobile networks?', o: ['Removes encryption', 'Runs over UDP (QUIC) so one lost packet stalls only its own stream instead of blocking every stream!', 'Skips DNS completely', 'Uses port 80'], a: 1, ok: 'Spot on! Independent streams fix TCP head-of-line blocking.', no: 'QUIC isolates packet loss per stream rather than freezing the whole socket.' },
+        { q: 'How long does a fresh TLS 1.3 handshake add on top of TCP?', o: ['5 RTT', '1 RTT (even faster with session resumption!)', '10 seconds', '0 bytes'], a: 1, ok: 'Yes! TLS 1.3 trimmed the older TLS 1.2 2-RTT handshake down to 1 RTT.', no: 'RFC 8446 cut cold TLS handshake latency to just 1 round-trip.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

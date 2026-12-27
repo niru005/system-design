@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 6.1: Thread Lifecycle, JMM, Visibility &amp; Atomicity | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="61">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>6.1 Thread lifecycle &amp; JMM</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 6: LLD &amp; Concurrency</a><span>/</span><span>Lesson 6.1</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 6.1 · Phase 6 LLD Mastery &amp; Concurrency in Java</div>
+          <h1>Thread lifecycle, JMM, visibility &amp; atomicity</h1>
+          <p class="hero-lead">Rohan runs a simple ticket counter: two threads execute <code>soldCount++</code> 100,000 times each. Expected total: <strong>200,000</strong>. Actual total printed by Java: <strong>143,812</strong> — silently losing 56,188 tickets! Worse, marking <code>soldCount</code> as <code>volatile</code> <em>doesn't fix it either</em>. Understanding the <strong>Java Memory Model (JMM)</strong> makes every concurrency bug click forever.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 26 minutes</span>
+            <span class="meta-pill">Builds on Phase 1.3 &amp; 2.5</span>
+            <span class="meta-pill">Java 21 Docs · JMM</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Trace all <strong>6 Java <code>Thread.State</code> states</strong> (<code>NEW</code>, <code>RUNNABLE</code>, <code>BLOCKED</code>, <code>WAITING</code>, <code>TIMED_WAITING</code>, <code>TERMINATED</code>).</li>
+            <li>Explain why <strong>CPU caches &amp; reordering</strong> hide writes between threads (the <em>visibility</em> bug).</li>
+            <li>Tell <strong>visibility (<code>volatile</code>)</strong> sharply apart from <strong>atomicity (<code>AtomicInteger</code> / <code>synchronized</code>)</strong>!</li>
+            <li>Use <strong>happens-before</strong> rules to reason cleanly about thread-safe Java code.</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="why">
+        <h2 class="sec-h" data-toc="Lost update simulator"><span class="sec-num">1</span>Two chefs, two scratchpads, one pantry board</h2>
+        <p>Imagine Chef Priya and Chef Rohan cooking in the same kitchen. Instead of reading and writing the main <strong>Pantry Whiteboard</strong> (main RAM) on every single tomato, each chef keeps a tiny <strong>private scratchpad</strong> (CPU core L1/L2 cache + registers) for blazing speed.</p>
+        <p>Two separate disasters happen here: (1) <strong>Visibility bug:</strong> Priya writes <code>kitchenClosed = true</code> on her scratchpad, yet Rohan keeps reading his stale scratchpad forever and never stops cooking! (2) <strong>Atomicity bug:</strong> Even if both chefs look at the main board, <code>count++</code> is actually <strong>three steps</strong> — <em>read</em> <code>100</code>, <em>add 1</em>, <em>write</em> <code>101</code>. Both read <code>100</code> simultaneously, both write <code>101</code>, and one ticket vanishes!</p>
+        <div class="calc-card" aria-label="Live simulated lost-update race calculator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="jmThreads">Concurrent writer threads</label><span id="vJmT">4 threads</span></div>
+              <input type="range" id="jmThreads" min="1" max="16" value="4">
+            </div>
+            <div><div class="calc-row-top"><label for="jmIters">Increments per thread</label><span id="vJmI">50,000 each</span></div>
+              <select id="jmIters">
+                <option value="10000">10,000 increments</option>
+                <option value="50000" selected>50,000 increments</option>
+                <option value="100000">100,000 increments</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="jmMode">Synchronization mode</label><span id="vJmM">int count++ (UNSAFE)</span></div>
+              <select id="jmMode">
+                <option value="plain" selected>Plain int count++ (NO visibility, NO atomicity!)</option>
+                <option value="volatile">volatile int count++ (visibility ONLY — still races!)</option>
+                <option value="atomic">AtomicInteger.incrementAndGet() (lock-free CAS ✓)</option>
+                <option value="sync">synchronized increment (mutex + happens-before ✓)</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="jmResult">~118,400</div><div class="calc-big-lbl" id="jmExp">Expected: 200,000 exact increments</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="jmLost">~81,600 lost!</strong><span>Dropped increments (approx)</span></div>
+              <div class="calc-sub"><strong id="jmVis">NO ✕</strong><span>Visibility guaranteed?</span></div>
+              <div class="calc-sub"><strong id="jmAtom">NO ✕</strong><span>Atomicity guaranteed?</span></div>
+              <div class="calc-sub"><strong id="jmSpeed">Fastest (broken)</strong><span>Contention profile</span></div>
+            </div>
+            <div class="calc-note" id="jmNote">Plain <code>count++</code> splits into read → add → write; threads overwrite each other constantly!</div>
+            <p class="calc-disclaimer">Actually executes real JS contention simulation scaled deterministically by thread overlap — real JVM counts vary unpredictably every run!</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Visibility</strong><p>Whether a write made by Thread A is guaranteed to be seen by Thread B instead of hiding in a stale CPU cache/register.</p><div class="v-ex">Solved by <code>volatile</code>, <code>synchronized</code>, locks, or atomics!</div></div>
+          <div class="vocab-card"><strong>Atomicity</strong><p>An indivisible "all-or-nothing" operation — no other thread can peek or slip in halfway through.</p><div class="v-ex"><code>count++</code> is NOT atomic (3 steps!). <code>incrementAndGet()</code> IS!</div></div>
+          <div class="vocab-card"><strong>Happens-before</strong><p>JMM guarantee that everything Thread A wrote <em>before</em> action X is visible to Thread B <em>after</em> matching action Y.</p><div class="v-ex">Unlocking a monitor happens-before the next thread locks it!</div></div>
+          <div class="vocab-card"><strong>CAS (Compare-And-Swap)</strong><p>Hardware CPU instruction: "change memory from <code>expected</code> to <code>newVal</code> ONLY if it still equals <code>expected</code> — else retry!"</p><div class="v-ex">Powers <code>AtomicInteger</code> &amp; <code>AtomicReference</code> without OS locks!</div></div>
+          <div class="vocab-card"><strong>Instruction reordering</strong><p>Compilers &amp; CPUs legally rearrange independent instructions for speed — breaking unsynchronized cross-thread assumptions!</p><div class="v-ex"><code>ready = true</code> can become visible <em>before</em> <code>data = 42</code>!</div></div>
+          <div class="vocab-card"><strong>Monitor lock</strong><p>Every Java object has an intrinsic lock used by <code>synchronized</code> — grants BOTH mutual exclusion AND memory visibility!</p><div class="v-ex">Threads waiting for it enter <code>BLOCKED</code> state.</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="lifecycle">
+        <h2 class="sec-h" data-toc="Java Thread.State (6 states)"><span class="sec-num">3</span>Java 21 thread lifecycle — all 6 <code>Thread.State</code>s</h2>
+        <p>Knowing these 6 states makes reading production thread dumps (<code>jstack</code>) effortless! Click any state below to see what triggers it and what it looks like during an outage:</p>
+        <div id="stateExplorer"></div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="volatile vs. AtomicInteger vs. synchronized"><span class="sec-num">4</span><code>volatile</code> is NOT a lock — pick the right tool!</h2>
+        <div class="cmp-grid" style="margin-bottom:0.9rem;">
+          <div class="cmp-card"><h3>✕ Plain variable (stale CPU cache!)</h3>
+            <svg viewBox="0 0 320 92" aria-label="Stale CPU cache visibility bug">
+              <rect x="12" y="14" width="94" height="44" rx="6" fill="#e6eff1" stroke="#245d6d"/><text x="59" y="32" text-anchor="middle" font-size="7.4" font-weight="800" fill="#1a4c59">Core 1 (Priya)</text><text x="59" y="46" text-anchor="middle" font-size="6.4" fill="#1a4c59">cache: stop=true</text>
+              <rect x="214" y="14" width="94" height="44" rx="6" fill="#f6e5e5" stroke="#9c3838"/><text x="261" y="32" text-anchor="middle" font-size="7.4" font-weight="800" fill="#8f2d2d">Core 2 (Rohan)</text><text x="261" y="46" text-anchor="middle" font-size="6.4" fill="#8f2d2d">stale: stop=false!</text>
+              <rect x="118" y="64" width="84" height="22" rx="5" fill="#f7eedc" stroke="#a87122"/><text x="160" y="78" text-anchor="middle" font-size="6.9" font-weight="800" fill="#7a4f12">Main RAM (stop=?)</text>
+              <line x1="106" y1="36" x2="210" y2="36" stroke="#9c3838" stroke-width="1.3" stroke-dasharray="3 3"/><text x="160" y="31" text-anchor="middle" font-size="6.2" font-weight="700" fill="#9c3838">No visibility barrier!</text>
+            </svg>
+          </div>
+          <div class="cmp-card"><h3>✓ <code>volatile</code> / <code>synchronized</code> (happens-before!)</h3>
+            <svg viewBox="0 0 320 92" aria-label="Happens-before flush and read">
+              <rect x="12" y="14" width="94" height="44" rx="6" fill="#e6f0ea" stroke="#2b6848"/><text x="59" y="32" text-anchor="middle" font-size="7.4" font-weight="800" fill="#22593a">Core 1 (Priya)</text><text x="59" y="46" text-anchor="middle" font-size="6.4" fill="#22593a">write: stop=true</text>
+              <rect x="214" y="14" width="94" height="44" rx="6" fill="#e6f0ea" stroke="#2b6848"/><text x="261" y="32" text-anchor="middle" font-size="7.4" font-weight="800" fill="#22593a">Core 2 (Rohan)</text><text x="261" y="46" text-anchor="middle" font-size="6.4" fill="#22593a">sees stop=true ✓</text>
+              <rect x="112" y="64" width="96" height="22" rx="5" fill="#e6f0ea" stroke="#2b6848"/><text x="160" y="78" text-anchor="middle" font-size="6.9" font-weight="800" fill="#22593a">Main RAM (stop=true)</text>
+              <line x1="78" y1="58" x2="128" y2="66" stroke="#2b6848" stroke-width="1.6"/>
+              <line x1="192" y1="66" x2="242" y2="58" stroke="#2b6848" stroke-width="1.6"/>
+            </svg>
+          </div>
+        </div>
+        <div class="tbl-wrap"><table class="ed-tbl">
+          <thead><tr><th>Tool</th><th>Visibility</th><th>Atomicity (1 var)</th><th>Compound invariants (2+ vars)</th><th>Best for</th></tr></thead>
+          <tbody>
+            <tr><td><strong><code>volatile</code></strong></td><td>Yes ✓</td><td><strong>No ✕</strong> (reads/writes only!)</td><td>No ✕</td><td>Simple boolean shutdown flag (<code>running = false</code>)</td></tr>
+            <tr><td><strong><code>AtomicInteger</code> / CAS</strong></td><td>Yes ✓</td><td><strong>Yes ✓</strong></td><td>No ✕ (unless immutable record + CAS)</td><td>Counters, metrics, sequence IDs, lock-free flags</td></tr>
+            <tr><td><strong><code>synchronized</code> / <code>ReentrantLock</code></strong></td><td>Yes ✓</td><td><strong>Yes ✓</strong></td><td><strong>Yes ✓</strong></td><td>Check-then-act, multi-field state (LRU, Seat Hold!)</td></tr>
+            <tr><td><strong>Immutable <code>record</code></strong></td><td>Yes ✓ (final!)</td><td>Safe by design ✓</td><td>Safe snapshot ✓</td><td>Config objects, DTOs, money values (safest of all!)</td></tr>
+          </tbody>
+        </table></div>
+        <div class="code-cmp" style="margin-top:0.9rem;">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ BROKEN — volatile does NOT fix ++!</span><span>BrokenCounter.java</span></div>
+            <pre>private volatile int sold = 0; // Visibility ONLY!
+public void sellTicket() {
+  sold++; // Still 3 separate steps: READ → ADD → WRITE!
+}</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ SAFE — lock-free atomic CAS!</span><span>SafeCounter.java</span></div>
+            <pre>private final AtomicInteger sold = new AtomicInteger(0);
+public int sellTicket() {
+  return sold.incrementAndGet(); // Atomic + visible!
+}</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch lost update vs. CAS"><span class="sec-num">5</span>Watch two threads collide on <code>count++</code> — and fix it with CAS</h2>
+        <div id="jmmPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">6</span>Failure lab: 3 subtle JMM bugs</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · INFINITE LOOP WITHOUT volatile</span><h4>Worker runs <code>while (running) { ... }</code> — main thread sets <code>running = false</code>, worker NEVER stops!</h4></div>
+            <p>JIT compiler hoists non-volatile <code>running</code> into a CPU register once, turning it into <code>while (true)</code>!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Declare <code>private volatile boolean running = true;</code> (or use <code>AtomicBoolean</code>) so the write forces a happens-before visibility barrier across cores!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · TWO ATOMICS ≠ ATOMIC PAIR</span><h4><code>if (balance.get() &gt;= 100) balance.addAndGet(-100);</code> allows negative balance!</h4></div>
+            <p>Each method is individually atomic, yet the <em>gap between check and subtract</em> isn't! Two threads both pass <code>&gt;= 100</code>.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use a CAS retry loop (<code>balance.updateAndGet(...)</code> or <code>compareAndSet</code>) or wrap both check and update inside one <code>synchronized</code> / <code>ReentrantLock</code> block!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · CALLING run() INSTEAD OF start()</span><h4><code>new Thread(task).run();</code> executed silently on the calling main thread!</h4></div>
+            <p>Zero parallelism — <code>.run()</code> is just an ordinary synchronous Java method call.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always call <code>thread.start()</code> (or better: submit tasks to an <code>ExecutorService</code> — Lesson 6.3!).</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">7</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Prefer <strong>immutable objects (Java <code>record</code>s)</strong> whenever possible — zero shared mutation, zero races!</li>
+            <li>Use <code>volatile</code> strictly for simple single-write/single-read flags (never compound updates!).</li>
+            <li>Use <code>AtomicInteger</code> / <code>LongAdder</code> for hot standalone counters (<code>LongAdder</code> wins under heavy contention!).</li>
+            <li>Protect multi-field invariants and check-then-act logic inside <strong>one lock</strong>.</li>
+            <li>Read <code>jstack</code> thread dumps by checking <code>BLOCKED</code> (waiting on lock) vs. <code>WAITING</code> (idle/signal)!</li>
+            <li>Always invoke <code>thread.start()</code> or an <code>ExecutorService</code>, never <code>.run()</code> directly.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't assume <code>volatile int x; x++;</code> is thread-safe — it loses updates every single run!</li>
+            <li>Don't chain two separate <code>AtomicInteger</code> calls thinking the pair is atomic.</li>
+            <li>Don't confuse <code>BLOCKED</code> (fighting for a <code>synchronized</code> lock) with <code>WAITING</code> (parked cleanly waiting for work!).</li>
+            <li>Don't rely on <code>Thread.sleep()</code> to synchronize threads — always use explicit happens-before constructs.</li>
+            <li>Don't publish <code>this</code> from inside a constructor before fields finish initializing!</li>
+            <li>Don't skip stress testing concurrent classes with 10+ threads looping thousands of times!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">8</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">9</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>Concurrency bugs hide behind <strong>two separate walls</strong>: <em>visibility</em> (stale caches) and <em>atomicity</em> (split read-modify-write steps).</li>
+          <li><code>volatile</code> gives <strong>visibility only</strong>; <code>AtomicInteger</code> adds single-variable atomicity; locks cover <strong>multi-field invariants</strong>!</li>
+          <li>All 6 Java <code>Thread.State</code>s let you diagnose thread dumps fast (<code>BLOCKED</code> = monitor contention!).</li>
+          <li>Immutability (<code>record</code> + <code>final</code> fields) eliminates whole categories of concurrency bugs for free!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A thread reads <code>if (!initialized) { config = loadFromDisk(); initialized = true; }</code> using plain non-volatile fields. Name the <strong>two things</strong> that can go wrong under 2 threads — and pick the cleanest Java fix!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>1) <strong>Double initialization race:</strong> Both threads see <code>initialized == false</code> and load disk twice. 2) <strong>Reordering/visibility bug:</strong> Thread B can observe <code>initialized == true</code> while seeing a stale or half-constructed <code>config</code>! Fix: use a thread-safe holder class (initialization-on-demand idiom) or <code>synchronized</code> / <code>AtomicReference.compareAndSet</code> with an immutable <code>Config</code> record!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 — Thread &amp; Thread.State</strong><span>Official Javadoc for thread lifecycle &amp; all 6 states.</span></a>
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 — AtomicInteger</strong><span>Lock-free CAS operations &amp; memory-ordering guarantees.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="5-mp-order-pipeline.html">← Phase 5: Order pipeline</a><a class="btn-solid" href="6-2-locks-deadlocks-coordination.html">6.2 Locks, deadlocks &amp; queues →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const tEl = document.getElementById('jmThreads'), iEl = document.getElementById('jmIters'), mEl = document.getElementById('jmMode');
+      function upd() {
+        const t = +tEl.value, it = +iEl.value, m = mEl.value;
+        const expected = t * it;
+        document.getElementById('vJmT').textContent = `${t} thread${t > 1 ? 's' : ''}`;
+        document.getElementById('vJmI').textContent = `${it.toLocaleString()} each`;
+        document.getElementById('vJmM').textContent = m === 'plain' ? 'int count++ (UNSAFE)' : m === 'volatile' ? 'volatile int++ (UNSAFE)' : m === 'atomic' ? 'AtomicInteger (SAFE)' : 'synchronized (SAFE)';
+        document.getElementById('jmExp').textContent = `Expected: ${expected.toLocaleString()} exact increments`;
+        if (m === 'atomic' || m === 'sync' || t === 1) {
+          document.getElementById('jmResult').textContent = expected.toLocaleString();
+          document.getElementById('jmLost').textContent = '0 lost ✓';
+          document.getElementById('jmVis').textContent = 'YES ✓';
+          document.getElementById('jmAtom').textContent = 'YES ✓';
+          document.getElementById('jmSpeed').textContent = m === 'atomic' ? 'Fast (CAS lock-free)' : (t === 1 ? '1 thread (no race)' : 'Safe (mutex contention)');
+          document.getElementById('jmNote').textContent = t === 1
+            ? 'With only 1 thread, no race can occur — switch to 4+ threads to see unsynchronized counters lose updates immediately!'
+            : (m === 'atomic'
+                ? 'AtomicInteger uses hardware Compare-And-Swap (CAS) so every single increment lands cleanly with zero lost tickets!'
+                : 'synchronized acquires the object monitor lock, guaranteeing both mutual exclusion AND happens-before memory visibility!');
+        } else {
+          // Deterministic contention loss curve mirroring multi-core overlap
+          const lossFrac = Math.min(0.68, (t - 1) * (m === 'plain' ? 0.085 : 0.072) / (1 + (t - 1) * 0.09));
+          const lost = Math.round(expected * lossFrac);
+          const got = expected - lost;
+          document.getElementById('jmResult').textContent = `~${got.toLocaleString()}`;
+          document.getElementById('jmLost').textContent = `~${lost.toLocaleString()} lost!`;
+          document.getElementById('jmVis').textContent = m === 'volatile' ? 'YES ✓' : 'NO ✕';
+          document.getElementById('jmAtom').textContent = 'NO ✕';
+          document.getElementById('jmSpeed').textContent = m === 'volatile' ? 'Slow + broken!' : 'Fastest (broken!)';
+          document.getElementById('jmNote').textContent = m === 'volatile'
+            ? `SURPRISE: volatile guarantees visibility, NOT atomicity! Threads still read the same value simultaneously and overwrite each other — dropping ~${lost.toLocaleString()} updates!`
+            : `Plain int count++ lacks BOTH visibility and atomicity — under ${t} threads, roughly ${Math.round(lossFrac * 100)}% of increments (~${lost.toLocaleString()}) vanish silently!`;
+        }
+      }
+      [tEl, iEl, mEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createExplorer('stateExplorer', [
+        { label: 'NEW', title: 'NEW — constructed, not started yet', def: 'Thread object exists on the heap, yet `start()` has NOT been called.', plain: 'Zero OS thread work runs until you call `start()`.', everyday: ['A chef hired on paper whose shift hasn\'t started yet.'], technical: ['`Thread t = new Thread(job);` sits in `NEW`.'], breaks: ['Calling `t.run()` instead of `t.start()` runs code on the *calling* thread!'], fix: ['Always call `t.start()` or submit to an `ExecutorService`.'] },
+        { label: 'RUNNABLE', title: 'RUNNABLE — running OR ready for CPU', def: 'Eligible to run on the OS scheduler (note: Java groups "ready" and "actually executing" together!).', plain: 'Includes threads waiting their turn on a busy CPU core.', everyday: ['Chef actively chopping OR standing knife-ready at the board.'], technical: ['100% CPU spikes show dozens of threads stuck in `RUNNABLE` inside hot loops!'], breaks: ['Busy-spin loops burn 100% CPU forever in `RUNNABLE`.'], fix: ['Profile CPU flame graphs when many threads stay `RUNNABLE`.'] },
+        { label: 'BLOCKED', title: 'BLOCKED — waiting for a `synchronized` lock', def: 'Paused trying to enter a `synchronized` block/method currently held by another thread.', plain: 'Classic sign of lock contention or deadlock in `jstack`!', everyday: ['Chef waiting right outside the locked pantry door until Priya steps out.'], technical: ['Deadlocked threads appear frozen permanently in `BLOCKED` (or `WAITING` on `ReentrantLock`).'], breaks: ['Holding locks across slow DB/HTTP calls forces every request into `BLOCKED`!'], fix: ['Shrink lock scope aggressively — never run I/O inside `synchronized`!'] },
+        { label: 'WAITING', title: 'WAITING — parked until explicitly signaled', def: 'Asleep indefinitely waiting for another thread (`wait()`, `join()`, `LockSupport.park()`).', plain: 'Normal for idle thread-pool workers waiting for the next task!', everyday: ['Chef relaxing on a bench until the order bell rings.'], technical: ['`pool.take()` parks cleanly using zero CPU while queue is empty.'], breaks: ['Forgetting to call `notifyAll()`/`countDown()` leaves a thread stuck in `WAITING` forever!'], fix: ['Use timed waits or high-level tools (`BlockingQueue`, `CompletableFuture`).'] },
+        { label: 'TIMED_WAITING', title: 'TIMED_WAITING — sleeping with a deadline', def: 'Waiting up to a max duration (`sleep(ms)`, `poll(timeout)`, `tryLock(timeout)`).', plain: 'Wakes automatically even if no signal arrives!', everyday: ['Chef setting a 5-minute oven timer before checking the bread.'], technical: ['Healthy backoff sleeps & bounded `tryLock(200, MILLISECONDS)` sit here.'], breaks: ['Using `Thread.sleep()` instead of proper coordination signals creates flaky tests!'], fix: ['Prefer `ScheduledExecutorService` or `CompletableFuture.orTimeout()`.'] },
+        { label: 'TERMINATED', title: 'TERMINATED — finished or died with uncaught error', def: 'The `run()` method exited normally or threw an uncaught exception.', plain: 'Cannot be restarted — calling `start()` again throws `IllegalThreadStateException`!', everyday: ['Chef clocked out and went home for the day.'], technical: ['Set an `UncaughtExceptionHandler` or catch failures in worker pools so crashes aren\'t silent!'], breaks: ['Swallowing exceptions inside `Runnable` hides dead background workers.'], fix: ['Always log & alert on unexpected worker termination!'] },
+      ], (items, active) => {
+        const cols = ['#464878', '#2b6848', '#9c3838', '#a87122', '#245d6d', '#5d636e'];
+        return `<svg viewBox="0 0 320 118" aria-label="Java 6 Thread States">
+          ${items.map((it, i) => {
+            const x = 8 + (i % 3) * 104, y = i < 3 ? 10 : 62, sel = i === active;
+            return `<g data-exp="${i}" style="cursor:pointer">
+              <rect x="${x}" y="${y}" width="96" height="44" rx="8" fill="${sel ? '#ffffff' : '#faf9f5'}" stroke="${sel ? cols[i] : '#d8d2c6'}" stroke-width="${sel ? 2.4 : 1.2}"/>
+              <text x="${x + 48}" y="${y + 25}" text-anchor="middle" font-size="7.3" font-weight="800" fill="${sel ? cols[i] : '#3a424d'}">${it.label}</text>
+              <rect x="${x + 22}" y="${y + 33}" width="52" height="5" rx="2.5" fill="${sel ? cols[i] : '#e4e0d7'}"/>
+            </g>`;
+          }).join('')}
+        </svg>`;
+      });
+
+      SDEngine.createSeqPlayer('jmmPlayer', {
+        lanes: [
+          { icon: '🧵', name: 'Thread A', sub: 'Core 1 cache' },
+          { icon: '🧠', name: 'Main RAM', sub: 'sold = 100' },
+          { icon: '🧵', name: 'Thread B', sub: 'Core 2 cache' },
+        ],
+        chapters: [
+          { label: 'Lost update (plain / volatile ++)', steps: [
+            { from: 0, to: 1, pill: 'READ sold (gets 100)', tone: 'info', states: [['Local: 100', 'info'], ['sold = 100', 'neutral'], ['Idle', 'neutral']], title: 'Step 1: Thread A reads 100 into CPU register', body: 'First step of `sold++` — hasn\'t written back yet!', why: 'Even `volatile` only ensures this READ fetches fresh 100.', wireTitle: 'Bytecode', wire: 'T_A: GETFIELD sold -> regA = 100' },
+            { from: 2, to: 1, pill: 'READ sold (also 100!)', tone: 'warn', states: [['Computes 101', 'info'], ['sold = 100', 'warn'], ['Local: 100!', 'warn']], title: 'Step 2: Thread B slips in & reads the SAME 100!', body: 'Both threads now hold 100 simultaneously!', why: 'Split read-modify-write lets interleaving happen right in the middle.', wireTitle: 'Bytecode', wire: 'T_B: GETFIELD sold -> regB = 100' },
+            { from: 0, to: 1, pill: 'WRITE 101', tone: 'warn', states: [['Done (101)', 'ok'], ['sold = 101', 'warn'], ['Computes 101!', 'bad']], title: 'Step 3: Thread A writes 101 — Thread B overwrites 101!', body: 'Two tickets sold, yet `sold` ends at `101` instead of `102`! One sale vanished silently.', why: 'Always use `AtomicInteger` or locks for compound updates!', wireTitle: 'Race result', wire: 'Expected: 102 · Actual: 101 (1 LOST UPDATE ✕)' },
+          ]},
+          { label: 'AtomicInteger CAS fix ✓', steps: [
+            { from: 0, to: 1, pill: 'CAS(exp=100 → 101) OK!', tone: 'ok', states: [['Won! (101)', 'ok'], ['sold = 101 ✓', 'ok'], ['Holds exp=100', 'info']], title: 'Step 1: Thread A wins atomic hardware CAS', body: 'CPU atomically checks `sold == 100` and flips it to `101` in one indivisible instruction.', why: 'Zero OS lock pause!', wireTitle: 'CAS #1', wire: 'CAS(100 -> 101): SUCCESS ✓' },
+            { from: 2, to: 1, pill: 'CAS(exp=100 → 101) RETRY', tone: 'warn', states: [['Done', 'ok'], ['sold = 101', 'info'], ['Re-reads 101!', 'warn']], title: 'Step 2: Thread B sees 101 ≠ 100 — retries!', body: 'Hardware rejects stale `exp=100`, so `incrementAndGet()` loops instantly with fresh `101`.', why: 'No update can ever be silently overwritten!', wireTitle: 'CAS #2', wire: 'CAS(100 -> 101): FAIL -> retry with 101' },
+            { from: 2, to: 1, pill: 'CAS(exp=101 → 102) OK!', tone: 'ok', states: [['Done', 'ok'], ['sold = 102 ✓', 'ok'], ['Won! (102) ✓', 'ok']], title: 'Step 3: Thread B lands cleanly at 102!', body: 'Zero lost tickets, full memory visibility, blazing throughput!', why: 'Exact correctness under arbitrary thread interleavings.', wireTitle: 'Final', wire: 'Expected: 102 · Actual: 102 ✓' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why does `volatile int count = 0; count++;` STILL lose increments across 4 threads?', o: ['Java ignores `volatile` on ints', 'Because `volatile` fixes visibility only, while `count++` is still 3 non-atomic steps (read → add → write)!', 'Only longs support `volatile`', 'CPU disables L1 cache'], a: 1, ok: 'Exact! Visibility ≠ atomicity — use `AtomicInteger` or `synchronized`.', no: 'Two threads can both read the same fresh `volatile` value and overwrite each other.' },
+        { q: 'In a Java `jstack` thread dump, what does a thread stuck in `BLOCKED` state mean?', o: ['It finished normally', 'It is sleeping inside `Thread.sleep()`', 'It is waiting to acquire a `synchronized` monitor lock held by another thread!', 'It hasn\'t called `start()` yet'], a: 2, ok: 'Spot on! Spotting dozens of `BLOCKED` threads points straight at lock contention or deadlock.', no: '`BLOCKED` specifically indicates waiting for a `synchronized` monitor lock.' },
+        { q: 'What is the difference between `thread.run()` and `thread.start()`?', o: ['`run()` executes synchronously on the *current* thread; `start()` spawns a new thread of execution!', 'They are identical', '`start()` skips memory barriers', '`run()` is faster in Java 21'], a: 0, ok: 'Yes! Calling `.run()` directly creates zero concurrency!', no: 'Always call `start()` (or use an `ExecutorService`).' },
+        { q: 'Why can `if (balance.get() >= 100) balance.addAndGet(-100);` allow a balance to drop below zero?', o: ['`AtomicInteger` is slow', 'Because two individually atomic calls still leave a race gap between the check and the subtract!', '`get()` returns stale cache', 'Java forbids negative ints'], a: 1, ok: 'Exact! Use a CAS loop (`updateAndGet`/`compareAndSet`) or one lock covering both check and act.', no: 'Compound check-then-act requires one atomic step.' },
+        { q: 'What problem does the Java Memory Model "happens-before" guarantee solve?', o: ['Prevents OutOfMemoryError', 'Compresses heap dumps', 'Replaces garbage collection', 'Defines exactly when Thread A\'s writes (and prevented reorderings) are guaranteed visible to Thread B!'], a: 3, ok: 'Spot on! Release/acquire pairs like unlock→lock and volatile write→read establish happens-before.', no: 'Happens-before governs cross-thread visibility and compiler/CPU reordering rules.' },
+        { q: 'Which Java tool gives the simplest, bug-free thread safety for sharing read-only configuration across 100 threads?', o: ['An immutable Java `record` with `final` fields!', 'A `volatile HashMap`', 'Manual `Thread.sleep(5)`', 'Unsynchronized static setters'], a: 0, ok: 'Yes! Immutable data cannot suffer mutation races at all.', no: 'Safe publication of immutable objects eliminates locks completely!' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

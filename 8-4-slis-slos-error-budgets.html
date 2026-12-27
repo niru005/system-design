@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 8.4: SLIs, SLOs, SLAs &amp; Error Budgets | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="84">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>8.4 SLIs, SLOs &amp; error budgets</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 8: Observability &amp; SRE</a><span>/</span><span>Lesson 8.4</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 8.4 · Phase 8 Observability, Capacity Math &amp; SRE</div>
+          <h1>SLIs, SLOs, SLAs &amp; error budgets</h1>
+          <p class="hero-lead"><strong>100% uptime is the wrong target!</strong> Users can't even tell the difference between <code>99.99%</code> and <code>100%</code> over flaky mobile Wi-Fi — yet chasing that last <code>0.01%</code> freezes launches and costs 10× more! Google SRE solves the clash between shipping features and staying reliable using <strong>SLIs, SLOs, SLAs, and Error Budgets</strong>.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">Builds on 8.2 &amp; 8.3</span>
+            <span class="meta-pill">Google SRE Workbook</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Tell <strong>SLI</strong> (measurement), <strong>SLO</strong> (internal goal), and <strong>SLA</strong> (external contract!) apart cleanly.</li>
+            <li>Convert any target availability into exact <strong>error budget downtime</strong> (<code>99.9% = 43.8 min/mo</code>!).</li>
+            <li>Use <strong>error-budget policies</strong> to balance shipping speed vs. stability objectively!</li>
+            <li>Explain why external <strong>SLA</strong> must always be <em>looser</em> than internal <strong>SLO</strong>!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="calc">
+        <h2 class="sec-h" data-toc="Error budget calculator"><span class="sec-num">1</span>Interactive: how much downtime does your SLO allow?</h2>
+        <div class="calc-card" aria-label="SLO downtime and error budget calculator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="slTarget">Target Availability (SLO)</label><span id="vSlT">99.9% ("three nines")</span></div>
+              <select id="slTarget">
+                <option value="99">99.0% (two nines — internal tool)</option>
+                <option value="99.5">99.5% (small SaaS)</option>
+                <option value="99.9" selected>99.9% (three nines — standard API!)</option>
+                <option value="99.95">99.95% (critical commerce)</option>
+                <option value="99.99">99.99% (four nines — payments core!)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="slUsed">Budget burned so far this month</label><span id="vSlU">35% burned</span></div>
+              <input type="range" id="slUsed" min="0" max="120" value="35">
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="slMin">43.8 min/mo</div><div class="calc-big-lbl">Allowed bad/downtime per 30.4-day month</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="slYr">8.8 hrs/yr</strong><span>Yearly error budget</span></div>
+              <div class="calc-sub"><strong id="slPolicy">Ship normally ✓</strong><span>Release gate policy</span></div>
+            </div>
+            <div class="calc-note" id="slNote">At 99.9%, up to 0.1% of requests (~43.8 min/mo equivalent) may fail — plenty of breathing room to ship safely while catching regressions fast!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>SLI vs. SLO vs. SLA vs. Error Budget</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>SLI (Indicator)</strong><p>The exact quantitative metric measuring user happiness: <code>good_events / valid_total_events</code>.</p><div class="v-ex">"% of checkout requests returning &lt; 5xx and &lt; 500 ms."</div></div>
+          <div class="vocab-card"><strong>SLO (Objective)</strong><p>Your team's internal target for an SLI over a rolling window (e.g., <strong>99.9% over 30 days</strong>).</p><div class="v-ex">Breaching triggers engineering focus — not lawyers!</div></div>
+          <div class="vocab-card"><strong>SLA (Agreement)</strong><p>The legal contract with paying customers carrying <strong>financial credits/penalties</strong> if broken.</p><div class="v-ex">Always looser than SLO (e.g., SLO 99.95% → SLA 99.9%)!</div></div>
+          <div class="vocab-card"><strong>Error Budget</strong><p><code>100% − SLO</code>: the allowance of unreliability you can spend on risky deploys, experiments &amp; maintenance!</p><div class="v-ex">Budget hits 0% → pause feature launches &amp; fix reliability!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Internal SLO vs. External SLA"><span class="sec-num">3</span>Why internal SLO must sit tighter than external SLA</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>Layered reliability cushion</h3>
+            <svg viewBox="0 0 320 92" aria-label="SLO tighter than SLA cushion">
+              <rect x="16" y="18" width="288" height="24" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="160" y="33" text-anchor="middle" font-size="7.4" font-weight="800" fill="#22593a">Internal SLO: 99.95% (~22 min/mo) → Engineers act early!</text>
+              <rect x="16" y="52" width="288" height="24" rx="6" fill="#f7eedc" stroke="#a87122" stroke-width="1.5"/><text x="160" y="67" text-anchor="middle" font-size="7.4" font-weight="800" fill="#7a4f12">External SLA: 99.9% (~43.8 min/mo) → Legal refund zone</text>
+            </svg>
+          </div>
+          <div class="cmp-card"><h3>Burn-rate alerting beats static spikes</h3>
+            <svg viewBox="0 0 320 92" aria-label="Error budget burn rate">
+              <rect x="16" y="14" width="136" height="64" rx="6" fill="#f6e5e5" stroke="#9c3838"/><text x="84" y="36" text-anchor="middle" font-size="7.4" font-weight="800" fill="#8f2d2d">14.4× fast burn</text><text x="84" y="52" text-anchor="middle" font-size="6.4" fill="#8f2d2d">2% budget gone in 1 hr</text><text x="84" y="66" text-anchor="middle" font-size="6.8" font-weight="800" fill="#9c3838">PAGE ON-CALL NOW!</text>
+              <rect x="168" y="14" width="136" height="64" rx="6" fill="#f7eedc" stroke="#a87122"/><text x="236" y="36" text-anchor="middle" font-size="7.4" font-weight="800" fill="#7a4f12">1× slow burn</text><text x="236" y="52" text-anchor="middle" font-size="6.4" fill="#7a4f12">Uses budget over 30d</text><text x="236" y="66" text-anchor="middle" font-size="6.8" font-weight="800" fill="#a87122">Ticket (no 2 AM page!)</text>
+            </svg>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch error budget pause deploys"><span class="sec-num">4</span>Watch a bad release burn 100% error budget → feature freeze!</h2>
+        <div id="slPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 SLO mistakes</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · PROMISING 99.99% ABOVE DEPENDENCIES</span><h4>Your app runs on a 99.9% cloud DB yet promises a 99.99% SLA!</h4></div>
+            <p>Your SLA can never reliably exceed your critical single-region dependencies (math: <code>0.999</code> caps you!).</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Compute composite dependency ceilings first — or add multi-region redundancy before promising four nines!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · NO AGREED ERROR-BUDGET POLICY</span><h4>Budget hit 0% and product team still forced risky Friday launches!</h4></div>
+            <p>An SLO without a pre-agreed policy is just a pretty number on a wall.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Sign off upfront with product leadership: <em>"When 30-day budget hits 0%, feature launches pause until reliability fixes restore headroom!"</em></p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · MEASURING SERVER CPU AS SLI</span><h4>CPU hit 90% — SLI looked "bad" even though 100% of users saw 20 ms!</h4></div>
+            <p>Users care about <strong>availability &amp; latency</strong>, not whether CPU is busy doing useful work.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Pick user-centric SLIs (request success ratio &amp; latency threshold) measured as close to the user/load balancer as possible!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Measure <strong>SLIs</strong> from the user's perspective (success rate &amp; latency at the edge/LB).</li>
+            <li>Set internal <strong>SLO tighter than external SLA</strong> so engineers react before legal credits trigger!</li>
+            <li>Get leadership sign-off on an explicit <strong>error-budget freeze policy</strong> before outages happen.</li>
+            <li>Use <strong>multi-window burn-rate alerts</strong> (page on fast burn, ticket on slow burn!).</li>
+            <li>Remember even planned maintenance counts toward downtime from a user's perspective!</li>
+            <li>Start with <strong>2–3 simple SLOs</strong> (availability + latency for core flow) — add more only when needed.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't target <strong>100% uptime</strong> — it stalls innovation and wastes 10× engineering effort!</li>
+            <li>Don't promise a 99.99% SLA when you depend on a single-region 99.9% database!</li>
+            <li>Don't use internal CPU/RAM numbers as your primary user SLI.</li>
+            <li>Don't exclude <code>5xx</code> timeouts from your availability SLI denominator!</li>
+            <li>Don't blame engineers for normal controlled experiments within error budget.</li>
+            <li>Don't set SLO == SLA with zero reaction margin!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>SLI</strong> = what you measure; <strong>SLO</strong> = internal target; <strong>SLA</strong> = legal customer contract!</li>
+          <li><strong>99.9%</strong> = ~43.8 min/mo; <strong>99.99%</strong> = ~4.4 min/mo (10× harder for every extra nine!).</li>
+          <li>Keep internal <strong>SLO tighter than SLA</strong> so teams react well before refunds trigger.</li>
+          <li><strong>Error budget</strong> aligns Dev &amp; Ops: spend budget on innovation, freeze risky releases when empty!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Your SaaS has a <code>99.9%</code> external SLA (~43.8 min/mo downtime). Suggest a smart internal SLO and write one crisp 1-sentence error-budget rule when budget hits 0%!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Set internal SLO to <strong><code>99.95%</code> (~22 min/mo)</strong> — giving engineers ~22 min of cushion before breaching the customer SLA. Policy: <em>"When the rolling 30-day error budget hits 0%, pause non-security feature launches and dedicate sprints to reliability fixes &amp; postmortem action items until headroom recovers!"</em></p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://sre.google/workbook/implementing-slos/" target="_blank" rel="noopener noreferrer"><strong>Google SRE Workbook — Implementing SLOs</strong><span>Burn-rate alerts, error-budget policies &amp; real examples.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="8-3-logs-metrics-traces.html">← 8.3 Logs, metrics &amp; traces</a><a class="btn-solid" href="8-5-alerting-oncall-postmortems.html">8.5 Alerting &amp; postmortems →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const tEl = document.getElementById('slTarget'), uEl = document.getElementById('slUsed');
+      function upd() {
+        const pct = +tEl.value, used = +uEl.value;
+        document.getElementById('vSlT').textContent = `${pct}%`;
+        document.getElementById('vSlU').textContent = `${used}% burned`;
+        const badFrac = (100 - pct) / 100;
+        const minMo = badFrac * 30.44 * 24 * 60;
+        const hrsYr = badFrac * 365 * 24;
+        document.getElementById('slMin').textContent = minMo >= 60 ? `${(minMo / 60).toFixed(1)} hrs/mo` : `${minMo.toFixed(1)} min/mo`;
+        document.getElementById('slYr').textContent = hrsYr >= 2 ? `${hrsYr.toFixed(1)} hrs/yr` : `${(hrsYr * 60).toFixed(0)} min/yr`;
+        document.getElementById('slPolicy').textContent = used < 70 ? 'Ship normally ✓' : used < 100 ? 'Slow risky deploys ⚠️' : 'FREEZE features! ✕';
+        document.getElementById('slNote').textContent = used >= 100
+          ? `ERROR BUDGET EXHAUSTED (${used}%)! Under a signed SRE policy, risky feature launches pause until reliability fixes restore SLO margin.`
+          : `At ${pct}% SLO, you get ${(minMo >= 60 ? (minMo/60).toFixed(1)+' hrs' : minMo.toFixed(1)+' min')}/month of allowed error budget. Remaining: ${Math.max(0, 100 - used)}% (${(minMo * Math.max(0, 100 - used) / 100).toFixed(1)} min).`;
+      }
+      [tEl, uEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createSeqPlayer('slPlayer', {
+        lanes: [
+          { icon: '🚀', name: 'Release', sub: 'Deploys v4.2' },
+          { icon: '📉', name: 'Error Budget', sub: '43.8 min/mo' },
+          { icon: '👩‍💻', name: 'SRE / Team', sub: 'Agreed policy' },
+        ],
+        chapters: [
+          { label: 'Budget hits 0% → objective freeze!', steps: [
+            { from: 0, to: 1, pill: 'v4.2 causes 45 min 5xx!', tone: 'bad', states: [['Bad deploy', 'bad'], ['100% BURNED ✕', 'bad'], ['Paged!', 'warn']], title: 'Step 1: Outage consumes entire monthly budget', body: 'Rolling 30-day budget drops from 100% → 0%.', why: 'Objective number — zero politics between Dev & Ops!', wireTitle: 'Budget', wire: 'SLO=99.9% (43.8m allowed) · burned=45m (103%)' },
+            { from: 1, to: 2, pill: 'Freeze policy triggers ✓', tone: 'ok', states: [['Features paused', 'warn'], ['Rebuilding margin', 'info'], ['Fix reliability ✓', 'ok']], title: 'Step 2: Team pauses risky launches & hardens canary checks', body: 'Fixes root cause, adds automated rollback, resumes features once budget recovers!', why: 'Turns every outage into concrete long-term stability.', wireTitle: 'Policy', wire: 'Action: pause non-critical features; prioritize P0 postmortem fixes' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Roughly how much total downtime per month is allowed under a **99.9% ("three nines")** availability SLO?', o: ['4.4 minutes', '~43.8 minutes!', '7.2 hours', '0 seconds'], a: 1, ok: 'Exact! Great SRE anchor to keep memorized (`99.99%` is ~4.4 min/mo!).', no: '`0.001 × 30.44 × 24 × 60 ≈ 43.8 min/month`.' },
+        { q: 'What distinguishes an **SLA** from an **SLO**?', o: ['They are identical', 'SLO is an internal engineering goal; SLA is an external legal contract with penalties/refunds!', 'SLA ignores uptime', 'SLO uses dollars'], a: 1, ok: 'Spot on! Keep internal SLO tighter than SLA so teams act before penalties hit.', no: 'SLAs carry business/legal consequences for customers.' },
+        { q: 'Why is aiming for **100% uptime** almost always a bad engineering decision?', o: ['Users on mobile networks still drop packets, and chasing 100% costs 10× more while blocking feature velocity!', 'HTTP forbids 100%', 'Servers cannot stay on', 'Redis requires downtime'], a: 0, ok: 'Yes! Pick the lowest "nines" that keeps users genuinely delighted.', no: 'Every extra nine adds exponential cost and operational friction.' },
+        { q: 'Your internal app relies on a single-region cloud database whose SLA is **99.9%**. Can you honestly promise a **99.99%** SLA?', o: ['Yes easily', 'NO — your serial availability cannot exceed your critical un-replicated dependency without multi-region failover!', 'Only with gRPC', 'Only on Mondays'], a: 1, ok: 'Exact! Dependency ceilings bound realistic SLAs.', no: 'Always multiply critical-path component availabilities.' },
+        { q: 'Which metric makes the BEST user-facing availability **SLI**?', o: ['CPU % under 70%', 'Disk bytes free', 'Proportion of valid user requests returning success (`!5xx`) under target latency!', 'JVM heap size'], a: 2, ok: 'Spot on! Measure what real users actually feel.', no: 'Hardware gauges are diagnostic causes, not user-facing SLIs.' },
+        { q: 'What is the agreed purpose of an **error budget** hitting 0%?', o: ['Fire the on-call engineer', 'Objectively pause risky feature launches until teams invest in reliability fixes!', 'Disable alerts', 'Raise SLA target'], a: 1, ok: 'Yes! Turns Dev vs. Ops arguments into shared data-driven decisions.', no: 'Error budgets balance shipping velocity and reliability fairly.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

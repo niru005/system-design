@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 7.7: Distributed Locks &amp; Fencing Tokens | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="77">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>7.7 Distributed locks &amp; fencing</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 7: Distributed Systems</a><span>/</span><span>Lesson 7.7</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 7.7 · Phase 7 Distributed Systems Core</div>
+          <h1>Distributed locks &amp; fencing tokens</h1>
+          <p class="hero-lead">Why can a plain Redis lock with a TTL <strong>still silently corrupt your database</strong>? Client 1 acquires the lock, pauses for 35 seconds during a JVM garbage-collection freeze, its lock expires, and Client 2 acquires the lock and writes safely. When Client 1 wakes up, it <em>still believes it holds the lock</em> and overwrites Client 2! Only a <strong>monotonic fencing token enforced by the storage layer itself</strong> closes that gap completely.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 22 minutes</span>
+            <span class="meta-pill">Builds on 7.4 &amp; 7.6</span>
+            <span class="meta-pill">Martin Kleppmann · Fencing</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Explain <strong>efficiency locks</strong> (avoid duplicate work!) vs. <strong>correctness locks</strong> (never corrupt data!).</li>
+            <li>Trace Kleppmann's classic <strong>GC-pause zombie-writer</strong> bug defeating plain TTL locks.</li>
+            <li>Write the exact atomic <strong>fencing-token SQL</strong>: <code>WHERE fencing_token &lt;= :incoming</code> — allowing idempotent retries of the <em>same</em> valid token while rejecting strictly <em>older</em> tokens!</li>
+            <li>Safely unlock a Redis lock using a <strong>compare-and-delete Lua script</strong> checking your owner token!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="sim">
+        <h2 class="sec-h" data-toc="Live fencing-token gate"><span class="sec-num">1</span>Interactive: test the storage fencing-token gate!</h2>
+        <p>Current highest fencing token accepted by PostgreSQL starts at <strong><code>33</code></strong>. Try sending a <strong>stale token (<code>33</code> vs. <code>34</code>)</strong>, an <strong>idempotent retry with the exact same valid token (<code>==</code>!)</strong>, and a <strong>newer leader token</strong>:</p>
+        <div class="calc-card" aria-label="Interactive fencing token SQL gate simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="ftCur">Highest token stored in DB</label><span id="vFtCur">token = 34</span></div>
+              <div style="font-size:0.78rem;color:#b7c4d1;">Condition: <code>WHERE last_token &lt;= :incoming</code></div>
+            </div>
+            <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+              <button type="button" class="btn-out" id="btnFtStale">Write w/ STALE token 33</button>
+              <button type="button" class="btn-solid" id="btnFtRetry">Retry w/ SAME token 34</button>
+              <button type="button" class="btn-solid" id="btnFtNew">Write w/ NEW token 35</button>
+              <button type="button" class="btn-out" id="btnFtReset">Reset (token=34)</button>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="ftRes">Ready</div><div class="calc-big-lbl" id="ftSub">Stored last_token = 34 (Client 2)</div></div>
+            <div class="calc-note" id="ftNote">Notice how <code>&lt;=</code> lets Client 2 safely retry its own write with token 34 (idempotent!), while atomically blocking zombie Client 1's older token 33!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Efficiency vs. Correctness lock</strong><p><em>Efficiency:</em> avoids doing duplicate work (rare duplicate OK). <em>Correctness:</em> prevents permanent data corruption (demands fencing tokens!).</p><div class="v-ex">Sending 1 extra report = efficiency. Charging twice = correctness!</div></div>
+          <div class="vocab-card"><strong>Fencing token</strong><p>A strictly increasing integer (<code>33, 34, 35…</code>) handed out by the lock service every time a lock is granted.</p><div class="v-ex">Storage checks &amp; rejects any token <code>&lt; last_token</code>!</div></div>
+          <div class="vocab-card"><strong>Owner-token unlock</strong><p>Deleting a Redis lock ONLY if its stored value equals your unique random UUID (via Lua script) — never delete someone else's lock!</p><div class="v-ex">Plain <code>DEL lockKey</code> can unlock Client 2's active lease!</div></div>
+          <div class="vocab-card"><strong>Pause / zombie writer</strong><p>Any thread stalled by GC, VM pause, or slow TCP queue whose lock lease expired while it was asleep.</p><div class="v-ex">Checking local clock before writing still leaves a tiny race window!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Exact fencing-token SQL"><span class="sec-num">3</span>SQL: broken <code>&lt;</code>-only myth vs. retry-safe <code>&lt;=</code> fencing gate!</h2>
+        <div class="cmp-card" style="margin-bottom:0.9rem;">
+          <svg viewBox="0 0 600 100" aria-label="GC pause fencing token rejection">
+            <rect x="14" y="14" width="144" height="36" rx="6" fill="#f6e5e5" stroke="#9c3838" stroke-width="1.5"/><text x="86" y="29" text-anchor="middle" font-size="7.3" font-weight="800" fill="#8f2d2d">Client 1 (token=33)</text><text x="86" y="42" text-anchor="middle" font-size="6.1" fill="#8f2d2d">GC paused 35s → wakes!</text>
+            <rect x="14" y="58" width="144" height="32" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="86" y="77" text-anchor="middle" font-size="7.3" font-weight="800" fill="#22593a">Client 2 (token=34) ✓</text>
+            <line x1="158" y1="74" x2="292" y2="54" stroke="#2b6848" stroke-width="1.8"/>
+            <text x="225" y="73" text-anchor="middle" font-size="6.4" font-weight="700" fill="#22593a">1st: writes token=34 ✓</text>
+            <line x1="158" y1="32" x2="292" y2="44" stroke="#9c3838" stroke-width="1.8" stroke-dasharray="4 2"/>
+            <text x="225" y="28" text-anchor="middle" font-size="6.4" font-weight="700" fill="#9c3838">2nd: sends token=33 → 0 rows!</text>
+            <rect x="292" y="24" width="292" height="52" rx="7" fill="#e6eff1" stroke="#245d6d" stroke-width="1.8"/>
+            <text x="438" y="46" text-anchor="middle" font-size="8.0" font-weight="800" fill="#1a4c59">Storage Gate (PostgreSQL)</text>
+            <text x="438" y="61" text-anchor="middle" font-size="6.9" font-weight="700" fill="#245d6d">WHERE last_token &lt;= :incoming (rejects 33, allows retry 34!)</text>
+          </svg>
+        </div>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ UNSAFE — Rejects own retry OR ignores fencing!</span><span>bad_fence.sql</span></div>
+            <pre>-- Mistake A: no token check -> zombie Client 1 overwrites!
+UPDATE configs SET val = :v WHERE id = :id;
+-- Mistake B: strict '&lt;' breaks valid idempotent retry of token 34!
+-- WHERE last_token &lt; :incoming  -- blocks Client 2's own retry!</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ Exact retry-safe atomic fencing SQL!</span><span>safe_fence.sql</span></div>
+            <pre>UPDATE configs
+SET val = :v, last_token = :incoming
+WHERE id = :id
+  AND last_token &lt;= :incoming;
+-- token 33 (&lt; 34) -> 0 rows updated (STALE REJECTED! ✓)
+-- token 34 (== 34) -> 1 row (safe retry by current owner! ✓)
+-- token 35 (&gt; 34) -> 1 row (newer owner advances token! ✓)</pre>
+          </div>
+        </div>
+        <div class="callout"><strong class="cl">Subtle detail · First-time inserts + same-token idempotency!</strong>For brand-new keys that don't exist yet, use PostgreSQL upsert: <code>INSERT INTO configs (id, val, last_token) VALUES (:id, :v, :incoming) ON CONFLICT (id) DO UPDATE SET val = EXCLUDED.val, last_token = EXCLUDED.last_token WHERE configs.last_token &lt;= EXCLUDED.last_token;</code>! Also, allowing <code>last_token &lt;= :incoming</code> assumes a repeated write with token <code>34</code> carries the <em>same logical update</em> — if a single lock holder sends multiple distinct ordered writes, pair <code>(fencing_token, write_seq)</code>!</div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch GC pause & fencing"><span class="sec-num">4</span>Watch zombie Client 1 get stopped cold at PostgreSQL</h2>
+        <div id="ftPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 distributed-lock traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · BLIND DEL ON UNLOCK</span><h4>Client 1 finishes late and runs <code>redis.del("job-lock")</code>!</h4></div>
+            <p>Client 1's lease expired earlier — Client 2 now holds <code>"job-lock"</code>! Client 1 just accidentally unlocked Client 2's critical section!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Store a random UUID owner value on <code>SET key uuid NX EX 30</code>, and unlock strictly via a <strong>Redis Lua script</strong> that deletes ONLY if <code>GET key == uuid</code>!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · TRUSTING "IF STILL LOCKED" CHECK</span><h4>Client checked <code>lock.isValid()</code> locally, then sent the DB write!</h4></div>
+            <p>A 15-second GC pause can occur right <em>between</em> checking <code>isValid()</code> and the DB packet arriving!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always enforce the <strong>fencing token inside the storage system itself</strong> — never only on the client!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · REDLOCK FOR STRICT CORRECTNESS</span><h4>Used multi-node Redis TTL locks without storage-side fencing for ledger updates!</h4></div>
+            <p>Async pauses &amp; clock jumps can still break safety without a monotonic token checked by the DB.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use CP consensus leases (etcd/ZooKeeper/Postgres) issuing monotonic fencing tokens checked atomically by the destination DB!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Enforce monotonic <strong>fencing tokens at the storage layer</strong> for every correctness lock!</li>
+            <li>Use <code>WHERE last_token &lt;= :incoming</code> so current-owner retries succeed while strictly older tokens fail cleanly!</li>
+            <li>Always unlock TTL locks using an <strong>owner-UUID compare-and-delete Lua script</strong>.</li>
+            <li>Ask first whether you even need a distributed lock — often a single DB unique constraint or conditional UPDATE is 10× simpler!</li>
+            <li>Pair same-token multi-step writes with a per-write sequence number or idempotency key.</li>
+            <li>Check <code>updatedRowCount == 0</code> and log/abort loudly when a stale token is rejected!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't assume a Redis TTL lock alone prevents zombie writers after GC pauses!</li>
+            <li>Don't call plain <code>redis.del(lockKey)</code> without checking owner UUID atomically!</li>
+            <li>Don't rely solely on a client-side <code>if (leaseStillValid())</code> check before calling storage!</li>
+            <li>Don't generate fencing tokens from wall-clock timestamps (use consensus/DB monotonic counters!).</li>
+            <li>Don't use <code>WHERE last_token &lt; :incoming</code> blindly if the valid lock holder retries the same write!</li>
+            <li>Don't hold distributed locks across slow multi-minute user interactions.</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>A TTL lock alone fails under <strong>GC pauses / slow networks</strong> (zombie writers wake up late!).</li>
+          <li><strong>Fencing tokens</strong> (monotonic ints checked atomically by the storage layer) stop zombie writers permanently!</li>
+          <li>Use <strong><code>WHERE last_token &lt;= :incoming</code></strong> to allow idempotent same-token retries while rejecting strictly older tokens (<code>&lt;</code>).</li>
+          <li>Always delete Redis locks via <strong>owner-UUID Lua compare-and-delete</strong> — never blind <code>DEL</code>!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Client 2 holds token <code>34</code> and sends a write updating config to <code>"dark_mode=true"</code>. The HTTP reply times out, so Client 2 retries with token <code>34</code>. Compare what happens with <code>WHERE last_token &lt; :incoming</code> vs. <code>WHERE last_token &lt;= :incoming</code>!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>With strict <code>&lt;</code>, Client 2's legitimate retry gets <strong>0 rows updated</strong> and falsely appears rejected as "stale"! With <strong><code>&lt;=</code></strong>, Client 2's idempotent retry succeeds cleanly (1 row updated), while older zombie Client 1 (token <code>33 &lt; 34</code>) is still strictly rejected (0 rows updated)!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html" target="_blank" rel="noopener noreferrer"><strong>Martin Kleppmann — Distributed Locking</strong><span>The famous article introducing GC pauses &amp; fencing tokens!</span></a>
+          <a class="ref-card" href="https://dataintensive.net/" target="_blank" rel="noopener noreferrer"><strong>Designing Data-Intensive Applications</strong><span>Chapter 8 — Fencing tokens, leases &amp; process pauses.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="7-6-distributed-ids-snowflake.html">← 7.6 Distributed IDs (Snowflake)</a><a class="btn-solid" href="7-8-bloom-filters-hyperloglog.html">7.8 Bloom Filters &amp; HyperLogLog →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      let curTok = 34;
+      function paint(res, msg) {
+        document.getElementById('vFtCur').textContent = `token = ${curTok}`;
+        document.getElementById('ftSub').textContent = `Stored last_token = ${curTok}`;
+        if (res) document.getElementById('ftRes').textContent = res;
+        if (msg) document.getElementById('ftNote').textContent = msg;
+      }
+      function tryWrite(incoming, label) {
+        if (incoming < curTok) {
+          paint('REJECTED (0 rows) ✕', `STALE BLOCKED: incoming ${incoming} < stored ${curTok}! ${label} zombie write safely discarded.`);
+        } else if (incoming === curTok) {
+          paint('ALLOWED (retry) ✓', `IDEMPOTENT RETRY OK: incoming ${incoming} == stored ${curTok} (passes <=)! Safe repeated write by current owner.`);
+        } else {
+          curTok = incoming;
+          paint(`ACCEPTED (${incoming}) ✓`, `NEW OWNER ADVANCED: incoming ${incoming} > previous token -> last_token updated to ${curTok}!`);
+        }
+      }
+      document.getElementById('btnFtStale').addEventListener('click', () => tryWrite(33, 'Client 1'));
+      document.getElementById('btnFtRetry').addEventListener('click', () => tryWrite(34, 'Client 2'));
+      document.getElementById('btnFtNew').addEventListener('click', () => tryWrite(35, 'Client 3'));
+      document.getElementById('btnFtReset').addEventListener('click', () => { curTok = 34; paint('Ready', 'Reset stored last_token back to 34.'); });
+
+      SDEngine.createSeqPlayer('ftPlayer', {
+        lanes: [
+          { icon: '🧟', name: 'Client 1', sub: 'token = 33 (GC!)' },
+          { icon: '🔐', name: 'Lock Svc', sub: 'Monotonic seq' },
+          { icon: '✅', name: 'Client 2', sub: 'token = 34' },
+          { icon: '🐘', name: 'Postgres', sub: 'last_token <= in' },
+        ],
+        chapters: [
+          { label: 'GC zombie rejected by storage gate', steps: [
+            { from: 0, to: 1, pill: 'Acquire → token=33 (then GC!)', tone: 'warn', states: [['Paused 35s!', 'bad'], ['Issued 33', 'info'], ['Idle', 'neutral'], ['token = 32', 'neutral']], title: 'Step 1: Client 1 gets token 33, then freezes in GC', body: 'Lease expires while Client 1 sleeps silently.', why: 'Client 1 has no idea it lost the lock!', wireTitle: 'Lease', wire: 'Client 1 granted token=33 (TTL 10s) -> STW GC 35s' },
+            { from: 2, to: 3, pill: 'Write (token=34) → COMMIT!', tone: 'ok', states: [['Still paused', 'bad'], ['Issued 34 ✓', 'ok'], ['Succeeded ✓', 'ok'], ['last_token = 34 ✓', 'ok']], title: 'Step 2: Client 2 acquires token 34 & writes safely', body: 'Postgres records `last_token = 34`.', why: 'Strict monotonic token proves Client 2 is newer.', wireTitle: 'SQL', wire: 'UPDATE ... SET last_token=34 WHERE last_token<=34 -> 1 row ✓' },
+            { from: 0, to: 3, pill: 'Zombie write (token=33) → 0 rows!', tone: 'bad', states: [['Blocked! ✓', 'ok'], ['Valid=34', 'ok'], ['Safe ✓', 'ok'], ['REJECTED 33 < 34!', 'ok']], title: 'Step 3: Zombie Client 1 wakes & gets blocked atomically!', body: '`33 <= 34` is FALSE — Postgres discards the stale overwrite completely!', why: 'Storage-enforced fencing guarantees safety regardless of GC pauses!', wireTitle: 'Guard', wire: 'UPDATE ... WHERE last_token<=33 -> 0 rows updated (SAFE!)' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why does a Redis lock with a 30s TTL fail to guarantee correctness without a fencing token?', o: ['Redis drops keys on reads', 'If Client 1 pauses 35s in GC, its lease expires and Client 2 takes over — when Client 1 wakes, it overwrites Client 2!', 'JSON breaks TTLs', 'Locks need UDP'], a: 1, ok: 'Exact! Only a monotonic token verified by storage stops a zombie writer.', no: 'Process pauses can outlive any finite lease TTL.' },
+        { q: 'Which SQL condition allows safe idempotent retries by the *current* valid token owner while rejecting strictly *older* tokens?', o: ['`WHERE last_token < :incoming`', '`WHERE last_token <= :incoming`!', '`WHERE last_token != :incoming`', 'No `WHERE` clause'], a: 1, ok: 'Spot on! `<=` accepts same-token retries and rejects older stale tokens (`<`).', no: 'Strict `<` rejects the current owner\'s own legitimate retry!' },
+        { q: 'Why is calling plain `redis.del("lock")` dangerous when releasing a distributed lock?', o: ['`DEL` is slow', 'If your lease already expired, blind `DEL` accidentally deletes the *new* owner\'s active lock!', 'Redis forbids `DEL`', 'Breaks replicas'], a: 1, ok: 'Yes! Always use a Lua script deleting ONLY if stored value matches your unique owner UUID.', no: 'Only the holder matching the random owner token may release the lock.' },
+        { q: 'Where MUST the fencing token be validated to actually stop stale writes?', o: ['Inside browser JS', 'Only on the lock client before sending HTTP', 'Inside the **destination storage layer itself** (atomically in SQL/storage)!', 'In DNS TXT records'], a: 2, ok: 'Exact! A client can pause *between* any local check and the packet arriving at storage.', no: 'Storage is the final arbiter that sees the exact commit order.' },
+        { q: 'What is the difference between an "efficiency" lock and a "correctness" lock?', o: ['Efficiency locks avoid wasted duplicate work; correctness locks prevent permanent corruption (and REQUIRE fencing tokens)!', 'They are identical', 'Efficiency needs Raft', 'Correctness skips SQL'], a: 0, ok: 'Spot on! Don\'t over-engineer efficiency locks, and never under-engineer correctness locks.', no: 'Know what breaks if two clients briefly enter simultaneously.' },
+        { q: 'Where should monotonic fencing tokens come from?', o: ['`System.currentTimeMillis()`', '`Math.random()`', 'A strictly increasing consensus/DB counter issued by the lock service!', 'Client hostname'], a: 2, ok: 'Yes! Wall clocks drift backward; consensus counters only move strictly forward.', no: 'Fencing tokens must be strictly monotonic across the entire cluster.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

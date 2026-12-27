@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Phase 10 Workshop: Reverse-Engineer &amp; Fix a Legacy App | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="10mp">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>Workshop: Fix a Legacy App</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 10: Reading Designs &amp; UML</a><span>/</span><span>Workshop</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Phase 10 Capstone Workshop · Everything From 10.1–10.7 Combined!</div>
+          <h1>Reverse-engineer &amp; fix a legacy app</h1>
+          <p class="hero-lead">You just inherited <strong>QuickMart v1</strong> — a messy 5-year-old Java monolith with zero docs, 4-second checkout p99, lost emails, spoofable webhooks, and scary Friday deploys! Put your <strong>5-Pass Reading Method, C4 maps, Trust Boundaries, State Guards, and Strangler Fig migration</strong> together to rescue it calmly — <em>without</em> a risky Big-Bang rewrite!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 28 minutes</span>
+            <span class="meta-pill">Interactive Rescue Simulator</span>
+            <span class="meta-pill">Zero-Downtime Strangler Fig</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Reverse-engineer an undocumented legacy app using <strong>routes → DB schema → traces → C4 L2</strong>!</li>
+            <li>Prioritize the <strong>6 highest-ROI fixes</strong> by blast radius, p99 latency &amp; security risk.</li>
+            <li>Modernize safely using the <strong>Strangler Fig pattern</strong> (never a 12-month Big-Bang rewrite!).</li>
+            <li>Document every rescued milestone with crisp <strong>ADRs &amp; Mermaid diagrams</strong> in Git!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Analogy &amp; words you'll need</h2>
+        <div class="callout teal" style="margin-bottom:0.85rem;"><strong class="cl">Real-life analogy — replacing a bridge lane by lane</strong>You don't blow up a city's only bridge for 18 months to build a new one! You open <strong>1 clean new lane</strong> right beside it, shift traffic gradually via a router (<strong>Strangler Fig</strong>), and retire the old lane only after the new one proves rock solid.</div>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Strangler Fig Pattern</strong><p>Place a proxy/router in front of legacy code; migrate 1 slice at a time until legacy handles 0% traffic.</p></div>
+          <div class="vocab-card"><strong>Big-Bang Rewrite</strong><p>Freezing features for 12 months to rebuild from scratch — almost always misses subtle edge cases &amp; fails!</p></div>
+          <div class="vocab-card"><strong>Characterization Test</strong><p>Black-box test locking down current legacy inputs/outputs BEFORE refactoring so behavior stays safe.</p></div>
+          <div class="vocab-card"><strong>Golden Seam</strong><p>Clean boundary (like Checkout or Webhook ingest) easy to extract behind an interface or route!</p></div>
+        </div>
+      </section>
+
+      <section class="sec" id="sim">
+        <h2 class="sec-h" data-toc="Interactive rescue simulator"><span class="sec-num">2</span>Interactive: rescue QuickMart v1 (toggle 6 targeted fixes!)</h2>
+        <p style="font-size:0.84rem;color:var(--text-soft);">Toggle each rescue fix below to see simplified simulated p99 latency, error rate, and deploy safety transform in real time!</p>
+        <div class="calc-card" aria-label="Legacy monolith rescue simulator">
+          <div class="calc-left" style="gap:0.45rem;">
+            <label style="display:flex;gap:0.45rem;align-items:center;font-size:0.82rem;cursor:pointer;"><input type="checkbox" class="fx-cb" value="idx"> 1. Add missing SQL indexes on <code>orders(user_id, created_at)</code></label>
+            <label style="display:flex;gap:0.45rem;align-items:center;font-size:0.82rem;cursor:pointer;"><input type="checkbox" class="fx-cb" value="redis"> 2. Add Redis cache on hot product catalog (TTL + jitter)</label>
+            <label style="display:flex;gap:0.45rem;align-items:center;font-size:0.82rem;cursor:pointer;"><input type="checkbox" class="fx-cb" value="outbox"> 3. Move Email/PDF out of checkout via Outbox + Queue</label>
+            <label style="display:flex;gap:0.45rem;align-items:center;font-size:0.82rem;cursor:pointer;"><input type="checkbox" class="fx-cb" value="hmac"> 4. Lock Webhook with HMAC-SHA256 + timestamp + <code>event_id</code></label>
+            <label style="display:flex;gap:0.45rem;align-items:center;font-size:0.82rem;cursor:pointer;"><input type="checkbox" class="fx-cb" value="state"> 5. Guard Order state transitions atomically (<code>WHERE status=?</code>)</label>
+            <label style="display:flex;gap:0.45rem;align-items:center;font-size:0.82rem;cursor:pointer;"><input type="checkbox" class="fx-cb" value="strang"> 6. Route <code>/checkout</code> via Strangler proxy + Canary + ADRs</label>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="fxP99">4,200 ms</div><div class="calc-big-lbl">Simulated Checkout p99 latency</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="fxErr">4.8% errors</strong><span>Failed / lost orders</span></div>
+              <div class="calc-sub"><strong id="fxSec">EXPOSED ✕</strong><span>Webhook &amp; state safety</span></div>
+              <div class="calc-sub"><strong id="fxDep">HIGH RISK</strong><span>Friday deploy safety</span></div>
+              <div class="calc-sub"><strong id="fxCnt">0 / 6 fixed</strong><span>Rescue progress</span></div>
+            </div>
+            <div class="calc-note" id="fxNote">Legacy baseline: full-table scans + blocking SMTP + spoofable webhook + unguarded order statuses! Check fixes 1–6 to watch QuickMart stabilize cleanly.</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="before-after">
+        <h2 class="sec-h" data-toc="Before vs. After C4 map"><span class="sec-num">3</span>Before vs. After: Strangler Fig extraction (C4 Level 2)</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>✕ Before: Tangled Legacy Monolith</h3>
+            <svg viewBox="0 0 320 112" aria-label="Messy legacy monolith before rescue">
+              <rect x="10" y="34" width="60" height="36" rx="6" fill="#f6e5e5" stroke="#9c3838"/><text x="40" y="55" text-anchor="middle" font-size="6.4" font-weight="700" fill="#8f2d2d">Clients</text>
+              <line x1="70" y1="52" x2="102" y2="52" stroke="#9c3838" stroke-width="1.6"/>
+              <rect x="102" y="18" width="124" height="72" rx="8" fill="#f6e5e5" stroke="#9c3838" stroke-width="1.6"/><text x="164" y="42" text-anchor="middle" font-size="7.2" font-weight="800" fill="#8f2d2d">QuickMart v1</text><text x="164" y="56" text-anchor="middle" font-size="5.6" fill="#8f2d2d">No HMAC · Sync SMTP</text><text x="164" y="68" text-anchor="middle" font-size="5.6" fill="#8f2d2d">Unindexed SQL · No ADR</text>
+              <line x1="226" y1="52" x2="254" y2="52" stroke="#9c3838" stroke-width="1.6"/>
+              <rect x="254" y="34" width="56" height="36" rx="6" fill="#f7eedc" stroke="#a87122"/><text x="282" y="55" text-anchor="middle" font-size="6.2" font-weight="700" fill="#7a4f12">1 Big DB</text>
+            </svg>
+            <p>One slow email or bad deploy crashes every route simultaneously.</p>
+          </div>
+          <div class="cmp-card"><h3>✓ After: Strangler Router + Clean Seams</h3>
+            <svg viewBox="0 0 320 112" aria-label="Clean strangler fig architecture after rescue">
+              <rect x="6" y="36" width="66" height="36" rx="6" fill="#161d26"/><text x="39" y="52" text-anchor="middle" font-size="6.2" font-weight="800" fill="#eef2f6">Proxy / GW</text><text x="39" y="63" text-anchor="middle" font-size="5.0" fill="#96d1b0">Canary %</text>
+              <line x1="72" y1="45" x2="106" y2="26" stroke="#2b6848" stroke-width="1.6"/>
+              <line x1="72" y1="62" x2="106" y2="82" stroke="#a87122" stroke-width="1.4" stroke-dasharray="3 2"/>
+              <rect x="106" y="10" width="120" height="34" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.6"/><text x="166" y="25" text-anchor="middle" font-size="6.4" font-weight="800" fill="#22593a">New Checkout v2</text><text x="166" y="36" text-anchor="middle" font-size="5.1" fill="#22593a">HMAC + Outbox + State ✓</text>
+              <rect x="106" y="64" width="120" height="34" rx="6" fill="#f7eedc" stroke="#a87122"/><text x="166" y="79" text-anchor="middle" font-size="6.4" font-weight="700" fill="#7a4f12">Legacy v1 (shrinking)</text><text x="166" y="90" text-anchor="middle" font-size="5.1" fill="#7a4f12">Admin/rare routes</text>
+              <line x1="226" y1="27" x2="254" y2="27" stroke="#2b6848" stroke-width="1.5"/>
+              <rect x="254" y="10" width="58" height="34" rx="6" fill="#eaebf3" stroke="#464878"/><text x="283" y="26" text-anchor="middle" font-size="5.9" font-weight="800" fill="#464878">Kafka+DLQ</text><text x="283" y="36" text-anchor="middle" font-size="4.9" fill="#464878">Async email</text>
+              <rect x="254" y="64" width="58" height="34" rx="6" fill="#e6eff1" stroke="#245d6d"/><text x="283" y="80" text-anchor="middle" font-size="5.9" font-weight="800" fill="#1a4c59">PG+Redis</text><text x="283" y="90" text-anchor="middle" font-size="4.9" fill="#245d6d">Indexed ✓</text>
+            </svg>
+            <p>Shifting 5% → 25% → 100% keeps rollback instant and features shipping!</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Strangler Fig walkthrough"><span class="sec-num">4</span>Trace the calm 4-step legacy modernization sequence</h2>
+        <div id="wkPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 legacy-rescue mistakes</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · BIG-BANG REWRITE</span><h4>Froze all customer features for 14 months to rebuild from scratch!</h4></div>
+            <p>Competitors moved ahead, and launch day missed 20 undocumented tax edge cases.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always extract 1 seam at a time via <strong>Strangler Fig + Characterization Tests</strong>!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · REFACTORING WITHOUT TESTS</span><h4>Cleaned up a messy billing function and quietly broke coupon rounding!</h4></div>
+            <p>Zero automated safety net capturing existing inputs/outputs.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Record golden characterization tests FIRST before touching legacy code!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · SPLITTING SHARED DB BLINDLY</span><h4>Split microservices on Day 1 while still sharing 1 tangled SQL table with zero indexes!</h4></div>
+            <p>Turned a monolith into a <em>distributed monolith</em> — slower and harder to debug!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Fix indexes, state guards &amp; Outbox inside clean seams FIRST; extract separate services only when data ownership is clear.</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Map reality first: <strong>routes → DB schema → live traces → C4 L2</strong>!</li>
+            <li>Write <strong>characterization tests</strong> before refactoring fragile money/tax code.</li>
+            <li>Fix quick high-ROI wins first (missing indexes, HMAC webhook, state guards!).</li>
+            <li>Migrate incrementally behind a <strong>Strangler Fig proxy</strong> (5% → 25% → 100%).</li>
+            <li>Capture every extracted boundary inside a 1-page <strong>ADR + Mermaid diagram</strong> in Git!</li>
+            <li>Verify rollbacks &amp; shadow-read parity before cutting legacy off!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't launch a 12-month Big-Bang rewrite with zero interim releases!</li>
+            <li>Don't trust stale 2021 wiki diagrams over live code &amp; logs!</li>
+            <li>Don't extract microservices before defining clean data ownership!</li>
+            <li>Don't leave spoofable webhooks or unguarded statuses alive while refactoring UI colors!</li>
+            <li>Don't skip shadow comparisons between legacy output and v2 output!</li>
+            <li>Don't delete the old route until error metrics prove v2 stayed spotless!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 7 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="done">
+        <h2 class="sec-h" data-toc="Next: The Whole System Map"><span class="sec-num">8</span>Bonus Phase 10 complete — see the Whole System!</h2>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Your manager offers 2 choices for rescuing QuickMart v1: <strong>(A)</strong> Freeze product for 9 months to rewrite everything, or <strong>(B)</strong> Spend 2 weeks adding indexes + HMAC + Outbox + Strangler route for <code>/checkout</code>. Write 2 calm sentences justifying <strong>B</strong>!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Option B removes our worst latency, data-loss, and security risks in <strong>2 weeks with near-zero downtime</strong> while shipping new features safely. By routing just <code>/checkout</code> through a Strangler proxy with canary rollback, we validate every edge case against live traffic instead of gambling the whole company on a 9-month Big-Bang rewrite.</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="whole-system.html"><strong>The Whole System (10 Stages)</strong><span>Watch one app grow from 10 req/s → 200K req/s interactively!</span></a>
+          <a class="ref-card" href="https://c4model.com/" target="_blank" rel="noopener noreferrer"><strong>C4 Model</strong><span>Document rescued legacy boundaries clearly.</span></a>
+          <a class="ref-card" href="https://adr.github.io/" target="_blank" rel="noopener noreferrer"><strong>ADR.github.io</strong><span>Keep every modernization choice recorded in Git.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="10-7-adrs-rfcs-tradeoff-matrices.html">← 10.7 ADRs, RFCs &amp; Matrices</a><a class="btn-solid" href="whole-system.html">Big Picture: Whole System (10 Stages) →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const cbs = [...document.querySelectorAll('.fx-cb')];
+      function upd() {
+        const set = new Set(cbs.filter(c => c.checked).map(c => c.value));
+        let p99 = 4200, err = 4.8;
+        if (set.has('idx'))   { p99 -= 2100; err -= 0.8; }
+        if (set.has('redis')) { p99 -= 900;  err -= 0.4; }
+        if (set.has('outbox')){ p99 -= 850;  err -= 2.1; }
+        if (set.has('state')) { err -= 0.9; }
+        if (set.has('hmac'))  { err -= 0.4; }
+        if (set.has('strang')){ p99 -= 170;  err = Math.max(0.05, err - 0.15); }
+        p99 = Math.max(140, p99);
+        err = Math.max(0.05, err);
+        document.getElementById('fxP99').textContent = `${p99.toLocaleString()} ms`;
+        document.getElementById('fxErr').textContent = `${err.toFixed(2)}% errors`;
+        document.getElementById('fxSec').textContent = (set.has('hmac') && set.has('state')) ? 'HARDENED ✓' : (set.has('hmac') || set.has('state') ? 'PARTIAL ⚠️' : 'EXPOSED ✕');
+        document.getElementById('fxDep').textContent = set.has('strang') ? 'CALM CANARY ✓' : 'HIGH RISK';
+        document.getElementById('fxCnt').textContent = `${set.size} / 6 fixed`;
+        document.getElementById('fxNote').textContent = set.size === 6
+          ? 'Rescued cleanly! 4,200 ms → 140 ms p99, spoofable webhooks & illegal jumps closed, zero Big-Bang rewrite!'
+          : `Remaining risk(s): ${6 - set.size} gap(s) left open — toggle more fixes above to stabilize latency, errors & safety.`;
+      }
+      cbs.forEach(c => c.addEventListener('change', upd)); upd();
+
+      SDEngine.createSeqPlayer('wkPlayer', {
+        lanes: [
+          { icon: '🗺️', name: 'Reverse-Eng', sub: '5-Pass + C4 L2' },
+          { icon: '🧪', name: 'Safety Net', sub: 'Tests + Quick wins' },
+          { icon: '🌿', name: 'Strangler GW', sub: '5% → 100% traffic' },
+          { icon: '📚', name: 'ADR + Docs', sub: 'Git Mermaid' },
+        ],
+        chapters: [
+          { label: 'Calm 4-step legacy rescue', steps: [
+            { from: 0, to: 1, pill: 'Map routes/DB → lock golden tests', tone: 'info', states: [['C4 L2 drawn ✓', 'ok'], ['Tests green ✓', 'ok'], ['Idle', 'neutral'], ['Drafting', 'info']], title: 'Step 1: Read reality (code + SQL + traces) & lock behavior', body: 'Adds characterization tests around tax/coupon math before changing one line.', why: 'Zero accidental regressions while fixing messy code.', wireTitle: 'Baseline', wire: 'routes: 42 · unindexed hot table: orders · 0 webhook HMAC checks' },
+            { from: 1, to: 2, pill: 'Ship indexes + HMAC → Strangler 5%', tone: 'ok', states: [['Mapped', 'ok'], ['Quick wins live', 'ok'], ['5% on v2 ✓', 'ok'], ['ADR drafted', 'info']], title: 'Step 2: Quick wins first, then canary 5% onto Checkout v2', body: 'Shadow comparison confirms v2 totals match legacy to the exact paisa.', why: 'Instant rollback if any edge case surprises you.', wireTitle: 'Canary', wire: 'route /checkout -> 95% v1 | 5% v2 (p99: 145ms ✓)' },
+            { from: 2, to: 3, pill: '100% v2 → commit ADR & retire v1', tone: 'ok', states: [['Clean map ✓', 'ok'], ['High coverage', 'ok'], ['100% on v2 ✓', 'ok'], ['ADR-0014 live ✓', 'ok']], title: 'Step 3: Promote to 100% and document the seam permanently!', body: 'Retire legacy `/checkout` path cleanly while moving on to the next slice.', why: 'Leaves the codebase healthier, faster & fully understood!', wireTitle: 'Done', wire: 'docs/adr/0014-checkout-strangler.md · Status: Accepted ✓' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'When you inherit an undocumented 5-year-old monolith, what is the **best source of truth** to start reverse-engineering?', o: ['An outdated Confluence slide drawn in 2021', 'Live routes, SQL schema, logs & trace spans', 'A coworker\'s casual memory over coffee chat', 'Guessing internal flows solely from UI colors'], a: 1, ok: 'Exact! Production code, schema & traces never lie.', no: 'Always verify stale wiki diagrams against live reality.' },
+        { q: 'Why does the **Strangler Fig pattern** consistently beat a 12-month Big-Bang rewrite?', o: ['Lets teams migrate slices with instant rollback', 'Eliminates all need for automated unit tests', 'Automatically moves SQL tables into MongoDB', 'Guarantees zero cloud costs during migration'], a: 0, ok: 'Spot on! Incremental live validation avoids catastrophic launch surprises.', no: 'Big-Bang rewrites freeze business features and miss subtle edge cases.' },
+        { q: 'What is a **characterization test** before refactoring fragile legacy code?', o: ['Stress test blasting 1 million RPS at prod', 'Test locking current outputs before changes', 'Manual visual check of page font typography', 'Security scan searching Git for API secrets'], a: 1, ok: 'Yes! Protects hidden edge cases (like tax/rounding!) while refactoring.', no: 'Capture current behavior first so refactors cannot silently break it.' },
+        { q: 'In QuickMart v1, which quick fix yields a massive **p99 drop** without rewriting any microservice?', o: ['Adding missing SQL indexes on `orders` lookup', 'Renaming Java packages to trendy short names', 'Changing API URLs from `/v1` to `/api/next`', 'Adding animated SVG icons to admin dashboards'], a: 0, ok: 'Exact! Fixing a hot full-table scan slashes latency in minutes.', no: 'Measure first and hit the biggest bottleneck cleanly.' },
+        { q: 'What anti-pattern happens if you split services apart **while sharing the exact same tangled SQL table**?', o: ['A distributed monolith harder to ship & debug', 'Automatic linear horizontal database scaling', 'Built-in zero-downtime schema migration safety', 'Instant elimination of network latency risks'], a: 0, ok: 'Spot on! Define clear data ownership BEFORE splitting over the network.', no: 'Shared DB coupling keeps all deployment risks while adding network faults.' },
+        { q: 'Which 2 security fixes belong at the **top** of QuickMart v1\'s rescue list?', o: ['HMAC + timestamp webhook & state transition guard', 'Custom dark-mode theme toggle & favicon refresh', 'Removing HTTPS redirects for faster local debug', 'Switching integer IDs to shorter 3-char strings'], a: 0, ok: 'Yes! Close spoofed free-order webhooks & illegal status jumps immediately.', no: 'Security & money-integrity holes always jump ahead of cosmetic cleanup.' },
+        { q: 'Once `/checkout` safely serves 100% on v2, what **closes the loop cleanly** for future engineers?', o: ['Commit updated C4 L2 Mermaid + 1-page ADR', 'Delete all Git commit history for legacy v1', 'Leave changes undocumented inside Slack notes', 'Disable canary monitoring to save CPU cycles'], a: 0, ok: 'Exact! Clear living docs keep the rescued architecture healthy long term.', no: 'Update diagrams-as-code and record *why* right inside Git.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

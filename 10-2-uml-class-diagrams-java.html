@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 10.2: UML Class Diagrams (Mapping Directly to Java) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="102">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>10.2 UML Class Diagrams</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 10: Reading Designs &amp; UML</a><span>/</span><span>Lesson 10.2</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 10.2 · Bonus Phase 10 Reading Designs, UML &amp; 2-Way Flows</div>
+          <h1>UML class diagrams (Java mapping)</h1>
+          <p class="hero-lead">Students often confuse hollow diamonds, filled diamonds, and dashed triangles — yet every single UML Class arrow translates <strong>1-to-1 into plain Java code!</strong> Master the <strong>6 everyday arrows</strong>, visibility symbols (<code>+ - #</code>), and multiplicity (<code>1..*</code>), and you'll instantly read any LLD class blueprint like native Java.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 22 minutes</span>
+            <span class="meta-pill">Builds on Phase 2 &amp; Phase 6</span>
+            <span class="meta-pill">1-to-1 Java Mapping</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Read all <strong>6 UML Class arrows</strong> instantly — zero guessing between diamond vs. triangle!</li>
+            <li>Translate UML visibility (<code>+</code>, <code>-</code>, <code>#</code>) &amp; multiplicity (<code>1</code>, <code>0..1</code>, <code>1..*</code>) straight into Java fields.</li>
+            <li>Spot <strong>Composition (<code>◆</code>)</strong> vs. <strong>Aggregation (<code>◇</code>)</strong> by checking object lifetime!</li>
+            <li>Prefer clean <strong>interfaces + composition</strong> over rigid deep <code>extends</code> trees!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Analogy &amp; words you'll need</h2>
+        <div class="callout teal" style="margin-bottom:0.85rem;"><strong class="cl">Real-life analogy — a house vs. a coffee mug</strong>If you demolish a <strong>house</strong>, its <strong>rooms</strong> vanish with it — that's <strong>Composition (◆)</strong> (owned lifetime). If you sell a <strong>car</strong>, its <strong>driver</strong> walks away perfectly fine — that's <strong>Aggregation (◇)</strong> (shared/borrowed lifetime)!</div>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong><code>+</code> / <code>-</code> / <code>#</code></strong><p><code>+ public</code>, <code>- private</code>, <code># protected</code>. Static methods are underlined; abstract names sit in <em>italics</em>.</p></div>
+          <div class="vocab-card"><strong>Multiplicity (<code>1..*</code>)</strong><p>How many objects connect: <code>1</code> (exact), <code>0..1</code> (optional), <code>*</code> or <code>0..*</code> (<code>List&lt;T&gt;</code>), <code>1..*</code> (at least one).</p></div>
+          <div class="vocab-card"><strong>Hollow Triangle (<code>▷</code>)</strong><p>Always means <em>"is-a"</em>: solid line = <code>extends</code> class; dashed line = <code>implements</code> interface.</p></div>
+          <div class="vocab-card"><strong>Diamond (<code>◆</code> / <code>◇</code>)</strong><p>Always sits on the <strong>WHOLE / parent</strong> side! Filled = owns lifetime; hollow = independent lifetime.</p></div>
+        </div>
+      </section>
+
+      <section class="sec" id="arrows">
+        <h2 class="sec-h" data-toc="All 6 UML arrows → Java"><span class="sec-num">2</span>Interactive: click any of the 6 UML Class arrows</h2>
+        <div id="arrowExplorer"></div>
+        <div class="tbl-wrap" style="margin-top:0.9rem;"><table class="ed-tbl">
+          <thead><tr><th>UML Notation</th><th>Java Translation</th><th>Quick Example</th></tr></thead>
+          <tbody>
+            <tr><td><code>+</code> / <code>-</code> / <code>#</code></td><td><code>public</code> / <code>private</code> / <code>protected</code></td><td><code>- id: long</code> → <code>private long id;</code></td></tr>
+            <tr><td><code>1</code> / <code>0..1</code></td><td>Required field / <code>Optional&lt;T&gt;</code> (or nullable)</td><td><code>user: User</code> (exact 1 owner)</td></tr>
+            <tr><td><code>0..*</code> / <code>1..*</code></td><td><code>List&lt;T&gt;</code> / non-empty <code>List&lt;T&gt;</code></td><td><code>items: List&lt;OrderItem&gt;</code></td></tr>
+            <tr><td><em>Italics</em> / <u>Underlined</u></td><td><code>abstract</code> class or method / <code>static</code></td><td><u><code>Order.of(...)</code></u> static factory</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section class="sec" id="blueprint">
+        <h2 class="sec-h" data-toc="Real Order example SVG"><span class="sec-num">3</span>Read a complete Java LLD class diagram (Order + Payment)</h2>
+        <div class="cmp-card" style="margin-bottom:0.9rem;">
+          <svg viewBox="0 0 640 162" aria-label="Order and Payment UML class diagram">
+            <rect x="14" y="24" width="150" height="106" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.6"/>
+            <text x="89" y="42" text-anchor="middle" font-size="8.0" font-weight="800" fill="#22593a">Order</text>
+            <line x1="14" y1="49" x2="164" y2="49" stroke="#2b6848"/>
+            <text x="24" y="64" font-size="6.4" fill="#1d242c">- id: long</text>
+            <text x="24" y="76" font-size="6.4" fill="#1d242c">- items: List&lt;OrderItem&gt;</text>
+            <text x="24" y="88" font-size="6.4" fill="#1d242c">- payer: PaymentStrategy</text>
+            <line x1="14" y1="96" x2="164" y2="96" stroke="#2b6848"/>
+            <text x="24" y="112" font-size="6.4" fill="#1d242c">+ total(): long</text>
+            <text x="24" y="123" font-size="6.4" fill="#1d242c">+ checkout(): boolean</text>
+
+            <!-- Composition filled diamond on Order side -->
+            <polygon points="164,54 176,48 188,54 176,60" fill="#161d26"/>
+            <line x1="188" y1="54" x2="254" y2="54" stroke="#161d26" stroke-width="1.6"/>
+            <text x="195" y="47" font-size="6.0" font-weight="700" fill="#161d26">1</text>
+            <text x="240" y="47" font-size="6.0" font-weight="700" fill="#161d26">1..*</text>
+
+            <rect x="254" y="24" width="144" height="62" rx="6" fill="#faf9f5" stroke="#245d6d" stroke-width="1.5"/>
+            <text x="326" y="42" text-anchor="middle" font-size="7.8" font-weight="800" fill="#1a4c59">OrderItem</text>
+            <line x1="254" y1="49" x2="398" y2="49" stroke="#245d6d"/>
+            <text x="264" y="63" font-size="6.4" fill="#1d242c">- dishId: long</text>
+            <text x="264" y="75" font-size="6.4" fill="#1d242c">- qty: int, price: long</text>
+
+            <!-- Aggregation hollow diamond to Strategy -->
+            <polygon points="164,104 176,98 188,104 176,110" fill="#ffffff" stroke="#464878" stroke-width="1.5"/>
+            <line x1="188" y1="104" x2="254" y2="104" stroke="#464878" stroke-width="1.6"/>
+            <text x="218" y="98" text-anchor="middle" font-size="5.6" fill="#464878">uses</text>
+
+            <rect x="254" y="94" width="144" height="54" rx="6" fill="#eaebf3" stroke="#464878" stroke-width="1.5"/>
+            <text x="326" y="109" text-anchor="middle" font-size="6.1" font-style="italic" fill="#464878">&lt;&lt;interface&gt;&gt;</text>
+            <text x="326" y="121" text-anchor="middle" font-size="7.6" font-weight="800" fill="#464878">PaymentStrategy</text>
+            <line x1="254" y1="126" x2="398" y2="126" stroke="#464878"/>
+            <text x="264" y="139" font-size="6.2" fill="#1d242c">+ pay(paise: long): bool</text>
+
+            <!-- Dashed implements arrow -->
+            <line x1="472" y1="112" x2="412" y2="112" stroke="#464878" stroke-width="1.5" stroke-dasharray="4 3"/>
+            <polygon points="398,112 412,105 412,119" fill="#ffffff" stroke="#464878" stroke-width="1.5"/>
+            <line x1="472" y1="138" x2="442" y2="138" stroke="#464878" stroke-width="1.5" stroke-dasharray="4 3"/>
+            <line x1="442" y1="138" x2="442" y2="112" stroke="#464878" stroke-width="1.5" stroke-dasharray="4 3"/>
+
+            <rect x="472" y="96" width="150" height="28" rx="6" fill="#f7eedc" stroke="#a87122"/>
+            <text x="547" y="114" text-anchor="middle" font-size="7.2" font-weight="800" fill="#7a4f12">UpiPayment</text>
+            <rect x="472" y="128" width="150" height="28" rx="6" fill="#f7eedc" stroke="#a87122"/>
+            <text x="547" y="146" text-anchor="middle" font-size="7.2" font-weight="800" fill="#7a4f12">CardPayment</text>
+          </svg>
+        </div>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Brittle inheritance chain!</span><span>BadOrders.java</span></div>
+            <pre>class CardDiscountOrder extends CardOrder { ... }
+class UpiDiscountOrder  extends UpiOrder  { ... }
+// Class explosion every time a new payment or promo appears!</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ Exact Java translation of the UML above!</span><span>Order.java</span></div>
+            <pre>final class Order {
+  private final long id;
+  private final List&lt;OrderItem&gt; items; // Composition ◆ (1..*)
+  private final PaymentStrategy payer; // Injected ◇ (implements)
+  public boolean checkout() { return payer.pay(total()); }
+}</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Composition vs. Aggregation"><span class="sec-num">4</span>Watch lifetime difference: deleting an <code>Order</code></h2>
+        <div id="lifePlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 UML Class diagram mistakes</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · DIAMOND ON THE WRONG END</span><h4>Drew the filled diamond <code>◆</code> touching <code>OrderItem</code> instead of <code>Order</code>!</h4></div>
+            <p>Reads backwards: "an OrderItem owns multiple Orders"!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>The diamond <strong>always touches the WHOLE/owner class</strong> (<code>Order ◆─── OrderItem</code>).</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · SOLID ARROW FOR INTERFACE</span><h4>Used a solid line + hollow triangle pointing to <code>&lt;&lt;interface&gt;&gt;</code>!</h4></div>
+            <p>Implies Java <code>extends</code> (class inheritance) instead of <code>implements</code>!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p><strong>Solid + <code>▷</code></strong> = <code>extends</code>; <strong>Dashed + <code>▷</code></strong> = <code>implements</code>!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · MISSING MULTIPLICITY</span><h4>Drew a bare line between <code>User</code> and <code>Address</code> with no numbers!</h4></div>
+            <p>Coder guessed 1 address field; PM expected multiple saved addresses (home/work)!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always annotate multiplicity (<code>1</code> vs. <code>0..*</code>) — it directly decides single field vs. <code>List&lt;Address&gt;</code>!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Put only <strong>key fields and public behaviors</strong> in boxes — skip noisy getters/setters!</li>
+            <li>Place diamonds (<code>◆</code> / <code>◇</code>) strictly on the <strong>container / owner</strong> side.</li>
+            <li>Mark multiplicity (<code>1</code>, <code>0..1</code>, <code>1..*</code>) on every key relationship.</li>
+            <li>Use <code>&lt;&lt;interface&gt;&gt;</code> stereotypes + dashed arrows for pluggable strategies.</li>
+            <li>Keep UML diagrams focused on <strong>5–9 core classes</strong> per slide for readability!</li>
+            <li>Favor Composition + Dependency Injection over deep <code>extends</code> hierarchies.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't draw 30 DTO/exception classes on one giant tangled UML wall chart!</li>
+            <li>Don't use inheritance (<code>extends</code>) merely to reuse a utility helper method!</li>
+            <li>Don't forget visibility markers (<code>-</code> private fields prevent broken encapsulation).</li>
+            <li>Don't mix up <code>◆</code> Composition (owned) with <code>◇</code> Aggregation (shared/injected).</li>
+            <li>Don't point arrows downward from parent to child for inheritance (always point UP to parent/interface!).</li>
+            <li>Don't list concrete Java syntax like <code>HashMap</code> if <code>Map</code> is the real contract!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>Hollow triangle <code>▷</code></strong> points UP to parent: solid = <code>extends</code>, dashed = <code>implements</code>.</li>
+          <li><strong>Diamond sits on the WHOLE:</strong> <code>◆</code> Composition (dies together), <code>◇</code> Aggregation (lives independently).</li>
+          <li><strong>Multiplicity</strong> directly predicts single field vs. <code>List&lt;T&gt;</code> in Java!</li>
+          <li>Skip getters/setters and keep class diagrams clean (5–9 classes).</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A <code>Library</code> owns <code>Floor</code>s (deleting the library removes its floors), and holds <code>Book</code>s (closing one branch moves books to another branch). Which arrow + multiplicity connects <code>Library</code> to <strong>Floor</strong> and <strong>Book</strong>?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><strong>Library → Floor:</strong> Filled diamond <strong>Composition (<code>◆</code>)</strong> on <code>Library</code>, multiplicity <code>1</code> to <code>1..*</code> (floors cannot exist without the building). <strong>Library → Book:</strong> Hollow diamond <strong>Aggregation (<code>◇</code>)</strong> on <code>Library</code>, multiplicity <code>0..1</code> to <code>0..*</code> (books survive independently and move branches).</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://c4model.com/" target="_blank" rel="noopener noreferrer"><strong>C4 Model (Level 4: Code)</strong><span>When and when NOT to draw full UML class diagrams.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="10-1-reading-existing-designs.html">← 10.1 Reading Existing Designs</a><a class="btn-solid" href="10-3-uml-sequence-diagrams.html">10.3 UML Sequence Diagrams →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createExplorer('arrowExplorer', [
+        { label: 'Extends ▷', title: 'Inheritance (Solid line + Hollow Triangle)', def: 'Java: `class Dog extends Animal`. Arrow points UP toward the parent class!', plain: 'Strict "is-a" relationship reusing behavior & contract.', everyday: ['A SportsCar IS A Car.'], technical: ['Avoid deep inheritance chains (>2–3 levels).'], breaks: ['Abusing `extends` for mere code reuse traps subclasses!'], fix: ['Extract an interface or delegate via composition.'] },
+        { label: 'Implements ┄▷', title: 'Realization (Dashed line + Hollow Triangle)', def: 'Java: `class UpiPayment implements PaymentStrategy`. Dashed points UP to the interface!', plain: 'Promises to fulfill a contract without inheriting implementation.', everyday: ['Any appliance fitting a standard wall plug!'], technical: ['Core foundation of Strategy, DIP, and unit-test mocks.'], breaks: ['Giant interfaces forcing empty stub methods (violates ISP).'], fix: ['Split into focused small interfaces.'] },
+        { label: 'Association →', title: 'Association ("knows-a" solid arrow)', def: 'Java: `private final Customer customer;` field linking two independent classes.', plain: 'One object keeps a long-lived reference to another.', everyday: ['A teacher knows their assigned students.'], technical: ['Add multiplicity (`1`, `0..*`) to reveal field vs. `List<T>`.'], breaks: ['Bidirectional arrows without clear ownership cause sync bugs!'], fix: ['Keep associations 1-way unless both directions are truly needed.'] },
+        { label: 'Aggregation ◇', title: 'Aggregation (Hollow Diamond on Whole)', def: 'Java: injected shared object — `Order` uses `PaymentStrategy`, which outlives any single order.', plain: '"Has-a" with **independent lifetimes**.', everyday: ['A playlist holds songs — deleting the playlist keeps the songs!'], technical: ['Usually passed via constructor DI.'], breaks: ['Confusing with Composition leads to accidental cascade deletes!'], fix: ['Ask: "If parent is deleted, must child die too?"'] },
+        { label: 'Composition ◆', title: 'Composition (Filled Diamond on Whole)', def: 'Java: owned lifecycle — deleting `Order` destroys its private `OrderItem` rows too!', plain: '"Owns-a" with **shared lifetime**.', everyday: ['Deleting a house deletes its rooms!'], technical: ['Maps directly to SQL `ON DELETE CASCADE`.'], breaks: ['Exposing mutable internal lists lets callers corrupt ownership!'], fix: ['Return unmodifiable copies (`List.copyOf`).'] },
+        { label: 'Dependency ┄>', title: 'Dependency (Dashed Open Arrow)', def: 'Java: temporary parameter or local variable — `void print(Report r)` (not stored as a field!).', plain: 'Brief "uses-a" during one method call.', everyday: ['Borrowing a pen for 10 seconds to sign a form.'], technical: ['Weakest coupling in UML — keeps designs flexible!'], breaks: ['Promoting temporary helpers to permanent fields increases coupling.'], fix: ['Prefer method-parameter dependency when state isn\'t needed.'] },
+      ], (items, active) => {
+        const cols = ['#245d6d', '#464878', '#2b6848', '#464878', '#161d26', '#a87122'];
+        return `<svg viewBox="0 0 320 92" aria-label="6 UML arrow types">
+          ${items.map((it, i) => {
+            const x = 6 + i * 52, sel = i === active;
+            return `<g data-exp="${i}" style="cursor:pointer">
+              <rect x="${x}" y="14" width="47" height="64" rx="7" fill="${sel ? '#ffffff' : '#faf9f5'}" stroke="${sel ? cols[i] : '#d8d2c6'}" stroke-width="${sel ? 2.2 : 1.1}"/>
+              <text x="${x + 23.5}" y="42" text-anchor="middle" font-size="8.8" font-weight="800" fill="${sel ? cols[i] : '#4a525d'}">${it.label.split(' ')[1]}</text>
+              <text x="${x + 23.5}" y="58" text-anchor="middle" font-size="5.3" font-weight="700" fill="#4a525d">${it.label.split(' ')[0]}</text>
+            </g>`;
+          }).join('')}
+        </svg>`;
+      });
+
+      SDEngine.createSeqPlayer('lifePlayer', {
+        lanes: [
+          { icon: '🧾', name: 'Order #91', sub: 'Owner (◆ / ◇)' },
+          { icon: '🍛', name: 'OrderItem', sub: 'Composition ◆' },
+          { icon: '💳', name: 'UpiPayment', sub: 'Aggregation ◇' },
+        ],
+        chapters: [
+          { label: 'Delete Order #91 → check what survives!', steps: [
+            { from: 0, to: 1, pill: 'Order #91 deleted → CASCADE!', tone: 'bad', states: [['Deleted', 'bad'], ['Destroyed ◆!', 'bad'], ['Still alive! ✓', 'ok']], title: 'Step 1: Owned OrderItem vanishes with its parent Order', body: 'Line items have zero meaning outside Order #91 — filled diamond `◆` means strict owned lifetime.', why: 'Matches SQL `ON DELETE CASCADE` cleanly.', wireTitle: 'Composition', wire: 'Order ◆─1..*─ OrderItem -> parent gone, children gone!' },
+            { from: 0, to: 2, pill: 'Release reference only', tone: 'ok', states: [['Deleted', 'bad'], ['Gone', 'neutral'], ['Serves Order #92 ✓', 'ok']], title: 'Step 2: Shared UpiPayment singleton survives completely!', body: 'Order #91 only borrowed a reference via hollow diamond `◇` — zero harm to other orders!', why: 'Instant intuition for `◆` vs. `◇`.', wireTitle: 'Aggregation', wire: 'Order ◇─── PaymentStrategy -> child outlives parent!' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Which UML arrow translates directly to Java **`class CardPayment implements PaymentStrategy`**?', o: ['Solid line with hollow triangle pointing up', 'Dashed line with hollow triangle pointing up', 'Solid line with filled diamond on CardPayment', 'Dashed open arrow pointing toward CardPayment'], a: 1, ok: 'Exact! Dashed + hollow triangle = `implements` interface.', no: 'Solid + hollow triangle means `extends` class inheritance.' },
+        { q: 'In a UML Class diagram, which side does a **diamond (`◆` or `◇`)** always touch?', o: ['Always the smaller child or helper class box', 'Always the whole, parent, or container class', 'Whichever box sits higher on the diagram page', 'Both sides equally for bidirectional relations'], a: 1, ok: 'Spot on! Example: `Order ◆─── OrderItem`.', no: 'Diamonds always sit directly on the owning/containing class.' },
+        { q: 'When should you draw a **filled diamond (Composition `◆`)** instead of a hollow diamond (`◇`)?', o: ['When child objects cannot outlive their parent', 'Whenever a method accepts a temporary parameter', 'When two unrelated microservices share a queue', 'Only when classes contain static helper methods'], a: 0, ok: 'Yes! Think House → Rooms vs. Playlist → Songs.', no: 'Shared/independent lifetimes use Aggregation (`◇`).' },
+        { q: 'What does a **`-` (minus sign)** before a field inside a UML class box mean in Java?', o: ['The field stores negative integers exclusively', 'The field has `private` access visibility', 'The field is deprecated and scheduled for removal', 'The field is shared statically across instances'], a: 1, ok: 'Exact! `+` public, `-` private, `#` protected.', no: 'Minus means `private`, plus means `public`.' },
+        { q: 'What Java field corresponds to a UML multiplicity of **`0..*`** on `Order → Note`?', o: ['A single primitive `int noteId` field', 'A collection such as `List<Note> notes`', 'A required `final Note` never allowed empty', 'A static global constant string on `Order`'], a: 1, ok: 'Spot on! Zero-to-many maps naturally to a `List` / `Set`.', no: '`*` signals a collection; `0..1` signals an optional single value.' },
+        { q: 'A method calls `ReportPrinter.print(doc)` without storing `doc` as a class field. Which UML arrow fits best?', o: ['Composition with filled diamond (`◆`)', 'Inheritance with hollow triangle (`▷`)', 'Dependency with dashed open arrow (`┄>`)', 'Aggregation with hollow diamond (`◇`)'], a: 2, ok: 'Yes! Brief method-level usage is a Dependency — lowest coupling.', no: 'No stored field means temporary Dependency (`┄>`).' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

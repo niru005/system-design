@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 2.3: Reading &amp; Drawing UML Class &amp; Sequence Diagrams | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="23">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>2.3 UML Class &amp; Sequence</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 2: LLD (Java)</a><span>/</span><span>Lesson 2.3</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 2.3 · Phase 2 LLD Foundations (Java)</div>
+          <h1>Reading &amp; drawing UML diagrams</h1>
+          <p class="hero-lead">Before typing 500 lines of Java, engineers sketch <strong>two simple diagrams</strong>: a <strong>Class Diagram</strong> (who holds what — frozen in time) and a <strong>Sequence Diagram</strong> (who calls whom — step by step over time). Memorize six arrows and one diamond trick, and you can read almost any design doc in minutes.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 22 minutes</span>
+            <span class="meta-pill">Builds on 2.2</span>
+            <span class="meta-pill">Mermaid.js &amp; OMG UML</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Read the 3 compartments of a UML class box and visibility markers (<code>+</code>, <code>-</code>, <code>#</code>).</li>
+            <li>Never mix up <strong>Composition ◆</strong> ("dies together") and <strong>Aggregation ◇</strong> ("survives alone").</li>
+            <li>Read multiplicity labels (<code>1</code>, <code>0..1</code>, <code>1..*</code>, <code>*</code>) as plain English sentences.</li>
+            <li>Draw a time-ordered Sequence Diagram to catch race conditions a Class Diagram hides!</li>
+            <li>Keep diagrams version-controlled as plain-text <strong>Mermaid</strong> right inside Git PRs.</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="why">
+        <h2 class="sec-h" data-toc="Why sketch before coding"><span class="sec-num">1</span>Why sketch a diagram before writing Java</h2>
+        <p>When <strong>Arjun</strong> builds a parking-lot system straight in code without sketching first, three teammates imagine three different rules: one stores <code>List&lt;Spot&gt;</code> on <code>ParkingLot</code>, another puts it on <code>ParkingFloor</code>, and a third accidentally cascade-deletes customer <code>Vehicle</code> profiles when closing a floor!</p>
+        <p>A 5-minute UML sketch catches ownership bugs, missing cardinality rules, and awkward circular dependencies on a whiteboard — when fixing them costs erasing one arrow instead of rewriting 12 Java files and a SQL migration.</p>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Visibility (<code>+</code> / <code>-</code> / <code>#</code>)</strong><p>Symbols before fields/methods showing who can call them.</p><div class="v-ex"><code>+</code> public · <code>-</code> private · <code>#</code> protected · <code>~</code> package-private.</div></div>
+          <div class="vocab-card"><strong>Multiplicity</strong><p>Numbers at each end of a line telling "how many objects participate?"</p><div class="v-ex"><code>1</code> exactly one · <code>0..1</code> optional · <code>1..*</code> one or more · <code>0..*</code> / <code>*</code> zero or more.</div></div>
+          <div class="vocab-card"><strong>Composition (◆ filled)</strong><p>Strong whole-part ownership — deleting the owner deletes its parts.</p><div class="v-ex"><code>Order ◆— LineItem</code> (an order item means nothing without its order!).</div></div>
+          <div class="vocab-card"><strong>Aggregation (◇ hollow)</strong><p>Weak grouping — parts exist independently if the container vanishes.</p><div class="v-ex"><code>Playlist ◇— Song</code> (deleting a playlist keeps every song in Spotify!).</div></div>
+          <div class="vocab-card"><strong>Lifeline</strong><p>The vertical dashed line under each actor in a Sequence Diagram showing time flowing downward.</p><div class="v-ex">Solid arrow = request/call; dashed arrow = return/reply!</div></div>
+          <div class="vocab-card"><strong>Stereotype (<code>&laquo;interface&raquo;</code>)</strong><p>Small label above a class name showing its special role.</p><div class="v-ex"><code>&laquo;interface&raquo;</code>, <code>&laquo;abstract&raquo;</code>, <code>&laquo;record&raquo;</code>, <code>&laquo;enum&raquo;</code>.</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Class vs. Sequence anatomy"><span class="sec-num">3</span>Class diagram anatomy &amp; multiplicity</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>UML Class box (static structure)</h3>
+            <svg viewBox="0 0 320 98" aria-label="Three compartment UML class box">
+              <rect x="64" y="6" width="192" height="84" rx="6" fill="#fff" stroke="#245d6d" stroke-width="1.6"/>
+              <line x1="64" y1="30" x2="256" y2="30" stroke="#245d6d" stroke-width="1.2"/>
+              <line x1="64" y1="58" x2="256" y2="58" stroke="#245d6d" stroke-width="1.2"/>
+              <text x="160" y="22" text-anchor="middle" font-size="9.5" font-weight="800" fill="#1c2128">Order</text>
+              <text x="74" y="42" font-size="7.6" font-family="monospace" fill="#9c3838">- id: OrderId</text>
+              <text x="74" y="53" font-size="7.6" font-family="monospace" fill="#9c3838">- totalPaise: long</text>
+              <text x="74" y="70" font-size="7.6" font-family="monospace" fill="#2b6848">+ pay(gw: PaymentGW): boolean</text>
+              <text x="74" y="82" font-size="7.6" font-family="monospace" fill="#2b6848">+ cancel(): void</text>
+            </svg>
+            <p><strong>Name · Private Fields (<code>-</code>) · Public Methods (<code>+</code>)</strong>. Never shows loops, retries, or message timing.</p>
+          </div>
+          <div class="cmp-card"><h3>Multiplicity &amp; diamond side</h3>
+            <svg viewBox="0 0 320 98" aria-label="Multiplicity diagram">
+              <rect x="14" y="28" width="84" height="40" rx="6" fill="#e6eff1" stroke="#245d6d" stroke-width="1.5"/><text x="56" y="52" text-anchor="middle" font-size="9" font-weight="800" fill="#1c2128">Order</text>
+              <polygon points="98,48 110,41 122,48 110,55" fill="#1c2128"/>
+              <line x1="122" y1="48" x2="216" y2="48" stroke="#1c2128" stroke-width="1.6"/>
+              <text x="132" y="40" font-size="8.2" font-weight="800" fill="#a87122">1</text>
+              <text x="192" y="40" font-size="8.2" font-weight="800" fill="#a87122">1..*</text>
+              <rect x="216" y="28" width="90" height="40" rx="6" fill="#f7eedc" stroke="#a87122" stroke-width="1.5"/><text x="261" y="52" text-anchor="middle" font-size="9" font-weight="800" fill="#1c2128">LineItem</text>
+              <text x="160" y="84" text-anchor="middle" font-size="7.4" font-weight="700" fill="#626872">Diamond ALWAYS sits on the owner side!</text>
+            </svg>
+            <p>Read aloud: "<strong>One</strong> Order owns <strong>one or more</strong> LineItems — deleting Order deletes its LineItems."</p>
+          </div>
+        </div>
+        <div class="callout"><strong class="cl">Easy trick · Why you need Sequence Diagrams too</strong>A Class Diagram freezes structure, so it cannot show two cars racing for spot <code>A-1</code> at the exact same millisecond, or an HTTP call timing out and retrying twice! Switch to a Sequence Diagram whenever <strong>order, timing, or concurrency</strong> matters.</div>
+      </section>
+
+      <section class="sec" id="arrows">
+        <h2 class="sec-h" data-toc="The 6 UML arrows"><span class="sec-num">4</span>Interactive explorer: all 6 UML arrows</h2>
+        <div id="umlExplorer"></div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Reading a Sequence Diagram"><span class="sec-num">5</span>Watch a Sequence Diagram read top to bottom</h2>
+        <p>Solid arrows are requests; dashed arrows are replies. Notice how time always flows downward — and how a quick glance exposes where retries or race conditions happen!</p>
+        <div id="umlSeqPlayer"></div>
+      </section>
+
+      <section class="sec" id="classify">
+        <h2 class="sec-h" data-toc="Match the arrow"><span class="sec-num">6</span>Practice: which UML relationship fits?</h2>
+        <div id="umlClassifier"></div>
+      </section>
+
+      <section class="sec" id="mermaid">
+        <h2 class="sec-h" data-toc="UML as text (Mermaid)"><span class="sec-num">7</span>Diagram-as-code in Git (Mermaid.js)</h2>
+        <p>Binary whiteboard screenshots go stale immediately. Writing tiny Mermaid blocks inside Markdown keeps architecture diagrams reviewable in every GitHub pull request:</p>
+        <div class="code-cmp">
+          <div class="code-box good">
+            <div class="code-box-head"><span>Class Diagram (Mermaid)</span><span>architecture.md</span></div>
+            <pre>classDiagram
+  Order *-- "1..*" LineItem : owns
+  Playlist o-- "*" Song : includes
+  StripeAdapter ..|&gt; PaymentGW : implements
+  CheckoutSvc ..&gt; Logger : uses</pre>
+            <div class="code-box-note">Diffable line-by-line in PRs and renders natively in GitHub &amp; GitLab!</div>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>Sequence Diagram (Mermaid)</span><span>checkout.md</span></div>
+            <pre>sequenceDiagram
+  Client-&gt;&gt;API: POST /orders
+  API-&gt;&gt;PayGW: charge(9000)
+  PayGW--&gt;&gt;API: PAID
+  API--&gt;&gt;Client: 201 Created</pre>
+            <div class="code-box-note"><code>-&gt;&gt;</code> solid request arrow; <code>--&gt;&gt;</code> dashed reply arrow.</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">8</span>Failure lab: 3 common UML mistakes</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · BACKWARDS DIAMOND</span><h4>Putting the ◆ diamond on the child instead of the owner</h4></div>
+            <p>Someone draws <code>Order ——◆ LineItem</code>, accidentally claiming each LineItem owns and destroys the entire Order!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>The diamond <strong>always touches the WHOLE / OWNER side</strong>: <code>Order ◆— LineItem</code>.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · MISSING MULTIPLICITY</span><h4>Unlabeled lines hiding <code>0..1</code> nullability</h4></div>
+            <p>A diagram connects <code>User — Address</code> with no numbers. One dev assumes 1 address always exists; production throws <code>NullPointerException</code> on new signups.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Label every line end (<code>1</code>, <code>0..1</code>, <code>0..*</code>, <code>1..*</code>). <code>0..1</code> immediately tells Java engineers to return <code>Optional&lt;Address&gt;</code>!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · 40-BOX MONSTER DIAGRAM</span><h4>Trying to draw every getter, DTO &amp; helper</h4></div>
+            <p>A diagram tries to list all 42 classes in the repository, turning into unreadable spaghetti nobody ever updates.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Show only the <strong>5–8 key domain classes &amp; interfaces</strong> needed to explain the design decision. Omit trivial getters/setters and boilerplate DTOs!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">9</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Put ◆ or ◇ diamonds strictly on the <strong>owner/container</strong> end.</li>
+            <li>Write multiplicity (<code>1</code>, <code>0..1</code>, <code>1..*</code>) on both ends to clarify nullability and lists.</li>
+            <li>Show interfaces clearly with <code>&laquo;interface&raquo;</code> and dashed realization arrows (<code>..▷</code>).</li>
+            <li>Use Sequence Diagrams whenever order, retries, timeouts, or concurrency matter.</li>
+            <li>Store diagrams as plain-text <strong>Mermaid</strong> inside Git so they evolve with the code.</li>
+            <li>Keep each diagram focused on 5–8 meaningful boxes for instant readability.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't mix up <code>extends</code> (solid line) with <code>implements</code> (dashed line).</li>
+            <li>Don't cascade-delete aggregated records (like deleting Users when deleting a Team!).</li>
+            <li>Don't draw 40 tiny utility classes and getters in one overview diagram.</li>
+            <li>Don't expect a Class Diagram alone to reveal race conditions or network timeouts.</li>
+            <li>Don't leave exported PNG diagrams rotting in old chat threads disconnected from the repo.</li>
+            <li>Don't obsess over obscure UML 2.5 symbols nobody on your team recognizes.</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">10</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">11</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>Class Diagrams</strong> freeze structure &amp; ownership; <strong>Sequence Diagrams</strong> animate order &amp; timing.</li>
+          <li><strong>Filled ◆</strong> = strong ownership (dies together); <strong>Hollow ◇</strong> = weak grouping (lives on).</li>
+          <li>Multiplicity labels (<code>0..1</code> vs <code>1..*</code>) catch null bugs before you write a single line of Java.</li>
+          <li>Write small 5–8 box diagrams in <strong>Mermaid text</strong> right alongside pull requests!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Model a <code>Library</code> with <code>Book</code> copies, <code>Member</code>s, and <code>Loan</code>s. State (a) which diamond belongs between <code>Member</code> and <code>Book</code>? (b) Multiplicity of <code>Member</code> to active <code>Loan</code>? (c) One scenario where you'd draw a Sequence Diagram instead!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>(a) <strong>Aggregation ◇ (hollow)</strong> or plain association — deleting a Member must never delete the library's Books! (b) <code>Member "1" — "0..5" Loan</code> (each member can hold 0 to 5 active loans). (c) Sketch a <strong>Sequence Diagram</strong> for "Two members try borrowing the very last physical copy simultaneously" so you spot the atomic lock needed!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://mermaid.js.org/intro/" target="_blank" rel="noopener noreferrer"><strong>Mermaid.js Official Docs</strong><span>Class, Sequence, State &amp; ER diagrams directly in Markdown.</span></a>
+          <a class="ref-card" href="https://refactoring.guru/design-patterns" target="_blank" rel="noopener noreferrer"><strong>Refactoring.Guru — UML Notation</strong><span>Real Java pattern diagrams drawn in standard UML.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="2-2-oop-for-system-design.html">← 2.2 OOP for System Design</a><a class="btn-solid" href="2-4-solid-principles.html">2.4 The 5 SOLID principles →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const ARROWS = [
+        { label: 'Composition ◆—', color: '#1c2128', title: 'Composition (Strong "owns & destroys")',
+          def: 'Whole-part ownership where parts cannot live outside the whole.',
+          plain: 'Solid line + FILLED black diamond on the owner side. Deleting owner deletes parts.',
+          everyday: 'A House and its Rooms — demolish the house, the rooms cease to exist.',
+          technical: 'Mermaid: `Order *-- "1..*" LineItem`. SQL often uses `ON DELETE CASCADE`.',
+          breaks: ['Sharing internal part references lets external code mutate invariants.'],
+          fix: ['Keep composed children encapsulated inside the aggregate root.'] },
+        { label: 'Aggregation ◇—', color: '#245d6d', title: 'Aggregation (Weak "has / groups")',
+          def: 'Whole-part grouping where parts maintain independent lifecycles.',
+          plain: 'Solid line + HOLLOW diamond on the container. Parts survive if container is deleted.',
+          everyday: 'A Playlist and its Songs — delete the playlist, every song remains in the catalog!',
+          technical: 'Mermaid: `Playlist o-- "*" Song`. Avoid cascade-deleting songs!',
+          breaks: ['Accidentally adding `ON DELETE CASCADE` wipes shared master records!'],
+          fix: ['Delete only the join row, never the referenced independent entity.'] },
+        { label: 'Inheritance —▷', color: '#a87122', title: 'Inheritance / Generalization ("extends")',
+          def: 'Subclasses inherit structure and contract from a parent class.',
+          plain: 'Solid line + HOLLOW triangle pointing toward the parent class.',
+          everyday: 'A Savings Account extending Bank Account.',
+          technical: 'Java `extends`; Mermaid: `Account <|-- SavingsAccount`.',
+          breaks: ['Deep hierarchies cause fragile base-class surprises across distant children.'],
+          fix: ['Keep trees shallow; prefer Realization (`implements`) + Composition!'] },
+        { label: 'Realization --▷', color: '#2b6848', title: 'Realization ("implements interface")',
+          def: 'A concrete class fulfills a declared interface contract.',
+          plain: 'DASHED line + HOLLOW triangle pointing to the `«interface»`.',
+          everyday: 'Visa and UPI both fulfilling the universal "Payment Method" contract.',
+          technical: 'Java `implements`; Mermaid: `PaymentGW <|.. StripeAdapter`.',
+          breaks: ['Coupling callers to `StripeAdapter` instead of `PaymentGW` blocks fakes.'],
+          fix: ['Point high-level services strictly at the interface (DIP!).'] },
+        { label: 'Association ──>', color: '#464878', title: 'Association (Long-lived field link)',
+          def: 'Structural link where one object holds a reference/ID to another.',
+          plain: 'Solid arrow showing persistent connection across calls, always with multiplicity.',
+          everyday: 'A Driver linked to an active DeliveryVehicle.',
+          technical: '`Order` stores `CustomerId customerId` (`1` or `0..1`).',
+          breaks: ['Missing `0..1` labels cause surprise `NullPointerException`s at runtime.'],
+          fix: ['Explicitly label multiplicity on both sides of the line!'] },
+        { label: 'Dependency - ->', color: '#9c3838', title: 'Dependency (Temporary "uses")',
+          def: 'Brief relationship — passed as a parameter or created locally without storing a field.',
+          plain: 'DASHED open arrow showing one method temporarily depends on another type.',
+          everyday: 'A Chef borrowing a kitchen timer during one recipe.',
+          technical: '`void export(Order o, PdfWriter w)` — no `PdfWriter` field stored.',
+          breaks: ['Mutual cycles (`A` depends on `B` depends on `A`) tangle compilation & testing.'],
+          fix: ['Keep arrows flowing cleanly downward (Controller → Service → Repo).'] },
+      ];
+      SDEngine.createExplorer('umlExplorer', ARROWS, (items, act) => {
+        let s = `<svg class="exp-svg" viewBox="0 0 220 228" aria-label="Six UML arrows">`;
+        items.forEach((it, i) => {
+          const y = 10 + i * 35, on = i === act;
+          s += `<rect class="exp-hit" data-exp="${i}" x="8" y="${y}" width="204" height="29" rx="7" fill="${on ? it.color : '#fff'}" stroke="${it.color}" stroke-width="${on ? 2 : 1.2}"/>`;
+          s += `<text class="exp-hit" data-exp="${i}" x="110" y="${y + 18}" text-anchor="middle" font-size="9.2" font-weight="800" fill="${on ? '#fff' : it.color}">${it.label}</text>`;
+        });
+        return s + `</svg>`;
+      });
+
+      SDEngine.createSeqPlayer('umlSeqPlayer', {
+        lanes: [
+          { icon: '📱', name: 'Client', sub: 'User app' },
+          { icon: '🌐', name: 'OrderAPI', sub: 'Controller' },
+          { icon: '💳', name: 'PaymentGW', sub: 'Interface' },
+          { icon: '🗄', name: 'OrderRepo', sub: 'Database' },
+        ],
+        chapters: [
+          { label: 'Reading requests & replies', steps: [
+            { from: 0, to: 1, pill: 'POST /orders (solid)', states: [['Waiting', 'info'], ['Validating', 'info'], ['Idle', 'neutral'], ['Idle', 'neutral']], title: 'Solid arrow = call / request', body: 'Read top row first: Client sends `POST /orders` to `OrderAPI`.', why: 'Solid arrowheads always denote initiating a call!', wireTitle: 'UML notation', wire: 'Client->>OrderAPI: POST /orders' },
+            { from: 1, to: 2, pill: 'charge(9000) (solid)', states: [['Waiting', 'warn'], ['Calling pay', 'info'], ['Charging...', 'info'], ['Idle', 'neutral']], title: 'Nested call flows downward in time', body: '`OrderAPI` calls `PaymentGW` before touching `OrderRepo`.', why: 'Order matters — you see immediately payment runs *before* saving!', wireTitle: 'UML notation', wire: 'OrderAPI->>PaymentGW: charge(9000)' },
+            { from: 2, to: 1, pill: 'PAID (dashed reply)', dashed: true, tone: 'ok', states: [['Waiting', 'warn'], ['Saving...', 'info'], ['Done ✓', 'ok'], ['Idle', 'neutral']], title: 'Dashed arrow = return value', body: '`PaymentGW` replies `PAID` back to `OrderAPI`.', why: 'Dashed lines let your eye separate answers from new calls effortlessly!', wireTitle: 'UML notation', wire: 'PaymentGW-->>OrderAPI: PAID' },
+            { from: 1, to: 3, pill: 'save(order) (solid)', tone: 'ok', states: [['Waiting', 'warn'], ['Returning', 'ok'], ['Done', 'ok'], ['Saved ✓', 'ok']], title: 'Persist confirmed order', body: 'Repository stores row and returns confirmation.', why: 'Phase 10 shows 5 full production two-way Sequence flows!', wireTitle: 'UML notation', wire: 'OrderAPI->>OrderRepo: save(order)' },
+            { from: 1, to: 0, pill: '201 Created (dashed)', dashed: true, tone: 'ok', states: [['Confirmed! ✓', 'ok'], ['Idle', 'neutral'], ['Idle', 'neutral'], ['Idle', 'neutral']], title: 'Final reply completes the sequence', body: 'Total flow reads like a short story from top to bottom!', why: 'Notice what happens if `save()` fails right after `PAID` — Sequence diagrams expose that partial-failure bug instantly (Phase 5 Outbox/Saga!).', wireTitle: 'UML notation', wire: 'OrderAPI-->>Client: 201 Created' },
+          ]},
+        ]
+      });
+
+      SDEngine.createClassifier('umlClassifier', 'Which UML arrow fits?', ['Composition ◆', 'Aggregation ◇', 'Realization --▷', 'Dependency - ->'], [
+        { title: 'Invoice owns InvoiceLine items (deleting Invoice deletes lines)', desc: 'Strong whole-part lifecycle.', ans: 'Composition ◆', why: 'Line items cannot live meaningfully outside their Invoice.' },
+        { title: 'RazorpayGateway implements PaymentGateway interface', desc: 'Fulfills a Java contract.', ans: 'Realization --▷', why: 'Dashed line + hollow triangle pointing to the interface.' },
+        { title: 'Department groups Employees (deleting Department keeps Employee rows)', desc: 'Parts survive container deletion.', ans: 'Aggregation ◇', why: 'Hollow diamond on Department — weak grouping!' },
+        { title: 'OrderService takes a `Logger` parameter in one method only', desc: 'No stored field; brief usage.', ans: 'Dependency - ->', why: 'Temporary "uses-a" link = dashed open arrow.' },
+        { title: 'ParkingFloor owns physical ParkingSpots', desc: 'Removing a floor removes its spots.', ans: 'Composition ◆', why: 'Filled diamond on ParkingFloor — spots belong strictly to that floor!' },
+      ]);
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'On a UML Class Diagram, which symbol means deleting the whole ALSO deletes its parts?', o: ['Hollow diamond (◇)', 'Filled black diamond (◆) — Composition', 'Dashed arrow', 'Hollow triangle'], a: 1, ok: 'Exact! Filled ◆ = strong ownership (lives & dies together).', no: 'Filled ◆ = Composition; Hollow ◇ = Aggregation (parts survive!).' },
+        { q: 'On `Order ◆— LineItem`, which class is the owner?', o: ['LineItem', 'Order — the diamond ALWAYS touches the owner/whole side!', 'Neither', 'Both equally'], a: 1, ok: 'Spot on! Diamond sits right next to the owner.', no: 'Look which side the diamond touches — that side owns the parts.' },
+        { q: 'What does a dashed arrow returning left in a Sequence Diagram represent?', o: ['A deleted class', 'A return value / response to an earlier call', 'An inheritance link', 'A private variable'], a: 1, ok: 'Yes! Solid = request/call; dashed = reply/return.', no: 'Dashed arrows returning back show responses.' },
+        { q: 'Multiplicity `0..1` on `User — ProfilePhoto` tells a Java engineer to expect what?', o: ['Every user has at least 1 photo', 'A photo is optional — handle empty/`Optional` safely!', 'Multiple photos as a `List`', 'An infinite loop'], a: 1, ok: 'Exact! Multiplicity directly guides Java types (`Optional<T>` vs `List<T>`).', no: '`0..1` means zero or one (optional).' },
+        { q: 'Which arrow shows `StripeAdapter implements PaymentGateway`?', o: ['Solid line with filled diamond', 'Dashed line with hollow triangle pointing to `PaymentGateway` (Realization)', 'Solid line with hollow diamond', 'Double curved loop'], a: 1, ok: 'Spot on! Dashed = interface realization; solid = class inheritance.', no: 'Interface realization uses a dashed line + hollow triangle.' },
+        { q: 'Why do teams store UML diagrams as Mermaid text inside Git?', o: ['Mermaid speeds up JVM garbage collection', 'So diagrams stay diffable in pull requests and updated beside the code instead of going stale as PNGs!', 'Git forbids PNG files', 'Mermaid generates SQL automatically'], a: 1, ok: 'Yes! Docs-as-code keeps architecture honest.', no: 'Plain-text diagrams evolve smoothly in pull requests.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

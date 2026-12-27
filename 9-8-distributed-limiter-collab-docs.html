@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 9.8: Distributed Rate Limiter &amp; Collaborative Docs (CRDT / OT) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="98">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>9.8 Limiter &amp; Collab Docs</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 9: Case Studies</a><span>/</span><span>Lesson 9.8</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 9.8 · Phase 9 Real-World HLD Case Studies</div>
+          <h1>Distributed Rate Limiter &amp; Collab Docs</h1>
+          <p class="hero-lead">Two crisp bonus classics side-by-side! First, scale Rate Limiting globally across 50 API gateways with an <strong>atomic Redis Lua Token Bucket</strong> (plus <em>fail-open vs. fail-closed</em>!). Then open Google Docs/Figma under the hood to see how two people type in the <strong>exact same sentence simultaneously</strong> and converge cleanly using <strong>OT vs. CRDTs</strong>!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 22 minutes</span>
+            <span class="meta-pill">Builds on 3.7, 6.4 &amp; 7.5</span>
+            <span class="meta-pill">Redis Lua · RFC 6585 · CRDT.tech</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Write an <strong>atomic Redis Lua Token Bucket</strong> eliminating read-then-write races across 50 API gateways!</li>
+            <li>Choose <strong>fail-open</strong> (keep public reads alive!) vs. <strong>fail-closed</strong> (protect bank/OTP endpoints!) when Redis drops!</li>
+            <li>Contrast <strong>Operational Transformation (OT — Google Docs central server)</strong> vs. <strong>CRDTs (Figma/Yjs decentralized merge!)</strong>!</li>
+            <li>Trace why plain naive character indexes (<code>insert('X', 3)</code>) corrupt shared documents!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="arch">
+        <h2 class="sec-h" data-toc="Words you'll need & blueprints"><span class="sec-num">1</span>Words you'll need &amp; two classic blueprints</h2>
+        <div class="vocab-grid" style="margin-bottom:0.95rem;">
+          <div class="vocab-card"><strong>Redis Lua Script</strong><p>Small script executed inside single-threaded Redis so read, refill &amp; decrement happen atomically in 1 hop.</p></div>
+          <div class="vocab-card"><strong>Fail-Open / Closed</strong><p>Open = let traffic pass when Redis blinks (public news); Closed = reject (OTP brute-force defense!).</p></div>
+          <div class="vocab-card"><strong>OT (Transform)</strong><p>Central server orders concurrent edits and shifts character indexes so every viewer stays aligned.</p></div>
+          <div class="vocab-card"><strong>CRDT Tombstone</strong><p>Hidden marker keeping deleted character IDs so delayed offline edits merge cleanly later (compact periodically!).</p></div>
+        </div>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>Global Rate Limiter (Redis Atomic Lua)</h3>
+            <svg viewBox="0 0 320 96" aria-label="Distributed Redis Lua rate limiter">
+              <rect x="8" y="14" width="76" height="28" rx="5" fill="#e6eff1" stroke="#245d6d"/><text x="46" y="31" text-anchor="middle" font-size="6.9" font-weight="800" fill="#1a4c59">Gateway 1..50</text>
+              <line x1="84" y1="28" x2="122" y2="46" stroke="#245d6d" stroke-width="1.6"/>
+              <rect x="122" y="22" width="108" height="48" rx="6" fill="#f7eedc" stroke="#a87122" stroke-width="1.6"/><text x="176" y="42" text-anchor="middle" font-size="7.3" font-weight="800" fill="#7a4f12">Redis + Lua</text><text x="176" y="55" text-anchor="middle" font-size="6.0" fill="#7a4f12">1 atomic refill+take!</text>
+              <line x1="230" y1="36" x2="254" y2="24" stroke="#2b6848" stroke-width="1.5"/>
+              <line x1="230" y1="56" x2="254" y2="68" stroke="#9c3838" stroke-width="1.5"/>
+              <rect x="254" y="12" width="58" height="24" rx="5" fill="#e6f0ea" stroke="#2b6848"/><text x="283" y="27" text-anchor="middle" font-size="6.7" font-weight="800" fill="#22593a">200 OK ✓</text>
+              <rect x="254" y="56" width="58" height="24" rx="5" fill="#f6e5e5" stroke="#9c3838"/><text x="283" y="71" text-anchor="middle" font-size="6.7" font-weight="800" fill="#8f2d2d">429 + RA</text>
+            </svg>
+            <p>Returns <code>429 Too Many Requests</code> (RFC 6585) + <code>Retry-After</code>! Optional local fallback if Redis blips.</p>
+          </div>
+          <div class="cmp-card"><h3>Collaborative Docs (OT vs. CRDT)</h3>
+            <svg viewBox="0 0 320 96" aria-label="Concurrent typing OT vs CRDT">
+              <rect x="8" y="16" width="84" height="26" rx="5" fill="#e6eff1" stroke="#245d6d"/><text x="50" y="32" text-anchor="middle" font-size="6.7" font-weight="700" fill="#1a4c59">Priya: ins "A" @0</text>
+              <rect x="8" y="52" width="84" height="26" rx="5" fill="#eaebf3" stroke="#464878"/><text x="50" y="68" text-anchor="middle" font-size="6.7" font-weight="700" fill="#464878">Rohan: del @1</text>
+              <line x1="92" y1="29" x2="132" y2="45" stroke="#245d6d" stroke-width="1.5"/>
+              <line x1="92" y1="65" x2="132" y2="49" stroke="#464878" stroke-width="1.5"/>
+              <rect x="132" y="24" width="178" height="46" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.6"/><text x="221" y="43" text-anchor="middle" font-size="7.3" font-weight="800" fill="#22593a">Transform (OT) or Merge (CRDT)</text><text x="221" y="57" text-anchor="middle" font-size="6.1" fill="#22593a">Both screens converge identically! ✓</text>
+            </svg>
+            <p><strong>OT</strong> uses a central server transforming indexes; <strong>CRDTs</strong> embed unique sortable IDs per character so edits commute offline!</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Atomic Redis Lua script"><span class="sec-num">2</span>Redis Lua: race-free Token Bucket in 1 atomic round trip!</h2>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Races across 2 gateways!</span><span>bad_redis.java</span></div>
+            <pre>int t = Integer.parseInt(redis.get(key)); // Both read 1!
+if (t &gt; 0) { redis.set(key, t - 1); return true; } // Both pass!</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ Atomic Redis Lua using Redis server TIME!</span><span>token_bucket.lua</span></div>
+            <pre>local now    = tonumber(redis.call('TIME')[1]) -- no gateway skew!
+local data   = redis.call('HMGET', KEYS[1], 'tokens', 'ts')
+local tokens = tonumber(data[1]) or tonumber(ARGV[1])
+local last   = tonumber(data[2]) or now
+tokens = math.min(tonumber(ARGV[1]),
+  tokens + math.max(0, now - last) * tonumber(ARGV[2]))
+local ok = 0
+if tokens &gt;= 1 then tokens = tokens - 1; ok = 1 end
+redis.call('HSET', KEYS[1], 'tokens', tokens, 'ts', now)
+redis.call('EXPIRE', KEYS[1], 120)
+return ok</pre>
+          </div>
+        </div>
+        <div class="tbl-wrap" style="margin-top:0.9rem;"><table class="ed-tbl">
+          <thead><tr><th>Endpoint Type</th><th>When Redis Drops…</th><th>Why?</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Public catalog / news feed</strong></td><td><strong>Fail-Open</strong> (+ local JVM cap!)</td><td>Keep site alive; minor burst is cheaper than total outage!</td></tr>
+            <tr><td><strong><code>POST /verify-otp</code> / Login</strong></td><td><strong>Fail-Closed</strong> (<code>503</code>!)</td><td>Never let attackers brute-force 4-digit OTPs during a 30s blip!</td></tr>
+            <tr><td><strong>Paid API quota billing</strong></td><td>Fail-Open w/ deferred metering</td><td>Avoid rejecting paying customers due to transient cache failover.</td></tr>
+          </tbody>
+        </table></div>
+        <div class="mindset-card" style="margin-top:0.9rem;">
+          <div class="mindset-head">
+            <span class="mh-dot" style="background:#9c3838"></span><span class="mh-dot" style="background:#a87122"></span><span class="mh-dot" style="background:#2b6848"></span>
+            <span class="mh-url">crdt-internals · Why Unique Character IDs Always Converge</span>
+          </div>
+          <div class="mindset-mock">
+            <div class="mm-box"><strong>Initial "cat"</strong><span><code>(1@P,'c') → (2@P,'a') → (3@P,'t')</code></span></div>
+            <div class="mm-box"><strong>Priya offline</strong><span>Inserts <code>'s'</code> after <code>3@P</code> → <code>(4@P,'s')</code></span></div>
+            <div class="mm-box"><strong>Rohan offline</strong><span>Inserts <code>'h'</code> after <code>1@P</code> → <code>(4@R,'h')</code></span></div>
+            <div class="mm-box"><strong>Merged result</strong><span><code>c · h · a · t · s</code> identically in ANY arrival order! ✓</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="explorer">
+        <h2 class="sec-h" data-toc="OT vs. CRDT deep dive"><span class="sec-num">3</span>Compare Operational Transformation (OT) vs. CRDTs</h2>
+        <div id="coExplorer"></div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch concurrent doc merge"><span class="sec-num">4</span>Watch Priya &amp; Rohan edit offline and converge cleanly with CRDT!</h2>
+        <div id="coPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 subtle bugs</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · FAIL-CLOSED ON PUBLIC BLOG</span><h4>Redis rebooted for 20s → entire public website returned 500 errors!</h4></div>
+            <p>Fail-closed turned a minor Redis hiccup into a full site outage.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p><strong>Fail-open</strong> (allow + fall back to local JVM limiter!) for normal public APIs; <strong>fail-closed</strong> ONLY for critical security limits like OTP/password guessing!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · NAIVE CHAR INDEXES</span><h4>Priya inserted <code>"A"</code> at index 0 while Rohan deleted index 1 → deleted the WRONG letter!</h4></div>
+            <p>Concurrent edits shift integer string positions differently on each device.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use <strong>OT</strong> (central server transforming indexes) or <strong>CRDTs</strong> (unique fractional/Lamport char IDs like <code>1@priya</code>, <code>2@rohan</code>!)!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · CRDT TOMBSTONE BLOAT</span><h4>Deleted 500K characters over 2 years → doc JSON stayed 12 MB!</h4></div>
+            <p>CRDTs keep deleted items marked as hidden *tombstones* so late offline edits still merge cleanly.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Periodically compact snapshots &amp; safely garbage-collect tombstones older than confirmed client sync watermarks!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Run distributed Redis Token Buckets atomically inside a <strong>Lua script</strong> (use server/Redis time to avoid gateway clock skew!).</li>
+            <li>Return standard <strong><code>429 Too Many Requests</code> + <code>Retry-After</code></strong> (RFC 6585).</li>
+            <li>Use <strong>fail-open + local fallback</strong> on general APIs; <strong>fail-closed</strong> on OTP/login brute-force guards!</li>
+            <li>Pick <strong>OT</strong> for tight central-server docs (Google Docs) and <strong>CRDTs</strong> for offline-first / peer-to-peer sync (Figma/Yjs)!</li>
+            <li>Send live document diffs via <strong>WebSocket / SSE</strong> and snapshot periodically to S3/Postgres!</li>
+            <li>Compact CRDT tombstones safely on confirmed watermarks!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't do separate <code>redis.get()</code> then <code>redis.set()</code> from multiple gateways (race!).</li>
+            <li>Don't forget <code>EXPIRE</code> on Redis rate-limiter keys (unbounded RAM leak!).</li>
+            <li>Don't broadcast full 2 MB document JSON on every single keystroke — send tiny operation deltas!</li>
+            <li>Don't apply raw positional string indexes concurrently without OT or CRDTs!</li>
+            <li>Don't forget rate limits on *expensive search/export endpoints*, not just global requests!</li>
+            <li>Don't ignore Redis hot-key skew if 1 abusive tenant fires 50K req/s (block at edge WAF!).</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>A single <strong>Redis Lua script</strong> makes Token Bucket refill + consume 100% atomic across 50 gateways!</li>
+          <li><strong>Fail-open</strong> keeps general apps running during Redis blips; <strong>fail-closed</strong> guards login/OTP endpoints!</li>
+          <li><strong>OT</strong> relies on a central server ordering/transforming edits; <strong>CRDTs</strong> merge offline concurrent edits automatically with unique element IDs!</li>
+          <li>Watch <strong>CRDT tombstone growth</strong> — compact snapshots periodically!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Explain briefly why you'd choose <strong>fail-open</strong> for a public news API's rate limiter when Redis goes down, yet <strong>fail-closed</strong> for <code>POST /verify-otp</code>!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>A brief blip on a public news API shouldn't take the whole site down — <strong>fail-open</strong> (with a loose local JVM fallback cap!) protects uptime cleanly. On <code>/verify-otp</code>, allowing unlimited guesses for 30 seconds lets an attacker brute-force a 4-digit OTP — so <strong>fail-closed</strong> prioritizes security over brief availability!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://redis.io/docs/latest/develop/interact/programmability/eval-intro/" target="_blank" rel="noopener noreferrer"><strong>Redis — Lua Scripting (EVAL)</strong><span>Atomic multi-step server-side execution in Redis.</span></a>
+          <a class="ref-card" href="https://datatracker.ietf.org/doc/html/rfc6585" target="_blank" rel="noopener noreferrer"><strong>RFC 6585 — HTTP 429</strong><span>Standard Too Many Requests status &amp; Retry-After.</span></a>
+          <a class="ref-card" href="https://crdt.tech/" target="_blank" rel="noopener noreferrer"><strong>CRDT.tech</strong><span>Conflict-free replicated data types deep reference.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="9-7-distributed-web-crawler.html">← 9.7 Distributed Web Crawler</a><a class="btn-solid" href="9-mp-food-delivery-capstone.html">Capstone: Full Food Delivery System →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createExplorer('coExplorer', [
+        { label: 'OT (Google Docs)', title: 'Operational Transformation (OT)', def: 'A central server assigns canonical order and mathematically *transforms* concurrent positional edits so all clients converge.', plain: 'Compact memory footprint (no per-character tombstones!), battle-tested in Google Docs.', everyday: ['An editor adjusting line numbers as two writers submit edits at once.'], technical: ['Works brilliantly when all edits flow through one ordered server room.'], breaks: ['Tricky math bugs to implement from scratch; harder for true multi-day offline P2P merging!'], fix: ['Use proven libraries (ShareDB/ProseMirror) or pick CRDTs if offline-first!'] },
+        { label: 'CRDT (Figma/Yjs)', title: 'Conflict-Free Replicated Data Types (CRDTs)', def: 'Every inserted character receives a globally unique sortable ID (`(lamport, siteId)`), guaranteeing edits commute & merge identically in ANY order!', plain: 'Unbeatable for **offline-first & decentralized** real-time editing!', everyday: ['Two people tagging sticky notes with unique timestamps — combining both piles always yields the exact same board!'], technical: ['Powers Yjs, Automerge, Apple Notes & Figma-style multiplayer sync!'], breaks: ['Tombstone metadata accumulates for deleted characters unless compacted!'], fix: ['Snapshot + garbage-collect old tombstones once all peers confirm sync!'] },
+      ], (items, active) => {
+        const cols = ['#245d6d', '#2b6848'];
+        const subs = ['Central transform', 'Unique IDs · offline!'];
+        return `<svg viewBox="0 0 320 96" aria-label="OT vs CRDT comparison">
+          ${items.map((it, i) => {
+            const x = 18 + i * 148, sel = i === active;
+            return `<g data-exp="${i}" style="cursor:pointer">
+              <rect x="${x}" y="14" width="136" height="68" rx="9" fill="${sel ? '#ffffff' : '#faf9f5'}" stroke="${sel ? cols[i] : '#d8d2c6'}" stroke-width="${sel ? 2.4 : 1.2}"/>
+              <text x="${x + 68}" y="40" text-anchor="middle" font-size="8.0" font-weight="800" fill="${sel ? cols[i] : '#4a525d'}">${it.label.split(' ')[0]}</text>
+              <text x="${x + 68}" y="58" text-anchor="middle" font-size="6.4" fill="#626872">${subs[i]}</text>
+              <rect x="${x + 28}" y="66" width="80" height="8" rx="4" fill="${sel ? cols[i] : '#e4e0d7'}"/>
+            </g>`;
+          }).join('')}
+        </svg>`;
+      });
+
+      SDEngine.createSeqPlayer('coPlayer', {
+        lanes: [
+          { icon: '👩', name: 'Priya / GW1', sub: 'Base: "cat"' },
+          { icon: '🔄', name: 'Redis / Sync', sub: 'Atomic Lua / Delta' },
+          { icon: '👨', name: 'Rohan / GW2', sub: 'Base: "cat"' },
+        ],
+        chapters: [
+          { label: 'Ch 1: CRDT offline edits converge!', steps: [
+            { from: 0, to: 1, pill: 'ins("s", after id_t) [offline!]', tone: 'info', states: [['Local: "cats"', 'info'], ['Relay delta', 'info'], ['Local: "chat"', 'info']], title: 'Step 1: Both type offline on "cat" simultaneously', body: 'Priya inserts `"s"` after `t`; Rohan inserts `"h"` after `c` — each tagged with unique CRDT IDs!', why: 'Zero fragile array index shifts!', wireTitle: 'Ops', wire: 'Priya: ins(after=t, "s", id=2@P) | Rohan: ins(after=c, "h", id=2@R)' },
+            { from: 1, to: 2, pill: 'Broadcast both deltas → merge!', tone: 'ok', states: [['Converged: "chats" ✓', 'ok'], ['Same state ✓', 'ok'], ['Converged: "chats" ✓', 'ok']], title: 'Step 2: Both devices deterministically converge to "chats"!', body: 'No matter which delta arrives first, unique parent IDs guarantee identical final text on both screens!', why: 'Mathematical commutativity = zero manual conflict popups!', wireTitle: 'Merged', wire: 'Priya: "chats" == Rohan: "chats" ✓' },
+          ]},
+          { label: 'Ch 2: Atomic Token Bucket (200 vs 429)', steps: [
+            { from: 0, to: 1, pill: 'EVALSHA bucket (tokens=1)', tone: 'ok', states: [['200 OK ✓', 'ok'], ['tokens: 1 → 0', 'ok'], ['Next queued', 'info']], title: 'Step 1: GW1 executes atomic Lua — wins last token!', body: 'Redis reads `TIME`, refills, checks `>= 1`, decrements to `0` & sets `EXPIRE` in one indivisible step.', why: 'Zero race condition even across 50 gateways!', wireTitle: 'Allow', wire: 'EVALSHA tb_sha 1 rl:user42 10 2 -> return 1 (200 OK)' },
+            { from: 2, to: 1, pill: 'EVALSHA bucket (tokens=0)', tone: 'bad', states: [['Idle', 'ok'], ['tokens: 0 (deny)', 'bad'], ['429 Retry-After:1', 'bad']], title: 'Step 2: GW2 hits 1 ms later — cleanly returns HTTP 429!', body: 'No double-spend of the last token; polite client backs off per `Retry-After`.', why: 'Consistent global quota enforced accurately.', wireTitle: 'Deny', wire: 'HTTP/2 429 Too Many Requests\nRetry-After: 1' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why wrap a distributed Redis Token Bucket refill + decrement inside a **Lua script**?', o: ['Lua compresses numeric counter keys inside Redis RAM', 'Executes atomically, stopping multi-gateway races', 'Lua replaces TCP sockets with lower-latency UDP', 'Prevents Redis keys from ever expiring on TTL'], a: 1, ok: 'Exact! One network round trip, zero race conditions.', no: 'Separate `GET` and `SET` calls race violently between concurrent gateways.' },
+        { q: 'Redis is unreachable for 20 seconds. Which limiter policy protects **`POST /verify-otp`** vs. a public news feed?', o: ['Fail-open on both endpoints to keep uptime at 100%', 'Fail-closed on both endpoints to block every burst', 'Fail-closed on OTP; fail-open on public news feed', 'Disable TLS verification until Redis reconnects'], a: 2, ok: 'Spot on! Security-critical endpoints protect against abuse even during outages.', no: 'Choose failure mode based on whether security or uptime hurts worse.' },
+        { q: 'What is the biggest advantage of **CRDTs** over **Operational Transformation (OT)**?', o: ['CRDTs consume zero extra metadata memory on disk', 'Offline edits commute and merge in any order', 'CRDTs forbid concurrent character deletions safely', 'CRDTs run directly inside PostgreSQL JOIN tables'], a: 1, ok: 'Yes! Perfect for offline-first apps and peer sync.', no: 'OT typically requires a central server ordering transformations.' },
+        { q: 'Why do plain concurrent positional ops like `insert("X", 2)` corrupt shared documents?', o: ['JavaScript strings cannot measure lengths reliably', 'Concurrent edits shift indexes differently per client', 'Modern browsers reject concurrent UTF-8 inserts', 'TCP packets reorder individual bytes inside strings'], a: 1, ok: 'Exact! Always transform positions (OT) or attach unique element IDs (CRDT).', no: 'Raw index offsets drift whenever two users type simultaneously.' },
+        { q: 'What hidden memory risk grows inside CRDT documents over years of heavy editing?', o: ['DNS lookup cache bloat across gateway resolvers', 'Deleted-char tombstones accumulating until compacted', 'NTP clock skew drifting client timestamps forward', 'Redis key TTLs expiring active document titles'], a: 1, ok: 'Spot on! Safe watermark compaction reclaims deleted metadata.', no: 'Deleted items stay softly marked until all peers acknowledge them.' },
+        { q: 'Which HTTP status code (RFC 6585) should a Rate Limiter return when rejecting excess calls?', o: ['HTTP 404 Not Found with empty JSON body', 'HTTP 301 Moved Permanently to a wait page', 'HTTP 429 Too Many Requests + `Retry-After`', 'HTTP 200 OK with a silent blank payload'], a: 2, ok: 'Yes! Tells polite clients & SDKs exactly when to back off.', no: 'RFC 6585 defines `429` specifically for rate limiting.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

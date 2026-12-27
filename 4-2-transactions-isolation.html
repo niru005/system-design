@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 4.2: Transactions, ACID &amp; Isolation Levels | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="42">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>4.2 ACID &amp; isolation levels</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 4: Data Storage</a><span>/</span><span>Lesson 4.2</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 4.2 · Phase 4 Data Storage at Scale</div>
+          <h1>Transactions, ACID &amp; isolation levels</h1>
+          <p class="hero-lead">PostgreSQL gives you ACID — yet its default level (<strong>Read Committed</strong>) does <em>not</em> prevent every concurrency bug! Explore <strong>Read Committed, Repeatable Read, and Serializable</strong>, including the famous <strong>"two doctors going off call" write-skew bug</strong> and exact row-lock duration rules.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 25 minutes</span>
+            <span class="meta-pill">Builds on 1.5 &amp; 4.1</span>
+            <span class="meta-pill">PostgreSQL Isolation Docs</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Compare <strong>Read Committed</strong>, <strong>Repeatable Read</strong>, and <strong>Serializable</strong> cleanly.</li>
+            <li>Explain the <strong>two-doctors write-skew anomaly</strong> — and why even Repeatable Read can miss it in some DBs!</li>
+            <li>Remember row locks stay held <strong>until <code>COMMIT</code> or <code>ROLLBACK</code></strong> (never just "microseconds" unless you commit immediately!).</li>
+            <li>Retry <code>40001 serialization_failure</code> errors cleanly in Java!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="sim">
+        <h2 class="sec-h" data-toc="Interactive isolation lab"><span class="sec-num">1</span>Interactive: the "two doctors on call" bug!</h2>
+        <p>Hospital rule: <strong>at least 1 doctor must remain on call</strong>. Right now both <strong>Dr. Priya</strong> and <strong>Dr. Rohan</strong> are on call (<code>count = 2</code>). Both click "Request Off" at the exact same millisecond! Switch isolation level below to watch what actually happens:</p>
+        <div class="calc-card" aria-label="SQL Isolation Level Simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="isoLvl">PostgreSQL isolation level</label><span id="vIso">Read Committed</span></div>
+              <select id="isoLvl">
+                <option value="rc" selected>Read Committed (PostgreSQL default)</option>
+                <option value="rr">Repeatable Read (Snapshot Isolation)</option>
+                <option value="ser">Serializable (SSI — strongest!)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="isoLock">Explicit lock / guard used?</label><span id="vLock">None (plain SELECT)</span></div>
+              <select id="isoLock">
+                <option value="none" selected>None (plain SELECT count, then UPDATE)</option>
+                <option value="forupdate">Lock shared rule row (SELECT ... FOR UPDATE)</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="isoOut">0 Doctors! ✕</div><div class="calc-big-lbl">doctors left on call after both transactions commit</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="isoAnom">Write Skew!</strong><span>concurrency anomaly result</span></div>
+              <div class="calc-sub"><strong id="isoCost">Low overhead</strong><span>lock / retry cost</span></div>
+            </div>
+            <div class="calc-note" id="isoNote">Both read count=2 simultaneously and updated DIFFERENT rows (Priya's row &amp; Rohan's row)! Both commit → ZERO doctors on call!</div>
+            <p class="calc-disclaimer">Models PostgreSQL MVCC behavior. Note: PostgreSQL Repeatable Read stops non-repeatable reads &amp; phantoms, yet still permits write skew without FOR UPDATE or Serializable!</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>MVCC</strong><p>Multi-Version Concurrency Control — readers see a consistent snapshot without blocking writers (and vice versa!).</p><div class="v-ex">Powers PostgreSQL's blistering concurrent read speed!</div></div>
+          <div class="vocab-card"><strong>Row lock duration</strong><p>An <code>UPDATE</code> or <code>FOR UPDATE</code> lock is held <strong>until the transaction executes <code>COMMIT</code> or <code>ROLLBACK</code></strong> — brief <em>only</em> if you commit straight away!</p><div class="v-ex">Leaving an HTTP call inside a TX holds that lock hostage!</div></div>
+          <div class="vocab-card"><strong>Write Skew</strong><p>Two transactions read the same invariant, modify <em>different</em> rows, and together violate the rule!</p><div class="v-ex">Two doctors going off call leaving 0 on duty!</div></div>
+          <div class="vocab-card"><strong><code>40001</code> retry</strong><p>Error PostgreSQL raises under <code>SERIALIZABLE</code> when it aborts one conflicting transaction to preserve correctness.</p><div class="v-ex">Your Java app <em>must</em> retry <code>40001</code> errors automatically!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="table">
+        <h2 class="sec-h" data-toc="Isolation levels matrix"><span class="sec-num">3</span>PostgreSQL isolation levels side by side</h2>
+        <div class="tbl-wrap"><table class="ed-tbl">
+          <thead><tr><th>Isolation Level</th><th>Dirty Read</th><th>Non-Repeatable Read</th><th>Write Skew (2 Doctors!)</th><th>App Duty</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Read Committed</strong> <em>(default)</em></td><td>Prevented ✓</td><td>Possible ✕</td><td><strong>Possible ✕</strong></td><td>Atomic <code>UPDATE ... WHERE</code></td></tr>
+            <tr><td><strong>Repeatable Read</strong> <em>(snapshot)</em></td><td>Prevented ✓</td><td>Prevented ✓</td><td><strong>Still possible ✕!</strong></td><td><code>FOR UPDATE</code> or <code>SERIALIZABLE</code></td></tr>
+            <tr><td><strong>Serializable</strong> <em>(SSI)</em></td><td>Prevented ✓</td><td>Prevented ✓</td><td><strong>Prevented ✓</strong></td><td><strong>Must retry <code>SQLSTATE 40001</code>!</strong></td></tr>
+          </tbody>
+        </table></div>
+        <div class="callout"><strong class="cl">Accuracy check · Row lock lifetime</strong>Never assume "PostgreSQL row locks last microseconds." The lock stays held <strong>for the entire remaining duration of that transaction until <code>COMMIT</code> or <code>ROLLBACK</code>!</strong> Keep transactions tiny with zero network/Stripe/email calls inside.</div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch write skew happen"><span class="sec-num">4</span>Watch Dr. Priya &amp; Dr. Rohan trigger write skew — and fix it!</h2>
+        <div id="isoPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 transaction traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · NO 40001 RETRY</span><h4>Enabled <code>SERIALIZABLE</code> — users see random 500 errors!</h4></div>
+            <p>Postgres safely aborts one conflicting transaction with SQLState <code>40001</code>, expecting your Java app to retry — yet no retry loop existed!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Wrap <code>SERIALIZABLE</code> transactions in a small bounded retry loop (e.g., 3 tries with tiny jitter) catching SQLState <code>40001</code>!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · DEADLOCK (AB vs. BA)</span><h4>TX1 locks row A → waits B; TX2 locks row B → waits A!</h4></div>
+            <p>Two transfers (Priya→Rohan and Rohan→Priya) run simultaneously and lock rows in opposite orders.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always lock rows in a <strong>consistent sorted order</strong> (smaller account ID first: <code>min(id), max(id)</code>) so cycles can never form!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · LONG LOCKED TX</span><h4>2-second Stripe call holds row lock for 2 full seconds!</h4></div>
+            <p>Hot inventory row queues 100 shoppers behind one slow network request.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Commit immediately after local SQL updates; perform external Stripe HTTP calls outside open DB transactions!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Use atomic SQL guards (<code>UPDATE ... WHERE balance &gt;= amt</code>) for single-row invariants.</li>
+            <li>Use <strong><code>SERIALIZABLE</code> + retry loop on <code>40001</code></strong> (or explicit row lock) for multi-row invariants like on-call schedules!</li>
+            <li>Lock multiple rows in a consistent sorted order (lowest ID first) to kill deadlocks.</li>
+            <li>Commit transactions immediately — remember row locks live until <code>COMMIT</code>/<code>ROLLBACK</code>!</li>
+            <li>Pair isolation checks with real DB constraints (<code>CHECK</code>, <code>UNIQUE</code>, <code>EXCLUDE</code>).</li>
+            <li>Remember PostgreSQL never allows dirty reads even at default <code>READ COMMITTED</code>.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't assume default <code>READ COMMITTED</code> or even <code>REPEATABLE READ</code> stops write skew!</li>
+            <li>Don't enable <code>SERIALIZABLE</code> without writing retry handling for <code>40001</code> errors!</li>
+            <li>Don't keep HTTP/email/Stripe calls inside open <code>BEGIN ... COMMIT</code> blocks!</li>
+            <li>Don't say "row locks last microseconds" without adding "only when you commit immediately!"</li>
+            <li>Don't transfer between accounts locking <code>(fromId, toId)</code> in arbitrary unsorted order!</li>
+            <li>Don't retry non-idempotent external side effects inside a DB retry loop!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>Write Skew</strong> happens when two TXs read the same invariant and update <em>different</em> rows!</li>
+          <li>In PostgreSQL, even <strong>Repeatable Read</strong> allows write skew — use <strong>Serializable + <code>40001</code> retry</strong> (or explicit lock).</li>
+          <li>Row locks last <strong>until <code>COMMIT</code> or <code>ROLLBACK</code></strong> — keep transactions tiny!</li>
+          <li>Lock rows in <strong>consistent sorted ID order</strong> to eliminate transfer deadlocks.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Two users transfer money simultaneously: TX1 moves Priya→Rohan, TX2 moves Rohan→Priya. Explain how a deadlock occurs — and show the 1-line ordering fix!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>TX1 locks Priya then waits for Rohan; TX2 locks Rohan then waits for Priya — circular deadlock! <strong>Fix:</strong> always sort IDs first: <code>long first = Math.min(a, b), second = Math.max(a, b);</code> so both transactions lock in identical ascending order!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://www.postgresql.org/docs/current/transaction-iso.html" target="_blank" rel="noopener noreferrer"><strong>PostgreSQL — Transaction Isolation</strong><span>Official Read Committed, Repeatable Read &amp; SSI docs.</span></a>
+          <a class="ref-card" href="https://dataintensive.net/" target="_blank" rel="noopener noreferrer"><strong>Designing Data-Intensive Applications</strong><span>Chapter 7 — classic two-doctors write-skew walkthrough.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="4-1-btrees-lsm-indexes.html">← 4.1 B-Trees &amp; LSM</a><a class="btn-solid" href="4-3-replicas-lag-pools.html">4.3 Replicas, lag &amp; pools →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const iEl = document.getElementById('isoLvl'), lEl = document.getElementById('isoLock');
+      function upd() {
+        const iso = iEl.value, lk = lEl.value;
+        document.getElementById('vIso').textContent = iso === 'rc' ? 'Read Committed' : (iso === 'rr' ? 'Repeatable Read' : 'Serializable');
+        document.getElementById('vLock').textContent = lk === 'none' ? 'Plain SELECT' : 'FOR UPDATE lock';
+        const safe = iso === 'ser' || lk === 'forupdate';
+        document.getElementById('isoOut').textContent = safe ? '1 Doctor ✓' : '0 Doctors! ✕';
+        document.getElementById('isoAnom').textContent = safe ? 'Prevented!' : 'Write Skew! ✕';
+        document.getElementById('isoCost').textContent = iso === 'ser' ? '40001 retry req.' : (lk === 'forupdate' ? 'Row wait lock' : 'Low overhead');
+        document.getElementById('isoNote').textContent = iso === 'ser'
+          ? 'PostgreSQL SSI detects the cross-row dependency and aborts the 2nd TX with SQLState 40001 — app retries cleanly and leaves 1 doctor on call!'
+          : (lk === 'forupdate'
+            ? 'Explicit lock forces the 2nd TX to wait until COMMIT/ROLLBACK, then re-reads count=1 and refuses to go off call!'
+            : 'Even under Repeatable Read, both snapshot reads see count=2 and update DIFFERENT rows → ZERO doctors left on call!');
+      }
+      [iEl, lEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createSeqPlayer('isoPlayer', {
+        lanes: [
+          { icon: '👩‍⚕️', name: 'Dr. Priya', sub: 'TX #1' },
+          { icon: '👨‍⚕️', name: 'Dr. Rohan', sub: 'TX #2' },
+          { icon: '🐘', name: 'Postgres', sub: 'on_call=2' },
+        ],
+        chapters: [
+          { label: 'Write Skew (0 doctors left!)', steps: [
+            { from: 0, to: 2, pill: 'SELECT count → 2', states: [['Sees 2', 'info'], ['Idle', 'neutral'], ['Priya=T, Rohan=T', 'neutral']], title: 'Priya checks count safely (sees 2)', body: 'Looks completely fine — 1 doctor would remain!', why: 'No shared row locked yet.', wireTitle: 'TX #1', wire: 'SELECT count(*) FROM doctors WHERE on_call=true; -> 2' },
+            { from: 1, to: 2, pill: 'SELECT count → 2', states: [['Updating Priya', 'warn'], ['Sees 2', 'info'], ['Both saw 2!', 'warn']], title: 'Rohan also sees 2 at the same moment!', body: 'Both transactions update *different* rows so row locks don\'t collide!', why: 'Root cause of Write Skew!', wireTitle: 'TX #2', wire: 'UPDATE doctors SET on_call=false WHERE name=\'Rohan\';' },
+            { from: 0, to: 2, pill: 'BOTH COMMIT → 0 ON CALL! ✕', tone: 'bad', states: [['Off call!', 'bad'], ['Off call!', 'bad'], ['COUNT = 0! ✕', 'bad']], title: 'Hospital invariant broken silently!', body: 'Even Repeatable Read allows this unless you lock or use `SERIALIZABLE`!', why: 'Multi-row invariants need stronger protection than default isolation.', wireTitle: 'Broken state', wire: 'SELECT count(*) FROM doctors WHERE on_call=true; -> 0!' },
+          ]},
+          { label: 'Serializable SSI (safe!)', steps: [
+            { from: 0, to: 2, pill: 'TX #1 commits → 1 left', tone: 'ok', states: [['Off call ✓', 'ok'], ['Checking...', 'info'], ['Rohan still ON', 'ok']], title: 'Priya commits cleanly', body: 'One doctor remains safely on duty.', why: 'SSI tracks read/write dependency sets!', wireTitle: 'SSI', wire: 'COMMIT TX #1 -> OK' },
+            { from: 1, to: 2, pill: 'TX #2 ABORTED (40001)!', dashed: true, tone: 'ok', states: [['Off call ✓', 'ok'], ['Retrying → stays ON', 'ok'], ['COUNT = 1 ✓', 'ok']], title: 'Postgres aborts TX #2 with 40001!', body: 'App retries TX #2, sees `count=1`, and refuses Rohan\'s leave cleanly!', why: 'Zero write skew — just handle `40001` retries in Java!', wireTitle: 'SQLState', wire: 'ERROR 40001: could not serialize access -> retry!' },
+          ]},
+        ]
+      });
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'How long does PostgreSQL hold a row lock acquired by an `UPDATE` statement?', o: ['Always 10 microseconds', 'Until the enclosing transaction executes `COMMIT` or `ROLLBACK`!', 'Only until the next `SELECT`', 'For 24 hours'], a: 1, ok: 'Exact! It is brief *only* if you commit right away.', no: 'Locks stay held for the entire remaining lifetime of the transaction!' },
+        { q: 'In the two-doctors example, can PostgreSQL `REPEATABLE READ` alone prevent write skew?', o: ['Yes always', 'No! Because each updates a *different* row, Snapshot Isolation allows both unless you lock explicitly or use `SERIALIZABLE`!', 'Yes on integer IDs', 'Only on replicas'], a: 1, ok: 'Spot on! Classic DDIA insight.', no: 'PostgreSQL stops write skew with `SERIALIZABLE` (SSI) or explicit `FOR UPDATE` locks.' },
+        { q: 'What MUST your Java application do when using `SERIALIZABLE` isolation?', o: ['Disable connection pooling', 'Implement bounded retry logic catching SQLState `40001` serialization failures!', 'Turn off WAL', 'Use `double` for money'], a: 1, ok: 'Yes! Aborts are how SSI keeps invariants safe.', no: 'Always retry `40001` cleanly (without repeating external HTTP calls inside!).' },
+        { q: 'How do you reliably eliminate AB vs. BA transfer deadlocks between two bank accounts?', o: ['Bigger CPUs', 'Always lock account rows in consistent sorted ID order (`min(id)`, then `max(id)`)!', 'Remove foreign keys', 'Use UDP'], a: 1, ok: 'Exact! Total ordering breaks circular wait cycles completely.', no: 'Locking in ascending ID order guarantees two transfers never deadlock!' },
+        { q: 'What does PostgreSQL MVCC allow readers to do while a row is being updated?', o: ['Block forever', 'Read the last committed snapshot without blocking writers!', 'See uncommitted dirty drafts', 'Skip WAL'], a: 1, ok: 'Spot on! Readers don\'t block writers and writers don\'t block readers.', no: 'PostgreSQL default `READ COMMITTED` never exposes uncommitted dirty reads.' },
+        { q: 'Why should external Stripe HTTP calls stay outside `BEGIN ... COMMIT`?', o: ['Postgres blocks HTTPS', 'A slow network call holds row locks and DB pool connections hostage for seconds!', 'Stripe returns CSV', 'JSON strips headers'], a: 1, ok: 'Yes! Keep transactions tiny, local, and fast.', no: 'Long network waits inside transactions starve the whole database pool!' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

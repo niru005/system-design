@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Phase 9 Capstone: Full Food Delivery System (End-to-End) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="9mp">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>Capstone: Food Delivery HLD</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 9: Case Studies</a><span>/</span><span>Capstone</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Phase 9 Flagship Capstone · Everything From Phases 0–9 Combined!</div>
+          <h1>Full Food Delivery System (Swiggy / Zomato)</h1>
+          <p class="hero-lead">This is the grand finale putting <strong>every single concept in the entire course</strong> into one cohesive architecture: <strong>Edge/CDN + Rate Limit</strong>, <strong>OpenSearch menu discovery</strong>, <strong>Idempotent Checkout + Transactional Outbox + Saga</strong>, <strong>H3 real-time rider dispatch + SSE/WebSocket live map</strong>, <strong>S3 pre-signed photos</strong>, <strong>Circuit Breakers</strong>, and <strong>OTel SLOs</strong>!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 32 minutes</span>
+            <span class="meta-pill">Combines Phases 0–9</span>
+            <span class="meta-pill">End-to-End HLD Blueprint</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Size <strong>lunch/dinner rush QPS</strong>, live rider GPS storm &amp; 5-year order storage from first principles!</li>
+            <li>Assign every dataset cleanly across <strong>PostgreSQL, Redis/Geo, OpenSearch, S3 &amp; Kafka</strong>!</li>
+            <li>Trace the complete <strong>Browse → Cart → Idempotent Pay → Restaurant Accept → H3 Rider Match → Live Track</strong> flow!</li>
+            <li>Defend failure handling: <strong>restaurant rejects (auto-refund Saga!)</strong>, <strong>GPS drops</strong>, and <strong>IPL final 10× spike!</strong></li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="calc">
+        <h2 class="sec-h" data-toc="Words you'll need & rush math"><span class="sec-num">1</span>Words you'll need, analogy &amp; dinner rush math</h2>
+        <div class="callout teal" style="margin-bottom:0.85rem;"><strong class="cl">Real-life analogy — a busy restaurant kitchen</strong>A cashier writes numbered order tickets into a locked receipt book (<strong>PostgreSQL + Outbox</strong>), pins prep slips on the kitchen rail (<strong>Kafka</strong>), and checks a live wall map to hand bags to the closest rider (<strong>H3 RAM</strong>). Never cram 300,000 moving pins inside the locked receipt book!</div>
+        <div class="vocab-grid" style="margin-bottom:0.95rem;">
+          <div class="vocab-card"><strong>Polyglot Persistence</strong><p>Picking the best store per workload: ACID orders in Postgres, GPS in Redis/H3, search in OpenSearch, media in S3.</p></div>
+          <div class="vocab-card"><strong>Transactional Outbox</strong><p>Saving the order and its Kafka event inside <em>one</em> DB commit so a crash never loses downstream alerts.</p></div>
+          <div class="vocab-card"><strong>Compensating Saga</strong><p>Reversing a paid step cleanly (<code>REFUND_PENDING → REFUNDED</code>) when a restaurant rejects or times out.</p></div>
+          <div class="vocab-card"><strong>Tier-2 Load Shedding</strong><p>Turning off optional widgets (recommendations/reviews) under 12× spikes so Checkout stays fast &amp; alive.</p></div>
+        </div>
+        <div class="calc-card" aria-label="Food delivery system capacity estimator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="fdOrders">Daily orders</label><span id="vFdO">5,000,000 / day</span></div>
+              <select id="fdOrders">
+                <option value="500000">500K orders/day (city launch)</option>
+                <option value="5000000" selected>5M orders/day (national giant!)</option>
+                <option value="20000000">20M orders/day (mega scale!)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="fdRiders">Active delivery riders online</label><span id="vFdR">300,000 riders</span></div>
+              <select id="fdRiders">
+                <option value="50000">50K riders</option>
+                <option value="300000" selected>300K riders (dinner rush!)</option>
+                <option value="1000000">1M riders</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="fdPeak">Dinner / IPL spike multiplier</label><span id="vFdP">6× peak</span></div>
+              <select id="fdPeak">
+                <option value="3">3× (steady weekday)</option>
+                <option value="6" selected>6× (8 PM dinner rush!)</option>
+                <option value="12">12× (IPL Final / New Year's Eve!!)</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="fdPeakOrd">347 orders/s</div><div class="calc-big-lbl">Peak order creation QPS (Checkout writes!)</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="fdBrowse">~17,360 R/s</strong><span>Peak menu browse (50:1)</span></div>
+              <div class="calc-sub"><strong id="fdGps">75,000 W/s</strong><span>Rider GPS pings (every 4s!)</span></div>
+              <div class="calc-sub"><strong id="fdStor">~9.1 TB</strong><span>5-yr orders (1 KB/row)</span></div>
+              <div class="calc-sub"><strong id="fdNoteTag">Polyglot ✓</strong><span>Recommended tier</span></div>
+            </div>
+            <div class="calc-note" id="fdNote">Notice the two VERY different beasts: ~347/s strict ACID Checkout writes (PostgreSQL!) vs. 75,000/s fleeting rider GPS pings (sharded Redis/H3 RAM!)!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="arch">
+        <h2 class="sec-h" data-toc="Complete E2E architecture SVG"><span class="sec-num">2</span>End-to-end Food Delivery architecture (Phases 0–9!)</h2>
+        <div class="cmp-card" style="margin-bottom:0.9rem;">
+          <svg viewBox="0 0 640 168" aria-label="Full end-to-end food delivery system HLD">
+            <rect x="8" y="60" width="84" height="50" rx="6" fill="#e6eff1" stroke="#245d6d"/><text x="50" y="81" text-anchor="middle" font-size="7.1" font-weight="800" fill="#1a4c59">Customer</text><text x="50" y="94" text-anchor="middle" font-size="5.8" fill="#245d6d">+ Rest. + Rider</text>
+            <line x1="92" y1="85" x2="118" y2="85" stroke="#245d6d" stroke-width="1.6"/>
+            <rect x="118" y="52" width="102" height="66" rx="7" fill="#161d26"/><text x="169" y="72" text-anchor="middle" font-size="7.2" font-weight="800" fill="#eef2f6">Edge / CDN / GW</text><text x="169" y="86" text-anchor="middle" font-size="5.8" fill="#b7c4d1">TLS 1.3 · WAF</text><text x="169" y="99" text-anchor="middle" font-size="5.8" fill="#96d1b0">Lua Limit + OTel</text>
+            <line x1="220" y1="64" x2="256" y2="28" stroke="#464878" stroke-width="1.4"/>
+            <line x1="220" y1="80" x2="256" y2="70" stroke="#2b6848" stroke-width="1.6"/>
+            <line x1="220" y1="96" x2="256" y2="112" stroke="#a87122" stroke-width="1.5"/>
+            <line x1="220" y1="108" x2="256" y2="144" stroke="#9c3838" stroke-width="1.4" stroke-dasharray="3 2"/>
+
+            <rect x="256" y="8" width="174" height="36" rx="6" fill="#eaebf3" stroke="#464878"/><text x="343" y="23" text-anchor="middle" font-size="7.1" font-weight="800" fill="#464878">Discovery &amp; Menus</text><text x="343" y="35" text-anchor="middle" font-size="5.8" fill="#35375c">OpenSearch + Redis + S3/CDN</text>
+
+            <rect x="256" y="50" width="174" height="38" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.6"/><text x="343" y="66" text-anchor="middle" font-size="7.1" font-weight="800" fill="#22593a">Order + Checkout Saga</text><text x="343" y="79" text-anchor="middle" font-size="5.8" fill="#22593a">Idempotency + Outbox + PG</text>
+
+            <rect x="256" y="94" width="174" height="34" rx="6" fill="#f7eedc" stroke="#a87122" stroke-width="1.5"/><text x="343" y="109" text-anchor="middle" font-size="7.1" font-weight="800" fill="#7a4f12">H3 Rider Dispatch</text><text x="343" y="120" text-anchor="middle" font-size="5.8" fill="#4f3915">k-ring RAM + ETA + CAS!</text>
+
+            <rect x="256" y="134" width="174" height="28" rx="6" fill="#f6e5e5" stroke="#9c3838"/><text x="343" y="151" text-anchor="middle" font-size="6.9" font-weight="800" fill="#8f2d2d">SSE / WS Live Tracking</text>
+
+            <line x1="430" y1="69" x2="466" y2="69" stroke="#2b6848" stroke-width="1.6"/>
+            <line x1="430" y1="111" x2="466" y2="82" stroke="#a87122" stroke-width="1.4" stroke-dasharray="3 2"/>
+            <rect x="466" y="34" width="164" height="92" rx="7" fill="#faf9f5" stroke="#245d6d" stroke-width="1.6"/><text x="548" y="53" text-anchor="middle" font-size="7.4" font-weight="800" fill="#1a4c59">Kafka Event Backbone</text><text x="548" y="69" text-anchor="middle" font-size="6.0" fill="#3a4552">→ Restaurant Tablets</text><text x="548" y="83" text-anchor="middle" font-size="6.0" fill="#3a4552">→ Push / SMS (DLQ!)</text><text x="548" y="97" text-anchor="middle" font-size="6.0" fill="#3a4552">→ OpenSearch CDC sync</text><text x="548" y="111" text-anchor="middle" font-size="6.0" fill="#3a4552">→ ClickHouse BI + Fraud</text>
+          </svg>
+        </div>
+        <div class="tbl-wrap"><table class="ed-tbl">
+          <thead><tr><th>Subsystem</th><th>Primary Store</th><th>Why This Exact Engine?</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Orders, Payments, Refunds</strong></td><td>PostgreSQL (+ Outbox)</td><td>Strict ACID, idempotency keys, exact integer paise, PITR backups!</td></tr>
+            <tr><td><strong>Live Carts &amp; Hot Menus</strong></td><td>Redis Cluster</td><td>Sub-ms TTL carts &amp; restaurant menu cache (Singleflight + jitter!)</td></tr>
+            <tr><td><strong>Dish Photos &amp; Invoices</strong></td><td>S3 + CDN</td><td>Pre-signed uploads, immutable edge caching (0 bytes on Java pods!)</td></tr>
+            <tr><td><strong>Search &amp; Geo Discovery</strong></td><td>OpenSearch / H3</td><td>Typo-tolerant BM25 dishes + H3 radius filter (always verify price in PG!)</td></tr>
+            <tr><td><strong>Live Rider Locations</strong></td><td>Sharded Redis Geo / H3</td><td>75K–250K writes/s ephemeral positions with 15s TTL!</td></tr>
+            <tr><td><strong>Async Workflows &amp; Events</strong></td><td>Kafka + DLQ</td><td>Order notifications, search sync, analytics, refund reconciliation!</td></tr>
+          </tbody>
+        </table></div>
+        <div class="cmp-card" style="margin-top:0.9rem;">
+          <h3 style="margin-bottom:0.45rem;">Order Lifecycle State Machine (Honest Refund Transitions!)</h3>
+          <svg viewBox="0 0 640 94" aria-label="Food delivery order state machine">
+            <rect x="6" y="14" width="76" height="28" rx="6" fill="#e6eff1" stroke="#245d6d"/><text x="44" y="31" text-anchor="middle" font-size="6.4" font-weight="800" fill="#1a4c59">CREATED</text>
+            <line x1="82" y1="28" x2="98" y2="28" stroke="#245d6d" stroke-width="1.5"/>
+            <rect x="98" y="14" width="70" height="28" rx="6" fill="#e6f0ea" stroke="#2b6848"/><text x="133" y="31" text-anchor="middle" font-size="6.4" font-weight="800" fill="#22593a">PAID ✓</text>
+            <line x1="168" y1="28" x2="184" y2="28" stroke="#2b6848" stroke-width="1.5"/>
+            <rect x="184" y="14" width="106" height="28" rx="6" fill="#f7eedc" stroke="#a87122"/><text x="237" y="31" text-anchor="middle" font-size="6.1" font-weight="800" fill="#7a4f12">AWAIT_RESTAURANT</text>
+            <line x1="290" y1="28" x2="306" y2="28" stroke="#2b6848" stroke-width="1.5"/>
+            <rect x="306" y="14" width="84" height="28" rx="6" fill="#eaebf3" stroke="#464878"/><text x="348" y="31" text-anchor="middle" font-size="6.4" font-weight="800" fill="#464878">PREPARING</text>
+            <line x1="390" y1="28" x2="406" y2="28" stroke="#2b6848" stroke-width="1.5"/>
+            <rect x="406" y="14" width="86" height="28" rx="6" fill="#e6eff1" stroke="#245d6d"/><text x="449" y="31" text-anchor="middle" font-size="6.4" font-weight="800" fill="#1a4c59">PICKED_UP</text>
+            <line x1="492" y1="28" x2="508" y2="28" stroke="#2b6848" stroke-width="1.5"/>
+            <rect x="508" y="14" width="122" height="28" rx="6" fill="#161d26"/><text x="569" y="31" text-anchor="middle" font-size="6.6" font-weight="800" fill="#96d1b0">DELIVERED ✓</text>
+
+            <line x1="237" y1="42" x2="237" y2="58" stroke="#9c3838" stroke-width="1.5"/>
+            <rect x="176" y="58" width="122" height="26" rx="6" fill="#f6e5e5" stroke="#9c3838" stroke-width="1.5"/><text x="237" y="74" text-anchor="middle" font-size="6.3" font-weight="800" fill="#8f2d2d">REFUND_PENDING (Saga)</text>
+            <line x1="298" y1="71" x2="326" y2="71" stroke="#2b6848" stroke-width="1.5"/>
+            <rect x="326" y="58" width="110" height="26" rx="6" fill="#e6f0ea" stroke="#2b6848"/><text x="381" y="74" text-anchor="middle" font-size="6.4" font-weight="800" fill="#22593a">REFUNDED ✓</text>
+            <text x="500" y="74" text-anchor="middle" font-size="6.0" fill="#8f2d2d">Timeout/Reject → never skip REFUND_PENDING!</text>
+          </svg>
+        </div>
+        <div class="code-cmp" style="margin-top:0.9rem;">
+          <div class="code-box good">
+            <div class="code-box-head"><span>Atomic Rider Accept (zero double-dispatch!)</span><span>dispatch.sql</span></div>
+            <pre>UPDATE deliveries
+SET rider_id = :riderId, status = 'ASSIGNED', updated_at = now()
+WHERE order_id = :orderId
+  AND status = 'OFFERED'
+RETURNING order_id; -- 1 row = winner! 0 rows = already taken!</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>Checkout API Contract (Idempotent!)</span><span>checkout_api.json</span></div>
+            <pre>POST /v1/orders
+Idempotency-Key: "order-priya-91"
+{ "restaurantId": 402, "items": [{"id": 9, "qty": 2}] }
+// Server re-reads authoritative dish prices from PostgreSQL!
+// Returns 201 { "orderId": 91, "status": "AWAIT_RESTAURANT" }</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="mindset">
+        <h2 class="sec-h" data-toc="IPL Final dinner rush"><span class="sec-num">3</span>Think like an operator: IPL Final 9:15 PM (12× spike!)</h2>
+        <div class="mindset-card">
+          <div class="mindset-head">
+            <span class="mh-dot" style="background:#9c3838"></span><span class="mh-dot" style="background:#a87122"></span><span class="mh-dot" style="background:#2b6848"></span>
+            <span class="mh-url">prod-war-room · IPL Final · 9:15 PM Dinner Peak</span>
+          </div>
+          <div class="mindset-mock">
+            <div class="mm-box"><strong>Checkout API</strong><span>694 orders/s · p99 210 ms ✓</span></div>
+            <div class="mm-box"><strong>Recommendations</strong><span>Circuit Breaker OPEN (fallback!)</span></div>
+            <div class="mm-box"><strong>OpenSearch Lag</strong><span>12s ⚠️ (PG verifies live price!)</span></div>
+            <div class="mm-box"><strong>Rider Dispatch</strong><span>H3 k-ring=2 · 0 double-assigns ✓</span></div>
+          </div>
+          <div class="q-acc">
+            <details><summary>A restaurant runs out of biryani 2 minutes AFTER Priya paid — what happens safely?</summary><p>Orchestrated <strong>Saga</strong> flips Order to <code>REFUND_PENDING</code> (never lying as <code>CANCELLED</code> early!), enqueues an idempotent refund via Outbox carrying <code>refund:order-91</code>, retries with full jitter if the payment gateway blips, and pages Ops reconciliation only if retries exhaust!</p></details>
+            <details><summary>OpenSearch menu lag hit 12s — can a user pay an outdated ₹199 price for a ₹299 dish?</summary><p><strong>NO!</strong> Search is strictly for discovery. Checkout always re-reads authoritative dish price &amp; availability directly from <strong>PostgreSQL</strong> inside one tiny ACID transaction before charging!</p></details>
+            <details><summary>Recommendations ML cluster just overloaded — do orders stop?</summary><p><strong>NO!</strong> Bulkhead + Circuit Breaker tripped <code>OPEN</code> in 1 ms serving cached popular local dishes while Tier-0 Checkout stays 100% healthy!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Full E2E order trace"><span class="sec-num">4</span>Trace 1 order end-to-end across 2 complete chapters!</h2>
+        <div id="fdPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 food-delivery disasters</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · STALE MENU OVERCHARGE</span><h4>Charged ₹199 from cached Search index after restaurant raised price to ₹299!</h4></div>
+            <p>Search lagged behind Postgres during dinner peak.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always compute authoritative cart totals inside PostgreSQL at checkout — show a clear "price updated, please confirm" message if changed!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · TWO RIDERS DISPATCHED FOR 1 ORDER</span><h4>Both Rider A and Rider B tapped Accept — both rode to the same restaurant!</h4></div>
+            <p>Non-atomic check-then-set offer acceptance across 2 dispatch pods.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use atomic conditional SQL <code>UPDATE ... WHERE status = 'OFFERED'</code> (exact Phase 6-mp / 6.7 pattern!) — 1 winner guaranteed!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · FULL-SITE LOAD SHED FAILURE</span><h4>Non-critical reviews &amp; loyalty widgets froze Checkout threads during IPL final!</h4></div>
+            <p>Shared Tomcat pool + missing timeouts triggered total outage.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Apply <strong>Bulkheads, strict timeouts, Circuit Breakers, and Tier-2 load shedding</strong> so Checkout &amp; Rider Tracking always survive peaks!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Capstone Do's and Don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Separate <strong>strict ACID orders (Postgres + Outbox)</strong> from <strong>ephemeral high-write GPS (Redis/H3)</strong>!</li>
+            <li>Use <strong>idempotency keys (3 states!)</strong> on every payment &amp; refund — zero open DB TX during Stripe/UPI HTTP!</li>
+            <li>Keep <strong>Checkout Tier-0 isolated</strong> behind Bulkheads, Circuit Breakers &amp; Tier-2 load shedding!</li>
+            <li>Stream live order map updates via <strong>SSE / WebSocket</strong> (no 1-second polling storms!).</li>
+            <li>Propagate W3C <strong><code>traceId</code></strong> across Gateway → Order → Kafka → Dispatch → Push!</li>
+            <li>Verify <strong>Expand–Contract DDL, Canary rollouts &amp; PITR restore drills</strong> before major sales!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't put 75,000 rider GPS pings/sec directly into your Checkout PostgreSQL Primary!</li>
+            <li>Don't trust cached OpenSearch prices or Redis stock blindly when charging a card!</li>
+            <li>Don't mark a rejected order <code>CANCELLED</code> until its compensating refund actually confirms!</li>
+            <li>Don't run a single global lock across unrelated cities (shard dispatch by city/region!).</li>
+            <li>Don't push restaurant dish photos through Java pods (use S3 pre-signed URLs + CDN!).</li>
+            <li>Don't forget a <strong>restaurant-tablet heartbeat/timeout</strong> re-alerting unaccepted orders!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 7 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="done">
+        <h2 class="sec-h" data-toc="Ready for Bonus Phase 10!"><span class="sec-num">8</span>Phase 9 complete — next: Reading Designs &amp; UML!</h2>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Walk out loud in 60 seconds through how <strong>your Food Delivery system handles an entire restaurant tablet losing Wi-Fi</strong> right after Priya pays — from payment protection to customer UX!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Order sits safely in PostgreSQL as <code>AWAITING_RESTAURANT</code> with a 3-minute confirmation timer. Push/SMS fallback alerts the restaurant manager; if still unaccepted at 3 min, the Saga orchestrator triggers an idempotent auto-refund (<code>REFUND_PENDING → REFUNDED</code> via Outbox + Stripe/UPI key), notifies Priya immediately, and offers nearby alternatives!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://microservices.io/patterns/data/saga.html" target="_blank" rel="noopener noreferrer"><strong>Microservices.io — Saga</strong><span>Order + payment + restaurant + refund orchestration.</span></a>
+          <a class="ref-card" href="https://microservices.io/patterns/data/transactional-outbox.html" target="_blank" rel="noopener noreferrer"><strong>Microservices.io — Outbox</strong><span>Atomic DB + event commit preventing lost orders.</span></a>
+          <a class="ref-card" href="https://h3geo.org/docs/" target="_blank" rel="noopener noreferrer"><strong>Uber H3</strong><span>Hexagonal rider dispatch &amp; surge zoning.</span></a>
+          <a class="ref-card" href="https://sre.google/sre-book/table-of-contents/" target="_blank" rel="noopener noreferrer"><strong>Google SRE Book</strong><span>Surviving 12× dinner/IPL peak spikes gracefully.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="9-8-distributed-limiter-collab-docs.html">← 9.8 Rate Limiter &amp; Collab Docs</a><a class="btn-solid" href="10-1-reading-existing-designs.html">Bonus Phase 10: Reading Designs &amp; UML →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const oEl = document.getElementById('fdOrders'), rEl = document.getElementById('fdRiders'), pEl = document.getElementById('fdPeak');
+      function upd() {
+        const ord = +oEl.value, rid = +rEl.value, pk = +pEl.value;
+        document.getElementById('vFdO').textContent = `${ord.toLocaleString()} / day`;
+        document.getElementById('vFdR').textContent = `${rid.toLocaleString()} riders`;
+        document.getElementById('vFdP').textContent = `${pk}× peak`;
+        const peakOrd = Math.ceil((ord / 86400) * pk);
+        const browse = peakOrd * 50;
+        const gps = Math.round(rid / 4);
+        const tb5 = (ord * 365 * 5 * 1024) / 1e12;
+        document.getElementById('fdPeakOrd').textContent = `${peakOrd.toLocaleString()} orders/s`;
+        document.getElementById('fdBrowse').textContent = `~${browse.toLocaleString()} R/s`;
+        document.getElementById('fdGps').textContent = `${gps.toLocaleString()} W/s`;
+        document.getElementById('fdStor').textContent = `${tb5.toFixed(1)} TB`;
+        document.getElementById('fdNote').textContent = `Peak Checkout = ${peakOrd.toLocaleString()}/s ACID writes (PostgreSQL!) vs. ${gps.toLocaleString()}/s ephemeral rider GPS pings (sharded Redis/H3 RAM!) and ~${browse.toLocaleString()}/s read-heavy browsing (OpenSearch + CDN)!`;
+      }
+      [oEl, rEl, pEl].forEach(el => el.addEventListener('change', upd)); upd();
+
+      SDEngine.createSeqPlayer('fdPlayer', {
+        lanes: [
+          { icon: '📱', name: 'Priya', sub: 'Browse & Track' },
+          { icon: '🐘', name: 'Order + PG', sub: 'Idem + Outbox' },
+          { icon: '📨', name: 'Kafka', sub: 'Saga backbone' },
+          { icon: '🛵', name: 'H3 Dispatch', sub: 'Rider + SSE' },
+        ],
+        chapters: [
+          { label: 'Happy path: Order → Match → Track', steps: [
+            { from: 0, to: 1, pill: 'POST /orders (Idem-Key K91)', tone: 'ok', states: [['Paid!', 'ok'], ['PG + Outbox ✓', 'ok'], ['Idle', 'neutral'], ['Idle', 'neutral']], title: 'Step 1: Verify live price, charge once, commit Outbox!', body: 'OpenSearch was discovery only — Postgres verifies price & saves `order=91 + outbox(evt_91)` atomically!', why: 'Zero stale-price billing, zero dual-write loss!', wireTitle: 'TX', wire: 'price=₹349 (PG truth) · idem=SUCCEEDED · outbox=evt_91' },
+            { from: 1, to: 2, pill: 'Relay → OrderPlaced', tone: 'info', states: [['Confirming...', 'info'], ['Done', 'ok'], ['Restaurant + Notify', 'ok'], ['Waiting prep', 'info']], title: 'Step 2: Kafka wakes restaurant tablet & push alerts', body: 'Restaurant accepts within 30s; prep timer begins.', why: 'Decouples Checkout from slow tablet networks!', wireTitle: 'Event', wire: 'topic: orders.v1 · event=RESTAURANT_ACCEPTED · prep=20m' },
+            { from: 2, to: 3, pill: 'H3 k-ring → CAS Rider A!', tone: 'ok', states: [['Live map SSE! ✓', 'ok'], ['Tracking!', 'ok'], ['Matched ✓', 'ok'], ['Rider A (3 min) ✓', 'ok']], title: 'Step 3: H3 finds nearest rider; live pin streams via SSE!', body: 'Rider A wins atomic accept; GPS updates stream live to Priya\'s phone without polling!', why: 'Smooth real-time UX at 75K pings/s!', wireTitle: 'SSE', wire: 'event: rider_loc · data: {"h3":"8960...","etaSec":180}' },
+          ]},
+          { label: 'Restaurant rejects → Safe auto-refund!', steps: [
+            { from: 2, to: 1, pill: 'RESTAURANT_REJECTED (out of stock)', tone: 'bad', states: [['Notified cleanly', 'warn'], ['REFUND_PENDING', 'warn'], ['Queued refund:91', 'warn'], ['No rider wasted ✓', 'ok']], title: 'Step 1: Saga does NOT lie as CANCELLED early!', body: 'Moves to `REFUND_PENDING` and enqueues deterministic `refund:91` idempotent Outbox task!', why: 'Prevents ever losing a customer\'s money if UPI gateway blips.', wireTitle: 'Saga', wire: 'status=REFUND_PENDING · outbox(key="refund:91")' },
+            { from: 1, to: 0, pill: 'Refund confirmed → REFUNDED ✓', tone: 'ok', dashed: true, states: [['Money returned ✓', 'ok'], ['REFUNDED ✓', 'ok'], ['ACKed ✓', 'ok'], ['Idle', 'ok']], title: 'Step 2: Instant push confirms refund + nearby picks!', body: 'If payment gateway timed out, retries with full jitter + Ops DLQ rescue guarantee zero forgotten refunds!', why: '100% trustworthy customer experience under failure.', wireTitle: 'Done', wire: 'refund:91 SUCCEEDED -> status=REFUNDED ✓' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why does a Swiggy-style food delivery app store **Orders** in PostgreSQL and **Live Rider GPS pings** in sharded Redis/H3 RAM?', o: ['Orders need ACID; GPS pings overwrite fast in RAM', 'Redis is restricted from running SQL table schemas', 'PostgreSQL refuses floating-point latitude columns', 'Uber H3 replaces scheduled PostgreSQL PITR backups'], a: 0, ok: 'Exact! Right polyglot engine for each distinct access pattern.', no: 'Never dump huge ephemeral GPS storms into your transactional Checkout DB.' },
+        { q: 'OpenSearch lags 12 seconds during dinner rush. How do we prevent charging Priya an outdated menu price?', o: ['Disable full-text menu search during dinner peaks', 'Verify authoritative prices in Postgres at checkout', 'Set the Redis menu cache TTL to zero milliseconds', 'Trust the price total submitted by the mobile app'], a: 1, ok: 'Spot on! Search is discovery; Postgres enforces billing truth.', no: 'Never trust eventually consistent read indexes or clients for prices.' },
+        { q: 'A restaurant rejects an order after payment already succeeded. What MUST the Saga orchestrator do?', o: ['Mark `CANCELLED` directly and assume refund succeeds', 'Use `REFUND_PENDING` + Outbox idempotent refund', 'Delete the paid order row and clear the user cart', 'Restart the PostgreSQL primary to roll back payment'], a: 1, ok: 'Yes! Honest state machine guarantees zero forgotten customer refunds.', no: 'Compensating actions must be durable, idempotent, and monitored.' },
+        { q: 'How do two dispatch pods guarantee only **ONE** delivery rider gets assigned when two riders tap Accept simultaneously?', o: ['Pick a random winner inside local JVM heap memory', 'Atomic conditional `UPDATE ... WHERE status=OFFERED`', 'Assign both riders and let the restaurant pick one', 'Wait 60 seconds before inserting the delivery row'], a: 1, ok: 'Exact! Single-winner arbitration across all pods.', no: 'JVM locks alone fail behind a multi-pod load balancer.' },
+        { q: 'How should the customer\'s live map receive updated rider coordinates every few seconds?', o: ['Trigger a full HTTP page reload every single second', 'Persistent SSE or WebSocket push per active order', 'Send an automated email alert every five seconds', 'Store live coordinates inside encrypted browser cookies'], a: 1, ok: 'Spot on! Efficient server push slashes wasted polling overhead.', no: 'SSE fits 1-way live tracking wonderfully!' },
+        { q: 'During a 12× IPL Final spike, the ML Recommendations service hangs. What keeps Checkout fast & alive?', o: ['Share one large global Tomcat thread pool across apps', 'Timeouts + Bulkhead + Circuit Breaker fallback', 'Increase HTTP retries to 10 attempts on every layer', 'Drop secondary PostgreSQL indexes to boost inserts'], a: 1, ok: 'Yes! Tier-2 isolation protects Tier-0 revenue flows completely.', no: 'Never let optional widgets starve Checkout threads.' },
+        { q: 'What is the single most helpful metric/header connecting Checkout → Kafka → Dispatch → Push during an outage?', o: ['Forwarding the raw client HTTP `User-Agent` header', 'Propagated W3C `trace_id` across sync & async hops', 'Stamping the frontend CSS bundle version per call', 'Attaching the S3 photo bucket name inside Kafka'], a: 1, ok: 'Exact! Turns multi-service debugging into a 2-minute trace lookup.', no: 'End-to-end correlation is mandatory in distributed microservices.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 8.8: Disaster Recovery — Backups, RPO, RTO &amp; Multi-Region | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="88">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>8.8 Disaster recovery (RPO/RTO)</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 8: Observability &amp; SRE</a><span>/</span><span>Lesson 8.8</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 8.8 · Phase 8 Observability, Capacity Math &amp; SRE</div>
+          <h1>Disaster recovery: RPO, RTO &amp; multi-region</h1>
+          <p class="hero-lead">What happens if an entire AWS region goes dark — or someone accidentally runs <code>DELETE FROM orders;</code> with no <code>WHERE</code> clause? Remember: <strong>read replicas faithfully copy your deletes instantly!</strong> Plan recovery around two clear business numbers: <strong>RPO</strong> (<em>how much data</em> you can afford to lose) and <strong>RTO</strong> (<em>how long</em> you can afford to stay down).</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">Builds on 4.3 &amp; 7.2</span>
+            <span class="meta-pill">PostgreSQL Backup &amp; PITR Docs</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Draw <strong>RPO (data loss window)</strong> vs. <strong>RTO (downtime window)</strong> clearly around an outage event!</li>
+            <li>Compare all <strong>4 DR tiers</strong>: <code>Backup &amp; Restore</code>, <code>Pilot Light</code>, <code>Warm Standby</code>, and <code>Active-Active Multi-Region</code>.</li>
+            <li>Use <strong>PostgreSQL PITR (WAL archiving)</strong> to rewind to <em>1 second before</em> an accidental <code>DROP TABLE</code>!</li>
+            <li>Remember SRE's #1 backup law: <strong>an untested backup is NOT a backup!</strong></li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="timeline">
+        <h2 class="sec-h" data-toc="RPO vs. RTO timeline"><span class="sec-num">1</span>RPO vs. RTO — one picture explains both forever!</h2>
+        <div class="cmp-card">
+          <svg viewBox="0 0 600 102" aria-label="RPO and RTO timeline diagram">
+            <line x1="20" y1="54" x2="580" y2="54" stroke="#cfc9bc" stroke-width="3"/>
+            <circle cx="150" cy="54" r="7" fill="#2b6848"/><text x="150" y="76" text-anchor="middle" font-size="7.1" font-weight="800" fill="#22593a">Last Backup / WAL</text>
+            <circle cx="310" cy="54" r="8" fill="#9c3838"/><text x="310" y="76" text-anchor="middle" font-size="7.4" font-weight="800" fill="#8f2d2d">DISASTER!</text>
+            <circle cx="490" cy="54" r="7" fill="#245d6d"/><text x="490" y="76" text-anchor="middle" font-size="7.1" font-weight="800" fill="#1a4c59">Service Restored ✓</text>
+            <rect x="150" y="20" width="160" height="22" rx="5" fill="#f7eedc" stroke="#a87122"/><text x="230" y="34" text-anchor="middle" font-size="7.2" font-weight="800" fill="#7a4f12">← RPO (max data lost) →</text>
+            <rect x="310" y="20" width="180" height="22" rx="5" fill="#e6eff1" stroke="#245d6d"/><text x="400" y="34" text-anchor="middle" font-size="7.2" font-weight="800" fill="#1a4c59">← RTO (max downtime) →</text>
+          </svg>
+        </div>
+      </section>
+
+      <section class="sec" id="explorer">
+        <h2 class="sec-h" data-toc="4 DR strategy tiers"><span class="sec-num">2</span>Explore all 4 Disaster Recovery tiers (cost vs. speed!)</h2>
+        <div id="drExplorer"></div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">3</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>PITR (Point-in-Time Recovery)</strong><p>Nightly base backup + continuous PostgreSQL WAL archiving to S3 letting you restore to <em>exact timestamp</em> <code>14:32:04 UTC</code>!</p><div class="v-ex">Saves you from accidental <code>DROP TABLE</code> or bad migration!</div></div>
+          <div class="vocab-card"><strong>Immutable backup (3-2-1)</strong><p>3 copies, 2 media/locations, 1 <strong>off-site &amp; Object-Locked</strong> so ransomware or compromised admin keys can't delete backups!</p><div class="v-ex">Keep backups in a separate AWS account!</div></div>
+          <div class="vocab-card"><strong>Restore drill</strong><p>Actually restoring a backup into a fresh staging DB monthly and verifying row counts &amp; app smoke tests — <em>proves RTO &amp; integrity!</em></p><div class="v-ex">Catches silent corrupt dumps BEFORE a real disaster!</div></div>
+          <div class="vocab-card"><strong>Multi-AZ vs. Multi-Region</strong><p><em>Multi-AZ:</em> protects against 1 datacenter fire (~1 ms latency). <em>Multi-Region:</em> protects against an entire city/region outage (much higher cost &amp; lag!).</p><div class="v-ex">Always nail Multi-AZ cleanly first!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch PITR save dropped table"><span class="sec-num">4</span>Watch PITR rewind 10 seconds before an accidental <code>DROP TABLE</code>!</h2>
+        <div id="drPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 DR disasters</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · UNTESTED BACKUPS</span><h4>Ran daily pg_dump for 2 years — restore failed with 0-byte file!</h4></div>
+            <p>Cron ran silently with expired credentials; nobody ever tested actually restoring it.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Automate monthly <strong>restore drills</strong> into a disposable staging DB and alert on both backup failure AND missed restore-verification!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · BACKUPS IN SAME COMPROMISED ACCOUNT</span><h4>Ransomware / accidental script deleted prod DB AND its snapshots!</h4></div>
+            <p>Single IAM credential controlled both live data and backups.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Replicate immutable backups (<strong>S3 Object Lock</strong>) into a <strong>separate locked backup account/region</strong>!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · RELYING ON REPLICA AS BACKUP</span><h4><code>DELETE FROM invoices</code> wiped both Primary AND both read replicas instantly!</h4></div>
+            <p>Replicas copy logical mistakes faithfully in milliseconds — they guard against <em>hardware death</em>, never human mistakes!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always maintain <strong>PITR WAL backups</strong> (plus optional delayed standby) alongside replicas!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Define explicit <strong>RPO &amp; RTO</strong> numbers with business leadership before picking a DR tier!</li>
+            <li>Enable <strong>continuous WAL archiving (PITR)</strong> alongside daily snapshots.</li>
+            <li>Store immutable backups (<strong>Object Lock</strong>) in a <strong>separate AWS account &amp; region</strong>!</li>
+            <li>Run automated <strong>monthly restore drills</strong> measuring real achieved RTO!</li>
+            <li>Master <strong>Multi-AZ</strong> cleanly before taking on expensive Active-Active Multi-Region complexity!</li>
+            <li>Keep IaC (Terraform) reproducible so spinning up a clean recovery region takes minutes, not days!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't treat read replicas as backups against accidental deletes or bad migrations!</li>
+            <li>Don't call a backup "working" until you've successfully restored &amp; queried it!</li>
+            <li>Don't store prod DBs and their ONLY backups inside the same IAM blast radius!</li>
+            <li>Don't buy Active-Active Multi-Region if 1-hour RTO costs 10× less and fits the business!</li>
+            <li>Don't forget DNS TTL &amp; external webhook URLs during region-failover runbooks!</li>
+            <li>Don't skip encrypting backups at rest with managed KMS keys (and verify the recovery region has decrypt access!).</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>RPO</strong> = max acceptable data loss; <strong>RTO</strong> = max acceptable downtime!</li>
+          <li><strong>Read replicas ≠ backups</strong> — only <strong>immutable off-site PITR backups</strong> save you from bad SQL/ransomware!</li>
+          <li>Pick the simplest DR tier meeting business RPO/RTO: <code>Backup &amp; Restore → Pilot Light → Warm Standby → Active-Active</code>.</li>
+          <li><strong>An untested backup is NOT a backup</strong> — run regular automated restore drills!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A B2B payroll app guarantees <strong>RPO ≤ 5 minutes</strong> and <strong>RTO ≤ 30 minutes</strong>, with a modest startup budget. Which DR tier fits best — and why NOT Active-Active Multi-Region?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><strong>Pilot Light / Warm Standby</strong> with continuous PostgreSQL WAL archiving (RPO ≤ 1–5 min!) + cross-region replica &amp; IaC scripts spinning app pods up in ~10–20 min (RTO ≤ 30 min!). Active-Active costs 3×–5× more and adds complex multi-region conflict resolution that payroll doesn't need at that RPO/RTO target!</p></details>
+        <div class="tbl-wrap" style="margin-top:0.9rem;"><table class="ed-tbl">
+          <thead><tr><th>DR Tier</th><th>Typical RPO</th><th>Typical RTO</th><th>Relative Cost</th><th>Good Fit</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Backup &amp; Restore</strong></td><td>Minutes – hours</td><td>Hours</td><td>$ (lowest)</td><td>Internal tools, blogs, dev</td></tr>
+            <tr><td><strong>Pilot Light</strong></td><td>Minutes</td><td>15–45 min</td><td>$$</td><td>B2B SaaS, payroll, startups</td></tr>
+            <tr><td><strong>Warm Standby</strong></td><td>Seconds – min</td><td>5–15 min</td><td>$$$</td><td>E-commerce, core APIs</td></tr>
+            <tr><td><strong>Active-Active</strong></td><td>~0</td><td>Seconds</td><td>$$$$ (highest)</td><td>Global payments, mega-scale</td></tr>
+          </tbody>
+        </table></div>
+        <div class="callout"><strong class="cl">PostgreSQL PITR recovery example</strong>Add <code>restore_command = 'aws s3 cp s3://locked-wal/%f %p'</code> and <code>recovery_target_time = '2026-12-27 14:32:00 UTC'</code> inside a fresh replica/instance — PostgreSQL replays WAL segments up to that exact second and pauses safely before promoting!</div>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://www.postgresql.org/docs/current/backup.html" target="_blank" rel="noopener noreferrer"><strong>PostgreSQL — Backup &amp; Restore</strong><span>Official <code>pg_dump</code>, base backups &amp; continuous PITR docs.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="8-7-security-owasp-2025.html">← 8.7 Security essentials</a><a class="btn-solid" href="8-mp-launch-readiness.html">Capstone: Launch Readiness Review →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createExplorer('drExplorer', [
+        { label: 'Backup & Restore', title: 'Tier 1: Backup & Restore (lowest cost)', def: 'Cross-region S3 snapshots + WAL; build compute & DB fresh only when disaster strikes.', plain: 'RPO: mins–hrs · RTO: hrs. Best for internal tools & early startups!', everyday: ['Keeping a locked safe copy of your files in another city.'], technical: ['PostgreSQL PITR in S3 + Terraform IaC.'], breaks: ['Slowest recovery — takes hours to restore TB-scale DBs!'], fix: ['Automate restore scripts & test monthly!'] },
+        { label: 'Pilot Light', title: 'Tier 2: Pilot Light (tiny standby core)', def: 'Keep DB continuously replicating across regions; keep app compute scaled to 0 until failover!', plain: 'RPO: mins · RTO: 15–45 min. Smart sweet spot for cost vs. speed!', everyday: ['Keeping a gas stove pilot flame lit so cooking starts in seconds when needed.'], technical: ['Live cross-region DB replica + warm AMIs/containers scaled on demand.'], breaks: ['Cold scale-up surprises if quotas aren\'t pre-reserved!'], fix: ['Verify cloud vCPU quotas & practice failover quarterly!'] },
+        { label: 'Warm Standby', title: 'Tier 3: Warm Standby (scaled-down live copy)', def: 'A tiny 20%-sized full copy stays running continuously in Region B — just scale up & flip DNS!', plain: 'RPO: seconds–min · RTO: minutes.', everyday: ['A smaller backup branch office staffed and ready to absorb customers immediately.'], technical: ['Minimal live K8s + DB replica serving synthetic checks.'], breaks: ['Forgetting to scale Region B up before redirecting 100% traffic melts it!'], fix: ['Pre-warm autoscaling policies & run GameDays!'] },
+        { label: 'Active-Active', title: 'Tier 4: Active-Active Multi-Region (highest cost)', def: 'Both Region A and Region B serve live read/write traffic simultaneously worldwide!', plain: 'RPO: ~0 · RTO: ~seconds (DNS shift). Mega-scale & strict compliance only!', everyday: ['Two full power plants running 24/7 sharing the national grid.'], technical: ['Spanner / CockroachDB / DynamoDB Global Tables.'], breaks: ['3×–5× cost + tricky cross-region conflicts & latency!'], fix: ['Earn Active-Active only when minutes of outage cost millions!'] },
+      ], (items, active) => {
+        const cols = ['#5d636e', '#a87122', '#245d6d', '#2b6848'];
+        const subs = ['RTO: hours · $', 'RTO: ~30m · $$', 'RTO: mins · $$$', 'RTO: secs · $$$$'];
+        return `<svg viewBox="0 0 320 104" aria-label="4 DR tiers">
+          ${items.map((it, i) => {
+            const x = 8 + i * 78, sel = i === active;
+            return `<g data-exp="${i}" style="cursor:pointer">
+              <rect x="${x}" y="14" width="70" height="72" rx="8" fill="${sel ? '#ffffff' : '#faf9f5'}" stroke="${sel ? cols[i] : '#d8d2c6'}" stroke-width="${sel ? 2.4 : 1.2}"/>
+              <text x="${x + 35}" y="42" text-anchor="middle" font-size="6.8" font-weight="800" fill="${sel ? cols[i] : '#4a525d'}">${it.label.split(' ')[0]}</text>
+              <text x="${x + 35}" y="60" text-anchor="middle" font-size="5.9" fill="#626872">${subs[i]}</text>
+              <rect x="${x + 12}" y="70" width="46" height="7" rx="3.5" fill="${sel ? cols[i] : '#e4e0d7'}"/>
+            </g>`;
+          }).join('')}
+        </svg>`;
+      });
+
+      SDEngine.createSeqPlayer('drPlayer', {
+        lanes: [
+          { icon: '💥', name: 'Bad SQL', sub: '14:32:10 UTC' },
+          { icon: '🐘', name: 'Prod DB + Reps', sub: 'Wiped instantly!' },
+          { icon: '🪣', name: 'S3 PITR WAL', sub: 'Immutable copy' },
+          { icon: '🆕', name: 'Restore DB', sub: '14:32:00 UTC ✓' },
+        ],
+        chapters: [
+          { label: 'PITR recovers dropped table cleanly!', steps: [
+            { from: 0, to: 1, pill: 'DROP TABLE invoices;', tone: 'bad', states: [['Oops!', 'bad'], ['Primary+Reps WIPED!', 'bad'], ['Safe (locked) ✓', 'ok'], ['Idle', 'neutral']], title: 'Step 1: Read replicas faithfully copy the DELETE!', body: 'Both replicas vanish instantaneously — proves replicas ≠ backups!', why: 'Human mistakes defeat replication every time.', wireTitle: 'Disaster', wire: '14:32:10 UTC: DROP TABLE invoices replicated to 2 standbys!' },
+            { from: 2, to: 3, pill: 'Base backup + WAL → 14:32:00!', tone: 'ok', states: [['Stopped', 'ok'], ['Frozen for audit', 'warn'], ['Streaming WAL ✓', 'ok'], ['Invoices back! ✓', 'ok']], title: 'Step 2: PITR replays WAL right up to 10s BEFORE disaster!', body: 'Restored cleanly into a fresh DB instance — verify row counts & promote!', why: 'RPO ≈ just 10 seconds of data!', wireTitle: 'PITR', wire: 'recovery_target_time = "2026-12-27 14:32:00 UTC" -> OK!' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'What does **RPO (Recovery Point Objective)** measure?', o: ['Max acceptable downtime', 'Max acceptable **data loss** measured in time (e.g., 5 minutes of writes)!', 'Server CPU cap', 'Backup disk size'], a: 1, ok: 'Exact! RPO = data loss; RTO = downtime duration!', no: 'RPO looks *backward* from the disaster to the last good backup/WAL.' },
+        { q: 'Why are streaming **read replicas** NOT a substitute for proper backups?', o: ['Replicas are slow', 'An accidental `DROP TABLE` or ransomware delete replicates faithfully to every replica within milliseconds!', 'Replicas expire weekly', 'Postgres forbids replicas'], a: 1, ok: 'Spot on! Only immutable off-site backups + PITR guard against logical mistakes.', no: 'Replicas protect against hardware crashes, never human errors.' },
+        { q: 'What makes PostgreSQL **PITR (Point-in-Time Recovery)** so powerful?', o: ['Replays continuous archived WAL logs on top of a base backup to stop at an exact second right before disaster!', 'Blocks all deletes forever', 'Replaces TLS', 'Skips indexes'], a: 0, ok: 'Yes! Shrinks RPO from 24 hours down to seconds/minutes.', no: 'Daily dumps alone lose up to 24 hours of writes.' },
+        { q: 'Which DR tier keeps continuous DB replication live while leaving app servers scaled to 0 until failover?', o: ['Active-Active', '**Pilot Light**!', 'Backup & Restore only', 'Local CSV'], a: 1, ok: 'Exact! Great balance of low RPO, fast ~30m RTO, and low standby cost.', no: 'Pilot Light keeps the database warm and app compute cold.' },
+        { q: 'Why store immutable backups inside a **separate IAM / cloud account**?', o: ['Cheaper egress', 'So compromised prod admin credentials or ransomware cannot delete both live data AND backups together!', 'Faster DNS', 'Needed for JSON'], a: 1, ok: 'Spot on! Blast-radius isolation saves companies during worst-case breaches.', no: 'Same-account backups share the exact same admin risk.' },
+        { q: 'What proves your backup strategy actually works before a real emergency?', o: ['Green cron exit code', 'Regularly executing **automated restore drills** and querying the restored DB!', 'Buying bigger SSDs', 'Checking S3 folder names'], a: 1, ok: 'Yes! An untested backup is only a hope, not a recovery plan.', no: 'Only a verified end-to-end restore proves RPO & RTO.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

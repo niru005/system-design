@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 1.1: Inside a Server (CPU, RAM, Disk &amp; Network) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="11">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>1.1 Inside a server</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar" aria-label="Course navigation"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 1: Single Server Well</a><span>/</span><span>Lesson 1.1</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 1.1 · Phase 1 Single Server</div>
+          <h1>Inside a server: CPU, RAM, disk &amp; network</h1>
+          <p class="hero-lead">Before adding a second server, understand what happens inside <strong>one</strong> box. Every bottleneck in system design — slow APIs, OOM crashes, full disks, saturated pipes — comes down to running out of one of these four hardware resources.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 22 minutes</span>
+            <span class="meta-pill">Builds on Phase 0</span>
+            <span class="meta-pill">MDN &amp; HPBN Latency Basics</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Explain what CPU, RAM, SSD/HDD, and Network each do using the restaurant kitchen analogy.</li>
+            <li>Compare the real speed gap between RAM, NVMe SSD, spinning disk, and ocean RTT.</li>
+            <li>Diagnose why a server at <strong>18% CPU</strong> can still take 6 seconds per request!</li>
+            <li>Know why data in RAM vanishes on power loss while disk keeps it durable.</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Volatile vs. Persistent</strong><p>Volatile memory (RAM) wipes clean on power loss; persistent storage (SSD/HDD) survives restarts.</p><div class="v-ex">Never keep unpaid carts or paid orders <em>only</em> in app RAM!</div></div>
+          <div class="vocab-card"><strong>IOPS</strong><p>Input/Output Operations Per Second — how many small random reads/writes a disk can handle every second.</p><div class="v-ex">Unindexed DB scans max out SSD IOPS long before CPU hits 100%!</div></div>
+          <div class="vocab-card"><strong>OOM (OutOfMemoryError)</strong><p>Crash triggered when a JVM or OS runs completely out of RAM (e.g., buffering 20 × 50 MB uploads!).</p><div class="v-ex">Stream big files to disk/S3 instead of loading entire byte arrays!</div></div>
+          <div class="vocab-card"><strong>I/O-bound vs. CPU-bound</strong><p>I/O-bound threads wait on disk/DB/network (low CPU!); CPU-bound threads crunch math/crypto (high CPU!).</p><div class="v-ex">Adding CPU cores fixes CPU-bound — <em>not</em> I/O-bound!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="four-parts">
+        <h2 class="sec-h" data-toc="The 4 resources"><span class="sec-num">2</span>Each resource up close</h2>
+        <p>Think of a restaurant kitchen: the <strong>CPU</strong> is the chef, <strong>RAM</strong> is the small countertop holding ingredients for active orders, <strong>SSD/Disk</strong> is the walk-in pantry keeping stock overnight, and the <strong>Network card</strong> is the pickup window!</p>
+        <div id="hwExplorer"></div>
+      </section>
+
+      <section class="sec" id="speed-gap">
+        <h2 class="sec-h" data-toc="The massive speed gap"><span class="sec-num">3</span>Why RAM is ~500–1,000× faster than NVMe SSD</h2>
+        <p>Put the real numbers side by side on a <em>human scale</em> (multiply every time by 1 billion so <strong>1 nanosecond = 1 second</strong>):</p>
+        <div class="tbl-wrap"><table class="ed-tbl">
+          <thead><tr><th>Operation</th><th>Typical Real Time</th><th>If 1 ns = 1 Second (Human Scale)</th></tr></thead>
+          <tbody>
+            <tr><td><strong>RAM read</strong></td><td>~100 ns</td><td><strong>~1.7 minutes</strong> (walk to the fridge)</td></tr>
+            <tr><td><strong>NVMe SSD read (4 KB)</strong></td><td>~50–100 µs</td><td><strong>~14–28 hours</strong> (drive across states!)</td></tr>
+            <tr><td><strong>Spinning HDD seek</strong></td><td>~5–10 ms</td><td><strong>~2–4 months</strong> (sail across an ocean!)</td></tr>
+            <tr><td><strong>Cross-continent RTT</strong></td><td>~150 ms</td><td><strong>~4.7 years!</strong></td></tr>
+          </tbody>
+        </table></div>
+        <div class="callout amber"><strong class="cl">Real-world surprise · Low CPU ≠ healthy server!</strong>Arjun deploys an order API and watches CPU stay calm at <strong>18%</strong> — yet customers wait 6 seconds! Why? His chef (CPU) is standing around idle waiting for the pantry (unindexed disk scan) or a slow supplier (external API timeout). Check <em>all four</em> resources before buying bigger CPUs!</div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Diagnose slow loads"><span class="sec-num">4</span>Watch a 6-second request get diagnosed</h2>
+        <div id="hwPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 single-server resource crashes</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">CRASH 1 · BUFFERING UPLOADS IN RAM</span><h4><code>OutOfMemoryError</code> with 20 simultaneous video uploads</h4></div>
+            <p>20 users upload 50 MB videos into <code>byte[] data = file.readAllBytes()</code> simultaneously — blowing past a 1 GB JVM heap!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Never load whole large uploads into RAM. <strong>Stream chunks</strong> to disk/object store — or hand clients a <strong>pre-signed S3 upload URL</strong> so bytes skip Java completely!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">CRASH 2 · 100% FULL DISK</span><h4>PostgreSQL halts writes overnight even at 12% CPU!</h4></div>
+            <p>Unrotated verbose debug logs slowly eat 100% of disk space — PostgreSQL stops writing immediately to avoid corrupting data.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Configure automated <strong>log rotation</strong> and alert when disk usage crosses <strong>75–80%</strong> (never wait for 99%!).</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">CRASH 3 · WRONG UPGRADE</span><h4>Bought 4× more CPU cores to fix a 5s unindexed SQL query</h4></div>
+            <p>Bill quadrupled overnight, yet API latency stayed stuck at 5.8 seconds!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>The query was <strong>disk I/O-bound</strong>, not CPU-bound! Adding one B-Tree index dropped it from 5,812 ms → 4 ms for $0 extra hardware!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Keep hot frequently-read data in <strong>RAM</strong> (DB buffer pool or Redis cache).</li>
+            <li>Persist critical state (orders, payments, ledgers) durably to <strong>disk</strong> with backups.</li>
+            <li>Monitor all 4 resources together: CPU, RAM, Disk space/IOPS, and Network bandwidth.</li>
+            <li>Stream large files instead of buffering whole payloads inside JVM heap arrays.</li>
+            <li>Rotate logs and alert at 75–80% disk usage before Postgres stops accepting writes!</li>
+            <li>Check slow-query logs &amp; network waits before spending money on bigger CPUs.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't store user sessions or unpaid orders <em>only</em> in app RAM — one restart wipes them!</li>
+            <li>Don't buy bigger CPUs hoping to fix an unindexed SQL scan or slow external vendor API.</li>
+            <li>Don't read unbounded uploads into <code>byte[]</code> arrays on heap!</li>
+            <li>Don't assume low CPU means users are getting fast responses.</li>
+            <li>Don't let debug logs grow unbounded on the same disk as PostgreSQL!</li>
+            <li>Don't serve giant uncached videos directly off one small app server NIC!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>CPU</strong> computes, <strong>RAM</strong> holds fast volatile state, <strong>Disk</strong> persists durably, <strong>Network</strong> connects peers.</li>
+          <li>RAM is roughly <strong>500–1,000× faster</strong> than NVMe SSD — explaining why caching exists everywhere!</li>
+          <li>Low CPU + high latency usually means threads are waiting on disk I/O, DB locks, or the network.</li>
+          <li>Always monitor all 4 resources — a 100% full disk stops databases immediately!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Your Java API runs great on Day 1. On Day 30 it crashes with <code>OutOfMemoryError</code> whenever 20 users upload 50 MB videos together. Which resource ran out, why, and name 2 fixes!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><strong>RAM</strong> ran out (<code>20 × 50 MB = 1 GB+</code> held simultaneously inside JVM heap!). Fixes: (1) stream upload chunks straight to disk/S3 without buffering whole files in memory, or (2) issue <strong>pre-signed S3 URLs</strong> so heavy media bypasses Java completely!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Server-side/First_steps/Introduction" target="_blank" rel="noopener noreferrer"><strong>MDN — Server-side overview</strong><span>How servers use CPU, RAM, disk &amp; network to answer requests.</span></a>
+          <a class="ref-card" href="https://hpbn.co/" target="_blank" rel="noopener noreferrer"><strong>High Performance Browser Networking</strong><span>Memory, storage, and network latency fundamentals.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="0-mp-quote-api.html">← Phase 0: Quote API</a><a class="btn-solid" href="1-2-reverse-proxy.html">1.2 Web &amp; reverse proxies →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const PARTS = [
+        { label: 'CPU', color: '#245d6d', title: 'CPU — The chef doing math & logic',
+          plain: 'Executes Java bytecode, parses JSON, runs encryption, and checks business rules.',
+          everyday: 'The chef chopping, mixing, and cooking one step per core.',
+          technical: 'An 8-core box executes 8 threads genuinely in parallel.',
+          breaks: ['Heavy JSON/video encoding or uncached bcrypt floods pegging CPU at 100%.'],
+          fix: ['Cache repeated results, offload heavy work async, or scale out horizontally.'] },
+        { label: 'RAM', color: '#464878', title: 'RAM — Fast, volatile countertop',
+          plain: 'Holds running variables, caches, and hot DB pages — wiped clean on power loss!',
+          everyday: 'The tiny counter right in front of the chef holding active orders.',
+          technical: '~100 ns access; finite (8–64 GB typical per app server).',
+          breaks: ['Buffering huge uploads or unbounded HashMaps triggers `OutOfMemoryError`.'],
+          fix: ['Stream large files, bound caches with LRU/TTL, and cap JVM heap (`-Xmx`).'] },
+        { label: 'SSD / Disk', color: '#a87122', title: 'SSD / Disk — Durable pantry',
+          plain: 'Keeps databases, logs, and uploads safe across restarts and crashes.',
+          everyday: 'The walk-in pantry where stock survives closing time.',
+          technical: 'NVMe SSD ~50–100 µs (HDD ~5–10 ms) — far slower than RAM, far cheaper per GB.',
+          breaks: ['Unindexed scans saturate IOPS; unrotated logs fill disk to 100% and halt Postgres!'],
+          fix: ['Add indexes (Phase 4), rotate logs, alert at 75–80% full, and back up off-server!'] },
+        { label: 'Network', color: '#2b6848', title: 'Network — The pickup window',
+          plain: 'NIC sending/receiving bytes between clients, databases, and external APIs.',
+          everyday: 'The pass-through window handing dishes out to riders.',
+          technical: 'Finite bandwidth (1–10 Gbps) + physical propagation RTT.',
+          breaks: ['Serving large uncached images/videos directly saturates outbound bandwidth.'],
+          fix: ['Enable Brotli/gzip, place media behind a CDN, and enforce strict timeouts!'] },
+      ];
+      SDEngine.createExplorer('hwExplorer', PARTS, (items, act) => {
+        const boxes = [[18, 22], [116, 22], [18, 114], [116, 114]];
+        let s = `<svg class="exp-svg" viewBox="0 0 220 206" aria-label="Four server resources">`;
+        s += `<rect x="8" y="8" width="204" height="190" rx="14" fill="#f1eee7" stroke="#c8c2b4" stroke-width="1.5"/>`;
+        items.forEach((it, i) => {
+          const [x, y] = boxes[i], on = i === act;
+          s += `<rect class="exp-hit" data-exp="${i}" x="${x}" y="${y}" width="86" height="74" rx="10" fill="${it.color}" opacity="${on ? 1 : 0.45}" stroke="${on ? '#161d26' : '#fff'}" stroke-width="${on ? 2.5 : 1.5}"/>`;
+          s += `<text class="exp-hit" data-exp="${i}" x="${x + 43}" y="${y + 42}" text-anchor="middle" font-size="11" font-weight="800" fill="#fff">${it.label}</text>`;
+        });
+        return s + `</svg>`;
+      });
+      SDEngine.createSeqPlayer('hwPlayer', {
+        lanes: [
+          { icon: '💻', name: 'User', sub: 'Waiting 6 sec!' },
+          { icon: '⚡', name: 'Java App', sub: 'CPU: 18% (idle!)' },
+          { icon: '💾', name: 'SSD / DB', sub: 'Full table scan' },
+        ],
+        chapters: [
+          { label: 'Why CPU 18% is slow', steps: [
+            { from: 0, to: 1, pill: 'GET /orders/recent', states: [['Waiting...', 'warn'], ['CPU 18%!', 'info'], ['Idle', 'neutral']], title: 'Request arrives at healthy CPU', body: 'Your app grabs a worker thread and asks PostgreSQL for recent orders.', why: 'CPU looks idle because the thread is about to *wait* — not compute!', wireTitle: 'Server metrics', wire: 'cpu_usage: 18%\nram_usage: 42%\nopen_threads: 48 / 50 (nearly full!)' },
+            { from: 1, to: 2, pill: 'Unindexed SELECT (5.8s!)', tone: 'bad', states: [['Spinning...', 'bad'], ['Thread blocked!', 'warn'], ['IOPS 100% ✕', 'bad']], title: 'Disk I/O stalls the thread for 5.8s', body: 'Without an index, PostgreSQL reads millions of rows from SSD one by one.', why: 'Threads waiting on disk/network burn almost 0% CPU while latency explodes!', wireTitle: 'Slow query log', wire: 'duration: 5,812 ms\nSeq Scan on orders (rows=4,200,000)\nFix: CREATE INDEX idx_orders_user_ts...' },
+            { from: 2, to: 0, pill: '200 OK (after 6s!)', dashed: true, tone: 'warn', states: [['Slow 6s ✕', 'bad'], ['Released', 'ok'], ['Cooling down', 'neutral']], title: 'Adding an index turns 5.8s into 4 ms!', body: 'Zero new CPU cores purchased — measure WHERE time sits first!', why: 'Best optimization is eliminating wasted work.', wireTitle: 'After fix', wire: 'Index Scan on idx_orders_user_ts\nduration: 4 ms (1,450× faster!)' },
+          ]},
+        ]
+      });
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'A server shows 18% CPU yet requests take 6 seconds. Which explanation fits best?', o: ['CPU is definitely too slow — buy 4× cores', 'App threads are blocked waiting on disk I/O (unindexed SQL), locks, or a slow external network call', 'RAM cannot run on 18% CPU', 'HTTPS slows JSON parsing by 6 seconds'], a: 1, ok: 'Exact! Waiting on I/O leaves CPU low while latency explodes.', no: 'Blocked threads consume almost zero CPU.' },
+        { q: 'Which resource keeps saved data intact after a sudden power cut?', o: ['CPU registers', 'RAM (memory)', 'SSD / Disk storage', 'HTTP keep-alive socket'], a: 2, ok: 'Spot on! RAM is volatile; disk/SSD is persistent.', no: 'Power loss wipes RAM immediately.' },
+        { q: 'Roughly how much slower is reading from an NVMe SSD compared to main RAM?', o: ['Same speed', 'Roughly 500–1,000× slower than RAM (~100 ns vs. ~50–100 µs)', '10× faster than RAM', 'Exactly 2× slower'], a: 1, ok: 'Yes! That speed gap explains almost all caching in system design.', no: 'RAM is dramatically faster than any persistent disk.' },
+        { q: 'What happens to PostgreSQL when unrotated log files push disk usage to 100%?', o: ['Postgres switches to RAM permanently', 'Postgres halts writes immediately and the app suffers an outage!', 'Logs auto-compress cleanly', 'TLS expires'], a: 1, ok: 'Exact! Always rotate logs and alert around 75–80% full.', no: 'Full disk stops databases dead in their tracks.' },
+        { q: '20 users upload 50 MB videos simultaneously into `byte[]` arrays on a 1 GB JVM heap. What breaks first?', o: ['DNS TTL', 'RAM (`OutOfMemoryError`!)', 'TCP port numbers', 'SQL syntax'], a: 1, ok: 'Spot on! Stream large files or use pre-signed S3 URLs instead.', no: 'Buffering whole large files in memory exhausts JVM heap fast!' },
+        { q: 'A task is labeled "I/O-bound". Which fix helps MOST?', o: ['Doubling CPU clock speed', 'Adding indexes, caching hot reads in RAM, or running independent I/O calls async/in parallel!', 'Renaming Java packages', 'Using `double` instead of `long`'], a: 1, ok: 'Yes! Shrink or parallelize waiting time instead of buying unused CPU.', no: 'I/O-bound tasks spend their time waiting, not computing!' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

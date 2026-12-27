@@ -1,0 +1,11 @@
+# Local reference photos (~61 MB) — not part of the website
+references/
+
+# Backup of original v1 single-file HTML pages
+legacy-v1/
+
+# OS / editor clutter
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

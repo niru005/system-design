@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 6.7: LLD — Movie Ticket Booking (BookMyShow) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="67">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>6.7 LLD: Movie Booking</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 6: LLD &amp; Concurrency</a><span>/</span><span>Lesson 6.7</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 6.7 · Phase 6 LLD Mastery in Java</div>
+          <h1>LLD: Movie Ticket Booking (BookMyShow)</h1>
+          <p class="hero-lead">10,000 fans tap the exact same center seat <strong>G7</strong> when blockbuster tickets drop at midnight. Two catastrophic bugs kill naive designs: (1) locking the <em>physical chair</em> instead of the <strong><code>ShowSeat</code></strong> (blocking the 7 PM show while someone buys 2 PM!), and (2) storing locks only in JVM RAM when <strong>5 API pods</strong> run behind a load balancer! Solve double-booking cleanly with <strong>TTL holds, atomic conditional SQL, and sorted seat-ID ordering</strong>.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 24 minutes</span>
+            <span class="meta-pill">Builds on 4.2, 5.4 &amp; 6.2</span>
+            <span class="meta-pill">ShowSeat + Hold TTL + SQL</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Separate physical <strong><code>Seat</code></strong> (chair G7 in Screen 1) from per-show <strong><code>ShowSeat</code></strong> (G7 for <em>Friday 7 PM</em>!).</li>
+            <li>Run a <strong>temporary seat hold with TTL</strong> (<code>AVAILABLE → HELD (10 min) → BOOKED</code>) so abandoned carts release seats automatically!</li>
+            <li>Stop multi-seat AB/BA deadlocks by <strong>sorting requested seat IDs ascending</strong> before locking!</li>
+            <li>Guarantee <strong>multi-pod safety</strong> with atomic conditional PostgreSQL <code>UPDATE</code> (not just a single-JVM lock!).</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="sim">
+        <h2 class="sec-h" data-toc="Interactive seat-hold simulator"><span class="sec-num">1</span>Interactive: test Seat G7 double-booking &amp; TTL expiry!</h2>
+        <p>Click below to simulate Priya and Rohan racing for Seat G7 across <strong>2 different Java pods</strong> — and see what happens when Priya closes her browser without paying:</p>
+        <div class="calc-card" aria-label="Interactive BookMyShow seat hold race simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="bmLock">Locking strategy</label><span id="vBmLk">Atomic DB Hold</span></div>
+              <select id="bmLock">
+                <option value="jvm">Single-JVM ReentrantLock (FAILS across 2 pods!)</option>
+                <option value="db" selected>Atomic Conditional DB UPDATE + TTL (SAFE!)</option>
+              </select>
+            </div>
+            <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+              <button type="button" class="btn-solid" id="btnBmRace">Race Priya &amp; Rohan!</button>
+              <button type="button" class="btn-out" id="btnBmExpire">Advance +10 min (expire hold)</button>
+              <button type="button" class="btn-out" id="btnBmPay">Complete Payment ✓</button>
+              <button type="button" class="btn-out" id="btnBmReset">Reset</button>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="bmState">AVAILABLE</div><div class="calc-big-lbl">Authoritative ShowSeat G7 status</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="bmOwner">None</strong><span>Current holder / owner</span></div>
+              <div class="calc-sub"><strong id="bmDupes">0 double-books</strong><span>Sold twice?</span></div>
+            </div>
+            <div class="calc-note" id="bmNote">Ready! Click "Race Priya &amp; Rohan!" — then try switching Locking Strategy to Single-JVM to see why multi-pod apps MUST lock in PostgreSQL/Redis!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong><code>ShowSeat</code></strong><p>Per-show instance of a physical seat: holds <code>(show_id, seat_id, price_paise, status, hold_expires_at, version)</code>.</p><div class="v-ex">Unique <code>(show_id, seat_id)</code> — 2 PM &amp; 7 PM never collide!</div></div>
+          <div class="vocab-card"><strong>Hold TTL (lazy expiry)</strong><p>Temporary 8–10 minute reservation while the user pays — treated as <code>AVAILABLE</code> immediately once <code>hold_expires_at &lt; NOW()</code>!</p><div class="v-ex">Zero race even if a cleanup cron job runs late!</div></div>
+          <div class="vocab-card"><strong>Late-payment guard</strong><p>If Priya's UPI payment finishes at minute 11 <em>after</em> her hold expired and Rohan booked G7, detect <code>owner != priya</code> and <strong>auto-refund</strong>!</p><div class="v-ex">Never confirm a seat already sold to someone else!</div></div>
+          <div class="vocab-card"><strong>Sorted seat locking</strong><p>Priya picks <code>[G8, G7]</code>, Rohan picks <code>[G7, G8]</code> — always sort ascending <code>[G7, G8]</code> before locking to break AB/BA deadlocks!</p><div class="v-ex">Exact Lesson 6.2 rule applied to movies!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Atomic multi-pod SQL hold"><span class="sec-num">3</span>Domain model (ER) &amp; atomic multi-pod SQL hold</h2>
+        <div class="cmp-card" style="margin-bottom:0.9rem;">
+          <svg viewBox="0 0 600 96" aria-label="BookMyShow ER domain model">
+            <rect x="12" y="18" width="112" height="44" rx="6" fill="#e6eff1" stroke="#245d6d" stroke-width="1.5"/><text x="68" y="37" text-anchor="middle" font-size="7.6" font-weight="800" fill="#1a4c59">Seat (physical)</text><text x="68" y="51" text-anchor="middle" font-size="6.3" fill="#245d6d">screen_id, row, G7</text>
+            <line x1="124" y1="40" x2="174" y2="40" stroke="#245d6d" stroke-width="1.5"/>
+            <text x="149" y="34" text-anchor="middle" font-size="6.3" fill="#626872">1 : N</text>
+            <rect x="174" y="12" width="160" height="58" rx="6" fill="#f7eedc" stroke="#a87122" stroke-width="1.8"/><text x="254" y="29" text-anchor="middle" font-size="7.8" font-weight="800" fill="#7a4f12">ShowSeat (locked!)</text><text x="254" y="42" text-anchor="middle" font-size="6.3" fill="#4f3915">(show_id, seat_id) UNIQUE</text><text x="254" y="55" text-anchor="middle" font-size="6.2" font-weight="700" fill="#a87122">status · hold_by · expires_at</text>
+            <line x1="334" y1="40" x2="378" y2="40" stroke="#2b6848" stroke-width="1.5"/>
+            <text x="356" y="34" text-anchor="middle" font-size="6.3" fill="#626872">N : 1</text>
+            <rect x="378" y="18" width="100" height="44" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="428" y="37" text-anchor="middle" font-size="7.6" font-weight="800" fill="#22593a">Show</text><text x="428" y="51" text-anchor="middle" font-size="6.3" fill="#22593a">movie, 7 PM</text>
+            <line x1="478" y1="40" x2="504" y2="40" stroke="#464878" stroke-width="1.5"/>
+            <rect x="504" y="18" width="84" height="44" rx="6" fill="#eaebf3" stroke="#464878" stroke-width="1.5"/><text x="546" y="37" text-anchor="middle" font-size="7.4" font-weight="800" fill="#464878">Booking</text><text x="546" y="51" text-anchor="middle" font-size="6.2" fill="#464878">+ Payment</text>
+            <text x="300" y="84" text-anchor="middle" font-size="6.8" font-weight="700" fill="#626872">2 PM and 7 PM create separate ShowSeat rows pointing to the same physical Seat G7!</text>
+          </svg>
+        </div>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ BROKEN across multiple pods!</span><span>BadBooking.java</span></div>
+            <pre>// Pod 1 has its own lock; Pod 2 has a DIFFERENT lock!
+synchronized (seat) { // Does NOT coordinate across pods!
+  if (seat.status == AVAILABLE) { seat.status = HELD; }
+} // Both Priya (Pod 1) and Rohan (Pod 2) hold G7!</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ Atomic across ALL pods + lazy TTL expiry!</span><span>hold_seats.sql</span></div>
+            <pre>-- Sort seat_ids ascending first to avoid deadlocks!
+UPDATE show_seats
+SET status = 'HELD', hold_by = :userId,
+    hold_expires_at = NOW() + INTERVAL '10 minutes',
+    version = version + 1
+WHERE show_id = :showId AND seat_id = ANY(:sortedIds)
+  AND (status = 'AVAILABLE'
+       OR (status = 'HELD' AND hold_expires_at &lt; NOW()));
+-- Check updatedRowCount == sortedIds.length; else ROLLBACK!</pre>
+          </div>
+        </div>
+        <div class="callout"><strong class="cl">All-or-nothing group booking!</strong>Notice the last line: <code>updatedRowCount == sortedIds.length</code>! If Priya asks for <code>[G7, G8]</code> and only <code>G7</code> was free (<code>rowCount == 1</code>), <strong><code>ROLLBACK</code> immediately</strong> so she isn't stuck paying for half a couple's seat pair!</div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch hold, expiry & late payment"><span class="sec-num">4</span>Watch a late UPI payment get caught safely &amp; auto-refunded!</h2>
+        <div id="bmPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 booking bugs</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · LATE PAYMENT OVERSELL</span><h4>Priya's bank settled at minute 11 after Rohan already booked G7!</h4></div>
+            <p>Blindly executing <code>SET status = 'BOOKED' WHERE seat_id = 'G7'</code> overwrites Rohan's valid ticket!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Confirm strictly with <code>WHERE seat_id = 'G7' AND status = 'HELD' AND hold_by = :priya</code>! If <code>0 rows</code> updated, trigger an immediate <strong>idempotent auto-refund</strong> (Lesson 5.4/5.8)!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · LOCKING PHYSICAL Seat</span><h4>Booking 2 PM blocked customers from buying the same chair for 7 PM!</h4></div>
+            <p>Wrong domain entity — conflating physical auditorium chair with a showtime-specific seat inventory row.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Keep <code>Seat</code> immutable metadata (row, number, screen); store availability &amp; pricing strictly on <strong><code>ShowSeat(show_id, seat_id)</code></strong>!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · NO EXTERNAL TX HOLD</span><h4>Kept PostgreSQL TX open while waiting 3 minutes for user to enter card OTP!</h4></div>
+            <p>Exhausts DB connection pool instantly with just 30 shoppers entering OTPs!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Commit the <code>HELD</code> row + <code>hold_expires_at</code> immediately (~5 ms), release DB connection, let user pay comfortably, then confirm in a second short TX!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Model <strong><code>ShowSeat</code></strong> separately from physical <code>Seat</code> (one row per show × seat!).</li>
+            <li>Use <strong>atomic DB conditional UPDATE</strong> (or Redis SET NX) so locking works across ALL API pods!</li>
+            <li>Sort multi-seat IDs ascending before locking to prevent AB/BA deadlocks.</li>
+            <li>Verify <code>updatedRowCount == requestedSeats.size()</code> — else <code>ROLLBACK</code> so group bookings stay all-or-nothing!</li>
+            <li>Check <code>hold_by == userId</code> on confirmation; auto-refund safely on expired late payments!</li>
+            <li>Treat <code>hold_expires_at &lt; NOW()</code> lazily as available right inside the SQL <code>WHERE</code> clause!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't rely on single-JVM <code>synchronized</code>/<code>ReentrantLock</code> in a multi-pod production fleet!</li>
+            <li>Don't keep a DB transaction open while a shopper types their credit card OTP!</li>
+            <li>Don't blindly trust a background cleanup cron as the only way expired seats reopen.</li>
+            <li>Don't confirm a ticket after payment without checking <code>hold_by == userId</code> &amp; <code>status == 'HELD'</code>!</li>
+            <li>Don't forget per-show seat pricing tiers (VIP/Silver can vary by movie/weekend!).</li>
+            <li>Don't skip idempotency keys on checkout confirmation &amp; auto-refund webhooks!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>Always lock/book <strong><code>ShowSeat</code></strong> (show + chair), never the physical chair alone.</li>
+          <li><strong>Single-JVM locks fail behind a load balancer</strong> — enforce exclusivity atomically in PostgreSQL (or Redis).</li>
+          <li>Commit a <strong>short-lived <code>HELD</code> row with TTL</strong> — never hold SQL locks open while users pay!</li>
+          <li>Check <strong><code>hold_by</code> on payment confirm</strong> and trigger an idempotent auto-refund on late expired payments!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A customer requests 3 seats together: <code>[F5, F4, F6]</code>. Seat <code>F5</code> is already booked. Walk through the exact 3 steps inside your PostgreSQL hold transaction so neither a deadlock nor a partial 2-seat booking happens!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>1) Sort IDs ascending: <code>[F4, F5, F6]</code> (breaks AB/BA deadlocks!). 2) Run the atomic conditional <code>UPDATE show_seats ... WHERE seat_id = ANY('{F4,F5,F6}') AND (status='AVAILABLE' OR expired)</code>. 3) Postgres reports <code>2 rows updated != 3 requested</code> → immediately <code>ROLLBACK</code> so F4 and F6 stay available and the user gets a clean "F5 was just taken — pick another row!" reply.</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://www.postgresql.org/docs/current/transaction-iso.html" target="_blank" rel="noopener noreferrer"><strong>PostgreSQL — Transaction Isolation</strong><span>Row locks, atomic conditional UPDATEs &amp; serialization.</span></a>
+          <a class="ref-card" href="https://docs.stripe.com/api/idempotent_requests" target="_blank" rel="noopener noreferrer"><strong>Stripe — Idempotent Requests</strong><span>Safe checkout confirmation &amp; late-payment auto-refunds.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="6-6-lld-elevator-system.html">← 6.6 LLD: Elevator System</a><a class="btn-solid" href="6-8-lld-expense-splitter-splitwise.html">6.8 LLD: Expense Splitter →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      let state = 'AVAILABLE', owner = 'None', dupes = 0;
+      function paint(msg) {
+        document.getElementById('bmState').textContent = state;
+        document.getElementById('bmOwner').textContent = owner;
+        document.getElementById('bmDupes').textContent = `${dupes} double-book${dupes === 1 ? '' : 's'}`;
+        const lk = document.getElementById('bmLock').value;
+        document.getElementById('vBmLk').textContent = lk === 'db' ? 'Atomic DB Hold' : 'Single-JVM (UNSAFE)';
+        if (msg) document.getElementById('bmNote').textContent = msg;
+      }
+      document.getElementById('bmLock').addEventListener('change', () => paint());
+      document.getElementById('btnBmRace').addEventListener('click', () => {
+        const lk = document.getElementById('bmLock').value;
+        if (state === 'BOOKED') { paint('Seat G7 is already BOOKED! Both requests rejected cleanly.'); return; }
+        if (lk === 'jvm') {
+          state = 'HELD (CONFLICT!)'; owner = 'Priya AND Rohan!'; dupes++;
+          paint('RACE BUG: Priya hit Pod 1 and Rohan hit Pod 2 — separate JVM locks did NOT talk to each other! BOTH got Seat G7!');
+        } else if (state === 'HELD') {
+          paint(`Atomic SQL rejected Rohan (0 rows updated) — ${owner}'s active hold is protected!`);
+        } else {
+          state = 'HELD'; owner = 'Priya (TTL 10m)';
+          paint('Atomic conditional UPDATE updated 1 row for Priya! Rohan received 0 rows updated → cleanly told "Seat just held!"');
+        }
+      });
+      document.getElementById('btnBmExpire').addEventListener('click', () => {
+        if (state === 'HELD') { state = 'AVAILABLE'; owner = 'None (prev hold expired)'; paint('10 min elapsed! Lazy TTL condition lets new buyers claim G7 immediately — zero cron delay!'); }
+        else paint('No active temporary hold to expire.');
+      });
+      document.getElementById('btnBmPay').addEventListener('click', () => {
+        if (state === 'HELD') { state = 'BOOKED'; owner = 'Priya ✓ (paid)'; paint('Confirmed WHERE hold_by = Priya AND status = HELD -> 1 row updated! Ticket issued safely.'); }
+        else if (state === 'AVAILABLE' && owner.includes('expired')) { paint('LATE PAYMENT CAUGHT: Hold already expired -> 0 rows confirmed -> triggered idempotent auto-refund to Priya!'); }
+        else paint('Hold a seat first (click Race Priya & Rohan!).');
+      });
+      document.getElementById('btnBmReset').addEventListener('click', () => { state = 'AVAILABLE'; owner = 'None'; dupes = 0; paint('Seat G7 reset to AVAILABLE.'); });
+
+      SDEngine.createSeqPlayer('bmPlayer', {
+        lanes: [
+          { icon: '👩', name: 'Priya', sub: 'Slow UPI (11m)' },
+          { icon: '🐘', name: 'Postgres', sub: 'ShowSeat G7' },
+          { icon: '👨', name: 'Rohan', sub: 'Buys @ 10m 30s' },
+          { icon: '💳', name: 'Refund Svc', sub: 'Idempotent' },
+        ],
+        chapters: [
+          { label: 'Late payment caught & auto-refunded!', steps: [
+            { from: 0, to: 1, pill: 'HOLD G7 (TTL=10m)', tone: 'ok', states: [['Entering OTP...', 'info'], ['HELD by Priya', 'ok'], ['Idle', 'neutral'], ['Idle', 'neutral']], title: 'Step 1: Priya holds G7 for 10 min', body: 'Short DB TX commits immediately — no connection pinned while Priya pays!', why: 'Safe hold keeps UX calm and DB fast.', wireTitle: 'Hold', wire: 'status=HELD, hold_by=priya, expires=10:00' },
+            { from: 2, to: 1, pill: 't=10m30s: HOLD + PAY G7!', tone: 'ok', states: [['Still on UPI!', 'warn'], ['BOOKED by Rohan ✓', 'ok'], ['Got ticket G7! ✓', 'ok'], ['Idle', 'neutral']], title: 'Step 2: Hold expires; Rohan legitimately books G7', body: 'Lazy expiry lets Rohan buy G7 right at 10m30s and confirm payment.', why: 'Zero seats stuck forever in abandoned carts!', wireTitle: 'Confirm', wire: 'status=BOOKED, owner=rohan (Priya hold expired)' },
+            { from: 0, to: 1, pill: 't=11m: Confirm WHERE hold_by=priya', tone: 'bad', states: [['UPI charged', 'warn'], ['0 rows updated! ✓', 'ok'], ['Safe ✓', 'ok'], ['Auto-refund!', 'warn']], title: 'Step 3: Conditional UPDATE blocks overwrite!', body: 'Checks `hold_by = priya AND status = HELD` — gets 0 rows, so Rohan\'s ticket stays untouched!', why: 'Zero double-booked chairs ever!', wireTitle: 'Guard', wire: 'UPDATE ... WHERE hold_by=\'priya\' AND status=\'HELD\' -> 0 rows!' },
+            { from: 1, to: 3, pill: 'Trigger refund(key="pay_91")', tone: 'ok', states: [['Refunded ✓', 'ok'], ['Consistent ✓', 'ok'], ['Ticket intact ✓', 'ok'], ['Refund issued ✓', 'ok']], title: 'Step 4: Idempotent auto-refund protects Priya\'s money', body: 'Priya receives an instant notification + automatic refund via the Outbox/Saga pattern (Phase 5!).', why: '100% consistent seats AND money!', wireTitle: 'Refund', wire: 'refund("refund:pay_91") -> SUCCEEDED ✓' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why must a movie booking app lock `ShowSeat` instead of the physical `Seat` entity?', o: ['Chairs move between halls', 'Locking physical chair G7 would block bookings for the 7 PM show while someone checks out for 2 PM!', 'SQL forbids foreign keys', 'Prices never vary'], a: 1, ok: 'Exact! Each `(show_id, seat_id)` pair has independent availability and pricing.', no: 'Physical chairs stay fixed metadata; inventory lives per showtime.' },
+        { q: 'Why does a Java `synchronized (seat)` block FAIL to stop double-booking in production?', o: ['Because it skips visibility', 'Because behind a load balancer, Pod 1 and Pod 2 run in separate JVMs with separate locks — only shared DB/Redis locks coordinate across pods!', 'Java forbids locking seats', 'It runs slower than JSON'], a: 1, ok: 'Spot on! Use atomic conditional PostgreSQL `UPDATE` (or distributed lock) across pods.', no: 'In-memory locks only guard threads inside ONE single JVM process.' },
+        { q: 'What bug happens if Priya requests `[G8, G7]` and `G7` is already held, yet your SQL doesn\'t check `updatedRowCount == 2`?', o: ['She accidentally books a partial single seat (`G8` alone) instead of an all-or-nothing pair!', 'Both seats unlock forever', 'TLS drops', 'Prices turn negative'], a: 0, ok: 'Yes! Always verify exact updated row count and `ROLLBACK` on partial mismatch.', no: 'Group seat holds must succeed completely or roll back completely.' },
+        { q: 'How does checking `OR (status = \'HELD\' AND hold_expires_at < NOW())` right inside the `UPDATE` help?', o: ['Compresses logs', 'Skips indexes', 'Replaces backups', 'Lazy expiry lets expired seats reopen *instantly* even if a cleanup cron job lags or crashes!'], a: 3, ok: 'Exact! Never depend solely on a background sweep to release expired holds.', no: 'Checking expiry inline makes hold release race-free and instant.' },
+        { q: 'Priya\'s payment completes 1 minute AFTER her hold expired and Rohan booked G7. What MUST happen?', o: ['Kick Rohan out', 'Print 2 tickets for G7', 'Confirm query (`WHERE hold_by=priya AND status=\'HELD\'`) returns 0 rows → keep Rohan\'s ticket & auto-refund Priya idempotently!', 'Crash with 500'], a: 2, ok: 'Spot on! Protecting already-confirmed owners + auto-refunding prevents double-seating.', no: 'Never overwrite a valid booking on a late webhook!' },
+        { q: 'Why sort requested seat IDs ascending before locking them in a group booking transaction?', o: ['Breaks AB/BA circular-wait deadlocks when two groups overlap on seats in opposite click order!', 'Saves RAM', 'Helps DNS', 'Sorts the PDF receipt'], a: 0, ok: 'Yes! Classic canonical lock ordering from Lesson 6.2!', no: 'Sorting guarantees every transaction locks overlapping seats in identical order.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

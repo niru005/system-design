@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 2.9: Behavioral II — State &amp; Command (Java) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="29">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>2.9 State &amp; Command</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 2: LLD (Java)</a><span>/</span><span>Lesson 2.9</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 2.9 · Phase 2 LLD Foundations (Java)</div>
+          <h1>Behavioral II: State &amp; Command (Java)</h1>
+          <p class="hero-lead">Whenever an object follows strict lifecycle rules (<code>CREATED → PAID → SHIPPED → DELIVERED</code>), use the <strong>State pattern</strong> to kill illegal transitions! Whenever you need to <strong>queue, log, retry, or undo</strong> an action, wrap it as an object using the <strong>Command pattern</strong>.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 22 minutes</span>
+            <span class="meta-pill">Builds on 2.8</span>
+            <span class="meta-pill">Refactoring.Guru · State Machines</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Encode legal lifecycle transitions cleanly and reject impossible jumps (e.g. canceling a <code>SHIPPED</code> order).</li>
+            <li>Tell <strong>State</strong> (internal lifecycle drives behavior) apart from <strong>Strategy</strong> (caller picks algorithm).</li>
+            <li>Wrap user edits or payouts as <strong>Command</strong> objects supporting <code>execute()</code>, <code>undo()</code>, and audit queues.</li>
+            <li>Pair in-memory state checks with atomic SQL guards (<code>WHERE status = 'CREATED'</code>) under concurrency!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>State machine</strong><p>A clear table or graph listing valid states and which events move an object from one state to another.</p><div class="v-ex"><code>CREATED</code> + <code>pay()</code> → <code>PAID</code>; <code>SHIPPED</code> + <code>cancel()</code> → Rejected!</div></div>
+          <div class="vocab-card"><strong>Terminal state</strong><p>A final lifecycle state from which no further transitions are allowed.</p><div class="v-ex"><code>DELIVERED</code>, <code>CANCELLED</code>, <code>EXITED</code> (ticket cannot be reused!).</div></div>
+          <div class="vocab-card"><strong>Command object</strong><p>Turns a method call + its arguments into a plain object you can store, queue, log, or reverse.</p><div class="v-ex"><code>InsertTextCmd("Hello", pos=0)</code> pushed onto an Undo stack.</div></div>
+          <div class="vocab-card"><strong>Optimistic / conditional guard</strong><p>Checking the current status atomically inside SQL so two concurrent requests can't both transition the row.</p><div class="v-ex"><code>UPDATE orders SET status='PAID' WHERE id=? AND status='CREATED'</code>.</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="State vs. Command"><span class="sec-num">2</span>State machine vs. Command queue</h2>
+        <p>Think of <strong>Rohan</strong> tapping "Cancel Order" two seconds after the delivery bike already left the kitchen. With messy boolean flags (<code>isPaid</code>, <code>isShipped</code>, <code>isCancelled</code>), eight combinations exist — including nonsense like <em>paid + shipped + cancelled</em>! Explicit <strong>State transitions</strong> eliminate impossible combinations completely, while <strong>Command</strong> objects turn user actions into durable, reversible history.</p>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>State (legal lifecycle transitions)</h3>
+            <svg viewBox="0 0 320 82" aria-label="Order state machine">
+              <rect x="8" y="24" width="66" height="32" rx="14" fill="#e6eff1" stroke="#245d6d" stroke-width="1.4"/><text x="41" y="43" text-anchor="middle" font-size="7.2" font-weight="800" fill="#1c2128">CREATED</text>
+              <line x1="74" y1="40" x2="94" y2="40" stroke="#2b6848" stroke-width="1.6"/>
+              <rect x="94" y="24" width="56" height="32" rx="14" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.4"/><text x="122" y="43" text-anchor="middle" font-size="7.4" font-weight="800" fill="#22593a">PAID</text>
+              <line x1="150" y1="40" x2="170" y2="40" stroke="#a87122" stroke-width="1.6"/>
+              <rect x="170" y="24" width="66" height="32" rx="14" fill="#f7eedc" stroke="#a87122" stroke-width="1.4"/><text x="203" y="43" text-anchor="middle" font-size="7.2" font-weight="800" fill="#7a4f12">SHIPPED</text>
+              <line x1="236" y1="40" x2="254" y2="40" stroke="#9c3838" stroke-width="1.4" stroke-dasharray="3 2"/>
+              <text x="284" y="38" text-anchor="middle" font-size="7" font-weight="800" fill="#9c3838">cancel()</text>
+              <text x="284" y="50" text-anchor="middle" font-size="6.8" fill="#9c3838">BLOCKED ✕</text>
+            </svg>
+            <p>Each state strictly defines its allowed next moves — zero scattered boolean flags!</p>
+          </div>
+          <div class="cmp-card"><h3>Command (turn action into data!)</h3>
+            <svg viewBox="0 0 320 82" aria-label="Command queue with undo">
+              <rect x="12" y="22" width="84" height="38" rx="6" fill="#eaebf3" stroke="#464878" stroke-width="1.5"/><text x="54" y="39" text-anchor="middle" font-size="7.6" font-weight="800" fill="#1c2128">InsertTextCmd</text><text x="54" y="52" text-anchor="middle" font-size="6.6" fill="#464878">execute() / undo()</text>
+              <line x1="96" y1="41" x2="124" y2="41" stroke="#464878" stroke-width="1.6"/>
+              <rect x="124" y="18" width="110" height="46" rx="7" fill="#faf9f5" stroke="#464878" stroke-width="1.4"/>
+              <text x="179" y="36" text-anchor="middle" font-size="7.4" font-weight="800" fill="#1c2128">History Stack</text>
+              <text x="179" y="50" text-anchor="middle" font-size="6.8" fill="#626872">[Cmd1, Cmd2, Cmd3]</text>
+              <line x1="234" y1="41" x2="258" y2="41" stroke="#a87122" stroke-width="1.6" stroke-dasharray="3 2"/>
+              <text x="285" y="44" text-anchor="middle" font-size="8" font-weight="800" fill="#a87122">Ctrl+Z</text>
+            </svg>
+            <p>Push onto Undo/Redo stacks, serialize into job queues, or replay for audit compliance!</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Before vs. After Java"><span class="sec-num">3</span>Real Java 21 walkthrough (Before vs. After)</h2>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Before — Tangled boolean flags!</span><span>Order.java</span></div>
+            <pre>boolean paid, shipped, cancelled; // 2^3 = 8 combos!
+void cancel() {
+  // Easy to forget `if (!shipped)` in 1 endpoint!
+  cancelled = true; // Now paid+shipped+cancelled = TRUE!
+}</pre>
+            <div class="code-box-note">Impossible combinations silently sneak in and trigger double-refunds!</div>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ After — Explicit transition table + Command</span><span>OrderState.java</span></div>
+            <pre>public enum OrderStatus { CREATED, PAID, SHIPPED, CANCELLED }
+
+public boolean canMove(OrderStatus from, OrderStatus to) {
+  return switch (from) {
+    case CREATED -&gt; to == PAID || to == CANCELLED;
+    case PAID    -&gt; to == SHIPPED || to == CANCELLED;
+    case SHIPPED, CANCELLED -&gt; false; // terminal!
+  };
+}
+public interface Command { void execute(); void undo(); }</pre>
+            <div class="code-box-note">One single enum replaces 3 booleans; impossible combinations literally cannot exist!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch Order State & Undo"><span class="sec-num">4</span>Watch illegal transition blocked &amp; Command undone</h2>
+        <div id="scPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 State &amp; Command traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · CONCURRENT TRANSITION RACE</span><h4>Two clicks BOTH pay or BOTH cancel!</h4></div>
+            <p>A Java check passes <code>if (status == CREATED)</code> on two servers simultaneously — charging the card or refunding twice!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>In-memory checks alone aren't atomic across pods. Enforce the transition in SQL too: <code>UPDATE orders SET status='CANCELLED' WHERE id=? AND status IN ('CREATED','PAID')</code> and verify <code>rowsUpdated == 1</code>!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · LOSSY UNDO</span><h4>Command <code>undo()</code> forgets the deleted text!</h4></div>
+            <p><code>DeleteCmd</code> deletes characters 10–20 without saving the removed substring — pressing <code>Ctrl+Z</code> cannot restore it.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Save the minimal snapshot needed to reverse the change inside the Command object during <code>execute()</code>.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · UNBOUNDED HISTORY STACK</span><h4>Undo stack eats 100% of RAM</h4></div>
+            <p>Every keystroke pushes a full-document copy onto an unbounded <code>Deque&lt;Command&gt;</code>, crashing the app after an hour.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Cap history depth (e.g., last 100 commands) and store small <em>diffs</em> rather than giant full copies!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Replace multiple lifecycle booleans (<code>isPaid</code>, <code>isShipped</code>) with one <code>enum</code> + transition table.</li>
+            <li>Back domain transitions with atomic SQL <code>WHERE status = expected</code> guards.</li>
+            <li>Use <strong>Command</strong> when actions need Undo/Redo, queueing, audit logs, or retries.</li>
+            <li>Cap Command history stacks and store compact diffs instead of full giant snapshots.</li>
+            <li>Clearly mark terminal states (<code>DELIVERED</code>, <code>EXITED</code>, <code>CANCELLED</code>).</li>
+            <li>Keep invalid transition errors explicit (<code>409 Conflict</code>) instead of silently ignoring them!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't store 4 independent booleans representing mutually exclusive states (<code>2^4</code> nonsense combos!).</li>
+            <li>Don't confuse State (object lifecycle drives rules) with Strategy (caller picks algorithm).</li>
+            <li>Don't skip storing the removed data needed inside reversible Command objects.</li>
+            <li>Don't ignore concurrency when two HTTP requests trigger transitions on the same order.</li>
+            <li>Don't build 12 heavy State subclasses when a 10-line Java <code>enum</code> + <code>switch</code> expression is clearer!</li>
+            <li>Don't leave undo history stacks unbounded in memory.</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>One <strong>State</strong> enum + explicit transition table wipes out impossible boolean-flag combinations.</li>
+          <li><strong>Command</strong> turns actions into objects for Undo/Redo, audit trails, and job queues.</li>
+          <li>Guard real production state changes atomically in the database (<code>WHERE status = expected</code>).</li>
+          <li>Cap undo stacks and save tiny reverse diffs instead of huge full-document copies.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A Vending Machine has states <code>IDLE</code>, <code>HAS_COIN</code>, <code>DISPENSING</code>, and <code>OUT_OF_STOCK</code>. Write the legal transitions table — and explain what happens if a user presses <em>Refund</em> while in <code>DISPENSING</code> vs. <code>HAS_COIN</code>!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><code>IDLE + insertCoin → HAS_COIN</code> · <code>HAS_COIN + refund → IDLE</code> · <code>HAS_COIN + select → DISPENSING</code> · <code>DISPENSING + done → IDLE/OUT_OF_STOCK</code>. Pressing <strong>Refund in <code>HAS_COIN</code></strong> safely returns the coin and goes to <code>IDLE</code>; pressing <strong>Refund in <code>DISPENSING</code></strong> is rejected so a user cannot get BOTH the snack and the coin back!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://refactoring.guru/design-patterns/state/java" target="_blank" rel="noopener noreferrer"><strong>Refactoring.Guru — State (Java)</strong><span>Lifecycle state machines with clean class transitions.</span></a>
+          <a class="ref-card" href="https://refactoring.guru/design-patterns/command/java" target="_blank" rel="noopener noreferrer"><strong>Refactoring.Guru — Command (Java)</strong><span>Undo stacks, action queues &amp; invoker decoupling.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="2-8-strategy-observer.html">← 2.8 Strategy &amp; Observer</a><a class="btn-solid" href="2-10-chain-of-responsibility.html">2.10 Chain of Responsibility →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createSeqPlayer('scPlayer', {
+        lanes: [
+          { icon: '🧑', name: 'User', sub: 'Clicks button' },
+          { icon: '📦', name: 'Order / Doc', sub: 'State machine' },
+          { icon: '📚', name: 'History', sub: 'Undo stack' },
+        ],
+        chapters: [
+          { label: 'State blocks invalid cancel', steps: [
+            { from: 0, to: 1, pill: 'pay()', states: [['Paying', 'info'], ['CREATED → PAID ✓', 'ok'], ['Idle', 'neutral']], title: 'Legal transition succeeds', body: '`CREATED → PAID` matches the transition table.', why: 'Single authoritative state guard stops double-pay bugs.', wireTitle: 'State log', wire: 'CREATED -> PAID (allowed ✓)' },
+            { from: 0, to: 1, pill: 'ship()', states: [['Tracking', 'info'], ['PAID → SHIPPED ✓', 'ok'], ['Idle', 'neutral']], title: 'Order leaves warehouse', body: 'Status advances cleanly to `SHIPPED`.', why: 'Once shipped, cancellation is forbidden.', wireTitle: 'State log', wire: 'PAID -> SHIPPED (allowed ✓)' },
+            { from: 0, to: 1, pill: 'cancel() — REJECTED!', tone: 'bad', states: [['409 Conflict ✕', 'bad'], ['Still SHIPPED!', 'ok'], ['Idle', 'neutral']], title: 'Illegal cancel blocked cleanly!', body: 'Attempting `SHIPPED → CANCELLED` throws immediately — zero accidental refunds!', why: 'Prevents classic e-commerce money/stock corruption.', wireTitle: 'Guard error', wire: '409 Conflict: Cannot cancel order in SHIPPED state' },
+          ]},
+          { label: 'Command Undo (Ctrl+Z)', steps: [
+            { from: 0, to: 1, pill: 'Insert("Hello")', tone: 'ok', states: [['Typing', 'info'], ['Doc: "Hello"', 'ok'], ['Push cmd', 'info']], title: 'Action wrapped as object', body: '`execute()` edits doc and pushes Command onto bounded History.', why: 'Requests become storable, replayable objects!', wireTitle: 'Stack', wire: 'stack = [ InsertText("Hello") ]' },
+            { from: 0, to: 2, pill: 'Ctrl+Z (undo!)', dashed: true, tone: 'warn', states: [['Undone ✓', 'ok'], ['Doc: "" ✓', 'ok'], ['Pop & undo()', 'warn']], title: 'Exact reverse executed cleanly', body: 'History pops the top Command and runs `undo()`.', why: 'Powers text editors, CAD tools, and Saga compensations (Phase 5)!', wireTitle: 'Stack', wire: 'pop -> InsertText.undo() -> Doc: ""' },
+          ]},
+        ]
+      });
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why replace `boolean paid, shipped, cancelled;` with one `OrderStatus` enum + transition table?', o: ['Booleans are deprecated in Java 21', 'Three booleans allow 8 combinations including impossible ones like `paid + shipped + cancelled`; an enum allows only legal states!', 'Enums use zero CPU', 'SQL rejects booleans'], a: 1, ok: 'Exact! Make illegal states unrepresentable.', no: 'Independent booleans multiply nonsense states exponentially.' },
+        { q: 'Which everyday feature is the textbook example of the Command pattern?', o: ['DNS caching', 'Undo / Redo (`Ctrl+Z`) history stack in a text editor', 'TLS encryption', 'Database foreign keys'], a: 1, ok: 'Spot on! Wrapping edits as Command objects makes undo/redo & queuing simple.', no: 'Command turns actions into objects you can store, queue, or reverse.' },
+        { q: 'How does State differ from Strategy?', o: ['State uses more memory', 'In Strategy the caller chooses an algorithm; in State the object\'s own lifecycle drives behavior and legal next transitions', 'Strategy only works with integers', 'They are opposite names for Singleton'], a: 1, ok: 'Yes! Different intent even when diagrams look similar.', no: 'Strategy = caller picks 1 algorithm; State = internal lifecycle governs rules.' },
+        { q: 'Even with a Java state check, how do you stop TWO concurrent HTTP requests from both cancelling the same order?', o: ['Add a bigger server', 'Enforce the transition atomically in SQL (`UPDATE ... WHERE id=? AND status=\'CREATED\'`) and check `rowsUpdated == 1`!', 'Print a log warning', 'Use `double` for status'], a: 1, ok: 'Spot on! DB conditional updates prevent cross-server races.', no: 'In-memory checks alone cannot prevent concurrent requests across pods.' },
+        { q: 'Why must a `DeleteTextCommand` capture the deleted substring inside `execute()`?', o: ['To compress logs', 'Without saving what was removed, `undo()` has no way to restore it!', 'Java requires 2 fields per class', 'To skip garbage collection'], a: 1, ok: 'Exact! Reversible commands store the minimal info needed to invert themselves.', no: 'You can\'t undo a deletion if you threw away what was deleted.' },
+        { q: 'When is a simple Java `enum` + `switch` transition table better than 12 separate State classes?', o: ['Never — always create 12 classes', 'When state rules are tiny and clean — less boilerplate while still blocking illegal jumps!', 'Only for databases', 'When using Python'], a: 1, ok: 'Yes! Match complexity to the actual problem size.', no: 'Reserve full State classes for when each state carries heavy distinct behavior.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

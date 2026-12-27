@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 6.2: Locks, Deadlocks, BlockingQueue &amp; Thread Coordination | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="62">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>6.2 Locks, deadlocks &amp; queues</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 6: LLD &amp; Concurrency</a><span>/</span><span>Lesson 6.2</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 6.2 · Phase 6 LLD Mastery &amp; Concurrency in Java</div>
+          <h1>Locks, deadlocks, BlockingQueue &amp; coordination</h1>
+          <p class="hero-lead">Two transfers fire simultaneously: Priya → Rohan locks Account A then waits for Account B, while Rohan → Priya locks Account B then waits for Account A. Both threads freeze <strong>forever</strong> — zero CPU, zero exception, silent hang! Learn how to break <strong>deadlocks</strong> mathematically and replace fragile raw <code>wait()/notify()</code> with battle-tested Java tools: <strong><code>ReentrantLock</code>, <code>BlockingQueue</code>, <code>CountDownLatch</code>, and <code>Semaphore</code></strong>.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 25 minutes</span>
+            <span class="meta-pill">Builds on 6.1 JMM</span>
+            <span class="meta-pill">Java 21 java.util.concurrent</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Spot all <strong>4 Coffman deadlock conditions</strong> and break cycles effortlessly with <strong>canonical lock ordering</strong>!</li>
+            <li>Choose <strong><code>ReentrantLock</code> (<code>tryLock</code> timeout!)</strong> over <code>synchronized</code> when deadlocks or fairness matter.</li>
+            <li>Build clean producer-consumer pipelines with a bounded <strong><code>ArrayBlockingQueue</code></strong>!</li>
+            <li>Coordinate threads cleanly with <strong><code>CountDownLatch</code></strong> and <strong><code>Semaphore</code></strong> instead of error-prone <code>wait()/notify()</code>.</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Deadlock</strong><p>Two or more threads waiting circularly for locks held by each other — nobody can ever move again.</p><div class="v-ex">T1 holds A waits B; T2 holds B waits A!</div></div>
+          <div class="vocab-card"><strong>Livelock &amp; Starvation</strong><p><em>Livelock:</em> threads keep politely backing off in sync without progress. <em>Starvation:</em> one low-priority thread never gets the lock.</p><div class="v-ex">Fair locks or jittered retry backoff solve both!</div></div>
+          <div class="vocab-card"><strong><code>ReentrantLock</code></strong><p>Explicit Java lock offering timed <code>tryLock(timeout)</code>, interruptibility, and optional fairness — <em>always unlock in <code>finally</code>!</em></p><div class="v-ex">Forgetting <code>unlock()</code> leaks the lock forever!</div></div>
+          <div class="vocab-card"><strong><code>ArrayBlockingQueue</code></strong><p>Bounded thread-safe queue where producers automatically pause when full and consumers pause when empty!</p><div class="v-ex">Gives instant in-memory backpressure!</div></div>
+          <div class="vocab-card"><strong><code>CountDownLatch</code></strong><p>One-shot gate: main thread waits at <code>await()</code> until N worker threads each call <code>countDown()</code>.</p><div class="v-ex">Wait for 3 services or start 20 race-test threads together!</div></div>
+          <div class="vocab-card"><strong><code>Semaphore</code></strong><p>Permit pool limiting how many threads access a scarce resource concurrently (e.g., max 5 DB exports!).</p><div class="v-ex">Acquire before work, release inside <code>finally</code>!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Deadlock vs. sorted lock ordering"><span class="sec-num">2</span>Opposite lock order is a guaranteed deadlock waiting to happen</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>✕ Deadlock cycle (AB vs. BA)</h3>
+            <svg viewBox="0 0 320 96" aria-label="AB vs BA circular deadlock cycle">
+              <rect x="20" y="14" width="90" height="28" rx="6" fill="#f6e5e5" stroke="#9c3838" stroke-width="1.5"/><text x="65" y="31" text-anchor="middle" font-size="7.5" font-weight="800" fill="#8f2d2d">T1 holds A</text>
+              <rect x="210" y="14" width="90" height="28" rx="6" fill="#f6e5e5" stroke="#9c3838" stroke-width="1.5"/><text x="255" y="31" text-anchor="middle" font-size="7.5" font-weight="800" fill="#8f2d2d">T2 holds B</text>
+              <line x1="110" y1="22" x2="206" y2="22" stroke="#9c3838" stroke-width="1.8" stroke-dasharray="4 2"/><text x="160" y="17" text-anchor="middle" font-size="6.4" font-weight="700" fill="#8f2d2d">waits for B →</text>
+              <line x1="210" y1="34" x2="114" y2="34" stroke="#9c3838" stroke-width="1.8" stroke-dasharray="4 2"/><text x="160" y="47" text-anchor="middle" font-size="6.4" font-weight="700" fill="#8f2d2d">← waits for A</text>
+              <rect x="52" y="60" width="216" height="24" rx="12" fill="#f6e5e5" stroke="#9c3838"/><text x="160" y="75" text-anchor="middle" font-size="7.2" font-weight="800" fill="#8f2d2d">All 4 Coffman conditions hold → FROZEN FOREVER!</text>
+            </svg>
+            <p><strong>4 Coffman conditions:</strong> (1) Mutual exclusion, (2) Hold &amp; wait, (3) No preemption, (4) <strong>Circular wait</strong> — break ANY one and deadlock becomes impossible!</p>
+          </div>
+          <div class="cmp-card"><h3>✓ Canonical lock ordering (always min → max!)</h3>
+            <svg viewBox="0 0 320 96" aria-label="Sorted lock ordering preventing deadlock">
+              <rect x="20" y="18" width="110" height="28" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="75" y="35" text-anchor="middle" font-size="7.4" font-weight="800" fill="#22593a">1. Always lock min(A,B)</text>
+              <line x1="130" y1="32" x2="178" y2="32" stroke="#2b6848" stroke-width="2"/>
+              <rect x="178" y="18" width="122" height="28" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="239" y="35" text-anchor="middle" font-size="7.4" font-weight="800" fill="#22593a">2. Then lock max(A,B)</text>
+              <rect x="52" y="60" width="216" height="24" rx="12" fill="#e6f0ea" stroke="#2b6848"/><text x="160" y="75" text-anchor="middle" font-size="7.2" font-weight="800" fill="#22593a">Circular wait broken → mathematically deadlock-free ✓</text>
+            </svg>
+            <p>Also works for <strong>multi-seat movie booking</strong> (Lesson 6.7) and PostgreSQL multi-row <code>UPDATE</code>s (Lesson 4.2)!</p>
+          </div>
+        </div>
+        <div class="code-cmp" style="margin-top:0.9rem;">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Deadlocks under simultaneous opposite transfers!</span><span>BadTransfer.java</span></div>
+            <pre>void transfer(Account from, Account to, long paise) {
+  synchronized (from) {      // T1: A, T2: B!
+    synchronized (to) {      // T1 waits B, T2 waits A!
+      from.debit(paise); to.credit(paise);
+    }
+  }
+}</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ Sorted ID lock order (zero deadlocks!)</span><span>SafeTransfer.java</span></div>
+            <pre>void transfer(Account from, Account to, long paise) {
+  Account first  = from.id() &lt; to.id() ? from : to;
+  Account second = from.id() &lt; to.id() ? to   : from;
+  synchronized (first) {
+    synchronized (second) {
+      from.debit(paise); to.credit(paise);
+    }
+  }
+}</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="explorer">
+        <h2 class="sec-h" data-toc="Coordination toolkit"><span class="sec-num">3</span>Stop writing raw <code>wait()/notify()</code> — pick the right JDK tool!</h2>
+        <div id="coordExplorer"></div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch deadlock vs. sorted order"><span class="sec-num">4</span>Watch AB/BA deadlock freeze — then watch sorted order succeed</h2>
+        <div id="dlPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 classic lock &amp; queue traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · MISSING finally UNLOCK</span><h4>Exception thrown inside <code>ReentrantLock.lock()</code> — app hangs permanently!</h4></div>
+            <p>Unlike <code>synchronized</code>, explicit <code>ReentrantLock</code> does NOT auto-release when exceptions exit the block!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always put <code>lock.unlock();</code> inside a <strong><code>finally</code> block</strong> immediately after acquiring the lock (never wrap <code>lock()</code> itself inside <code>try</code>!).</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · UNBOUNDED LinkedBlockingQueue</span><h4><code>new LinkedBlockingQueue&lt;&gt;()</code> silently ate 8 GB RAM and threw OOM!</h4></div>
+            <p>Default constructor uses <code>Integer.MAX_VALUE</code> capacity — slow consumers let producers fill heap until JVM crashes!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always specify a <strong>bounded capacity</strong> (e.g., <code>new ArrayBlockingQueue&lt;&gt;(1_000)</code>) so backpressure engages cleanly before heap explodes!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · MISSED SIGNAL IN wait()</span><h4>Worker used <code>if (!ready) wait();</code> instead of <code>while</code> — spurious wakeup corrupted state!</h4></div>
+            <p>OS threads can occasionally wake up without a matching notify, or another thread already stole the item!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>If you ever touch <code>wait()</code>/<code>await()</code>, always guard conditions inside a <strong><code>while</code> loop</strong> — better yet, use <code>BlockingQueue</code> directly!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Acquire multiple locks in one <strong>global sorted order</strong> (e.g., ascending ID) to make deadlocks impossible.</li>
+            <li>Always call <code>lock.unlock()</code> and <code>semaphore.release()</code> inside <strong><code>finally</code></strong>.</li>
+            <li>Use <strong>bounded <code>ArrayBlockingQueue</code></strong> for producer-consumer handoffs so memory stays capped!</li>
+            <li>Prefer <code>CountDownLatch</code>, <code>Semaphore</code> &amp; <code>BlockingQueue</code> over raw <code>wait()/notify()</code>.</li>
+            <li>Keep critical sections <strong>tiny</strong> — zero HTTP/SQL/file I/O while holding a lock!</li>
+            <li>Use <code>tryLock(timeout)</code> when calling external/complex locking paths where order can't be fixed easily.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't lock two mutable objects in caller-supplied argument order (<code>from</code>, then <code>to</code>).</li>
+            <li>Don't forget <code>if (from.id() == to.id()) return;</code> or guard equal-ID edge cases (fine for reentrant locks, subtle for custom lock pools!).</li>
+            <li>Don't use unbounded <code>LinkedBlockingQueue<>()</code> on high-throughput ingestion APIs.</li>
+            <li>Don't call <code>notify()</code> when multiple waiters have different conditions (use <code>Condition</code> or <code>BlockingQueue</code>).</li>
+            <li>Don't use <code>synchronized</code> on boxed <code>Integer</code> or interned <code>String</code> literals (unrelated code can share the exact same lock object!).</li>
+            <li>Don't forget to preserve interrupt status (<code>Thread.currentThread().interrupt()</code>) when catching <code>InterruptedException</code>!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>Break the <strong>circular wait</strong> Coffman condition by always acquiring multiple locks in <strong>sorted ID order</strong>.</li>
+          <li>Always pair <code>ReentrantLock.lock()</code> / <code>Semaphore.acquire()</code> with release inside <strong><code>finally</code></strong>!</li>
+          <li>A <strong>bounded <code>ArrayBlockingQueue</code></strong> solves producer-consumer backpressure in 1 line of standard Java.</li>
+          <li><code>CountDownLatch</code> (wait for N) and <code>Semaphore</code> (cap concurrency to K) beat hand-rolled <code>wait()/notify()</code> every time.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A screenshot service lets 200 concurrent API requests arrive, yet Chromium headless browsers take 500 MB RAM each — you can safely run at most <strong>4 screenshots in parallel</strong>. Which Java concurrency class caps concurrency cleanly at 4, and what if the 5th caller shouldn't wait longer than 2 seconds?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Use a <strong><code>Semaphore(4)</code></strong> with timed acquire: <code>if (!sem.tryAcquire(2, TimeUnit.SECONDS)) return http503();</code>, run Chromium inside <code>try { ... } finally { sem.release(); }</code> — protecting RAM cleanly while shedding excess traffic after 2s!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 — ReentrantLock</strong><span>Timed tryLock, fairness &amp; explicit locking rules.</span></a>
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 — ArrayBlockingQueue</strong><span>Bounded thread-safe producer-consumer queue.</span></a>
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Semaphore.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 — Semaphore</strong><span>Permit-based concurrency throttling &amp; bulkheads.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="6-1-jmm-visibility-atomicity.html">← 6.1 Thread lifecycle &amp; JMM</a><a class="btn-solid" href="6-3-pools-completablefuture-vthreads.html">6.3 Pools, CompletableFuture &amp; Loom →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createExplorer('coordExplorer', [
+        { label: 'BlockingQueue', title: 'ArrayBlockingQueue (producer-consumer)', def: 'Fixed-capacity FIFO thread-safe queue with blocking `put()`/`take()` and timed `offer()`/`poll()`.', plain: 'Replaces dozens of fragile `synchronized + wait() + notifyAll()` lines with 1 safe class!', everyday: ['Cafeteria tray rail holding max 10 trays — cooks wait when full; diners wait when empty!'], technical: ['`ArrayBlockingQueue<Job>(1000)` keeps heap usage strictly bounded under bursts!'], breaks: ['Using unbounded `LinkedBlockingQueue<>()` lets fast producers trigger `OutOfMemoryError`!'], fix: ['Always pass a bounded size and decide what happens when full (`offer` timeout → `429`/`503`).'] },
+        { label: 'CountDownLatch', title: 'CountDownLatch (one-shot finish line)', def: 'Initialized with count `N`; `await()` blocks until `countDown()` runs `N` times.', plain: 'Perfect for waiting on N parallel startup checks — OR firing 20 test threads at the exact same instant!', everyday: ['Coach holding the starting gate until all 4 relay runners are ready on their marks.'], technical: ['Start-gate latch in unit tests proves your LRU cache & Booking engine actually survive real contention!'], breaks: ['Forgetting `countDown()` inside `finally` leaves `await()` hanging forever!'], fix: ['Always call `latch.countDown()` in `finally` — and note latches cannot reset (use `CyclicBarrier` to reset!).'] },
+        { label: 'Semaphore', title: 'Semaphore (bounded permit gate)', def: 'Holds `K` permits limiting how many threads enter a resource simultaneously (an in-process Bulkhead!).', plain: 'Stops 100 heavy requests from simultaneously crushing a fragile PDF renderer or DB pool.', everyday: ['Parking lot with 4 spaces — 5th car waits (or leaves!) until one car exits!'], technical: ['`sem.tryAcquire(500, MILLISECONDS)` protects memory and sheds overload cleanly!'], breaks: ['Calling `sem.release()` twice without acquiring silently *creates extra fake permits*!'], fix: ['Only call `release()` inside `finally` when `acquire()`/`tryAcquire()` actually returned `true`!'] },
+      ], (items, active) => {
+        const cols = ['#245d6d', '#2b6848', '#a87122'];
+        const subs = ['put() / take()', 'await() / N→0', 'K permits max'];
+        return `<svg viewBox="0 0 320 106" aria-label="Java coordination toolkit">
+          ${items.map((it, i) => {
+            const x = 12 + i * 102, sel = i === active;
+            return `<g data-exp="${i}" style="cursor:pointer">
+              <rect x="${x}" y="16" width="94" height="72" rx="9" fill="${sel ? '#ffffff' : '#faf9f5'}" stroke="${sel ? cols[i] : '#d8d2c6'}" stroke-width="${sel ? 2.4 : 1.2}"/>
+              <text x="${x + 47}" y="44" text-anchor="middle" font-size="8.0" font-weight="800" fill="${sel ? cols[i] : '#4a525d'}">${it.label}</text>
+              <text x="${x + 47}" y="62" text-anchor="middle" font-size="6.8" fill="#626872">${subs[i]}</text>
+              <rect x="${x + 16}" y="72" width="62" height="9" rx="4.5" fill="${sel ? cols[i] : '#e4e0d7'}"/>
+            </g>`;
+          }).join('')}
+        </svg>`;
+      });
+
+      SDEngine.createSeqPlayer('dlPlayer', {
+        lanes: [
+          { icon: '🧵', name: 'Thread 1', sub: 'Priya → Rohan' },
+          { icon: '🔐', name: 'Lock A', sub: 'id = 10' },
+          { icon: '🔐', name: 'Lock B', sub: 'id = 20' },
+          { icon: '🧵', name: 'Thread 2', sub: 'Rohan → Priya' },
+        ],
+        chapters: [
+          { label: 'AB vs BA → DEADLOCK ✕', steps: [
+            { from: 0, to: 1, pill: 'lock(A) ✓', tone: 'info', states: [['Holds A', 'info'], ['Owner: T1', 'info'], ['Free', 'neutral'], ['Idle', 'neutral']], title: 'Step 1: T1 locks Account A (10)', body: 'T1 intends to lock A, then B.', why: 'Safe so far — only 1 lock held.', wireTitle: 'State', wire: 'T1 locks A' },
+            { from: 3, to: 2, pill: 'lock(B) ✓', tone: 'warn', states: [['Holds A', 'info'], ['Owner: T1', 'info'], ['Owner: T2', 'warn'], ['Holds B', 'warn']], title: 'Step 2: T2 locks Account B (20)!', body: 'T2 uses caller order: B first, then A!', why: 'Circular wait is now 1 step away!', wireTitle: 'State', wire: 'T1 holds A · T2 holds B' },
+            { from: 0, to: 2, pill: 'lock(B) → BLOCKED!', tone: 'bad', dropAt: 0.72, states: [['BLOCKED forever ✕', 'bad'], ['Owner: T1', 'bad'], ['Owner: T2', 'bad'], ['BLOCKED forever ✕', 'bad']], title: 'Step 3: Both wait for each other FOREVER!', body: 'T1 waits for B (held by T2); T2 waits for A (held by T1). Deadlock!', why: 'Zero exception thrown — only restarting the JVM recovers it!', wireTitle: 'jstack', wire: 'Found 1 Java-level deadlock: T1 <-> T2' },
+          ]},
+          { label: 'Sorted order (10 → 20) ✓', steps: [
+            { from: 0, to: 1, pill: 'lock(min=10) ✓', tone: 'ok', states: [['Holds 10', 'ok'], ['Owner: T1', 'ok'], ['Free', 'neutral'], ['Wants min=10', 'info']], title: 'Step 1: BOTH threads request min(10, 20) FIRST!', body: 'T1 wins lock 10; T2 politely waits outside lock 10 (holding ZERO locks!).', why: 'No circular wait can ever form!', wireTitle: 'Sorted order', wire: 'T1: [10, 20] · T2: [10, 20]' },
+            { from: 0, to: 2, pill: 'lock(20) → transfer → unlock!', tone: 'ok', states: [['Done ✓', 'ok'], ['Free!', 'ok'], ['Free!', 'ok'], ['Now acquires 10 ✓', 'ok']], title: 'Step 2: T1 finishes & frees both locks cleanly', body: 'Now T2 acquires 10 then 20 with zero contention or hang!', why: 'Mathematically impossible to deadlock regardless of thread timing!', wireTitle: 'Result', wire: 'T1 complete · T2 complete · 0 deadlocks!' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Which Coffman deadlock condition does sorting locks by ascending ID (`min(a,b)` then `max(a,b)`) break?', o: ['Mutual exclusion', 'No preemption', 'Circular wait!', 'Atomicity'], a: 2, ok: 'Exact! Without a cycle in the lock-acquisition graph, deadlock cannot happen.', no: 'Global lock ordering makes it impossible for T1 and T2 to wait in a loop.' },
+        { q: 'What bug happens if an exception is thrown between `lock.lock()` and `lock.unlock()` without a `finally` block?', o: ['JVM auto-releases the lock', 'The `ReentrantLock` stays locked FOREVER, freezing every subsequent thread!', 'Java throws a compile error', 'Nothing happens'], a: 1, ok: 'Spot on! Always pair `lock()` with `unlock()` inside `finally`.', no: 'Only `synchronized` auto-releases on exception — explicit locks do not!' },
+        { q: 'Why is `new LinkedBlockingQueue<>()` dangerous on high-throughput producer APIs?', o: ['It isn\'t thread-safe', 'Its default capacity is `Integer.MAX_VALUE`, allowing slow consumers to trigger `OutOfMemoryError`!', 'It rejects null values', 'It uses UDP'], a: 1, ok: 'Yes! Prefer a bounded `ArrayBlockingQueue<>(capacity)` for backpressure.', no: 'Always bound in-memory queues to protect JVM heap!' },
+        { q: 'You want to limit concurrent access to a heavy PDF renderer to at most 4 threads. Which Java class fits best?', o: ['`AtomicBoolean`', '`Semaphore(4)` (acquire/release in `finally`)!', '`CountDownLatch(4)`', '`volatile int`'], a: 1, ok: 'Exact! A `Semaphore` enforces a bounded permit count cleanly.', no: '`CountDownLatch` is a one-shot gate, while `Semaphore` controls ongoing concurrency!' },
+        { q: 'Why should you NEVER synchronize on a plain string literal like `synchronized ("lock")`?', o: ['Java forbids string locks', 'String interning lets completely unrelated classes accidentally share the exact same monitor object!', 'Strings are mutable', 'It skips visibility'], a: 1, ok: 'Spot on! Always use a dedicated `private final Object lock = new Object();`.', no: 'Shared interned objects cause mysterious cross-component contention & deadlocks.' },
+        { q: 'How does `CountDownLatch(5)` behave after its count reaches 0?', o: ['It automatically resets back to 5', 'It throws an error', 'It deletes the threads', 'It stays permanently open (one-shot gate)!'], a: 3, ok: 'Yes! Use `CyclicBarrier` or `Phaser` if you need a reusable gate.', no: '`CountDownLatch` cannot be reset once it hits zero.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

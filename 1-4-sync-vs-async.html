@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 1.4: Synchronous vs. Asynchronous Work | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="14">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>1.4 Sync vs. async work</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 1</a><span>/</span><span>Lesson 1.4</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 1.4 · Phase 1 Single Server</div>
+          <h1>Synchronous vs. asynchronous work</h1>
+          <p class="hero-lead">When someone clicks <strong>Sign up</strong>, they need an instant confirmation — they do <em>not</em> need to stare at a spinner waiting 4 seconds for an email vendor to send "Welcome!" Deciding what stays <strong>sync</strong> vs. moves <strong>async</strong> is one of the fastest speed &amp; uptime wins in software.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">Builds on 1.3</span>
+            <span class="meta-pill">Java 21 CompletableFuture</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Classify any step cleanly as <strong>sync</strong> (user needs truth now) vs. <strong>async</strong> (slow side effect).</li>
+            <li>Explain why decoupling email/PDF/webhooks protects checkout from third-party outages.</li>
+            <li>Design safe async jobs with durable storage, retries &amp; dead-letter visibility (no lost jobs!).</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Synchronous</strong><p>Caller pauses and waits right there until the operation finishes before moving on.</p><div class="v-ex">Verifying a password, charging a card, checking seat availability.</div></div>
+          <div class="vocab-card"><strong>Asynchronous</strong><p>Caller drops a job into a queue, returns immediately (<code>201</code>/<code>202</code>), and a worker finishes it in the background.</p><div class="v-ex">Welcome emails, PDF invoices, video resizing, analytics.</div></div>
+          <div class="vocab-card"><strong><code>202 Accepted</code></strong><p>Honest HTTP status saying "got your request and queued it — not finished yet!"</p><div class="v-ex">Return a <code>jobId</code> so the client can poll or get emailed.</div></div>
+          <div class="vocab-card"><strong>Dead-letter queue (DLQ)</strong><p>A holding pen for async jobs that keep failing after max retries so engineers can inspect &amp; replay them!</p><div class="v-ex">Prevents silent lost receipts (deep dive in Phase 5!).</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="analogy">
+        <h2 class="sec-h" data-toc="Wait vs. buzzer"><span class="sec-num">2</span>Fast-food counter vs. pizza buzzer</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>Synchronous (wait until done)</h3>
+            <svg viewBox="0 0 320 88" aria-label="Synchronous blocking flow">
+              <rect x="12" y="24" width="66" height="38" rx="7" fill="#e6eff1" stroke="#245d6d" stroke-width="1.5"/><text x="45" y="47" text-anchor="middle" font-size="9" font-weight="800" fill="#1c2128">User</text>
+              <rect x="124" y="24" width="72" height="38" rx="7" fill="#f6e7e7" stroke="#9c3838" stroke-width="1.5"/><text x="160" y="47" text-anchor="middle" font-size="8.8" font-weight="800" fill="#1c2128">API waits</text>
+              <rect x="242" y="24" width="66" height="38" rx="7" fill="#f6e7e7" stroke="#9c3838" stroke-width="1.5"/><text x="275" y="47" text-anchor="middle" font-size="8.8" font-weight="800" fill="#1c2128">Email</text>
+              <line x1="78" y1="43" x2="124" y2="43" stroke="#9c3838" stroke-width="2"/>
+              <line x1="196" y1="43" x2="242" y2="43" stroke="#9c3838" stroke-width="2"/>
+              <text x="160" y="78" text-anchor="middle" font-size="7.8" font-weight="700" fill="#9c3838">User waits 20 ms + 3,500 ms = 3.52 s!</text>
+            </svg>
+            <p>If the email vendor goes down, <strong>nobody can sign up!</strong></p>
+          </div>
+          <div class="cmp-card"><h3>Asynchronous (accept + background)</h3>
+            <svg viewBox="0 0 320 88" aria-label="Asynchronous decoupled flow">
+              <rect x="12" y="24" width="66" height="38" rx="7" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="45" y="47" text-anchor="middle" font-size="9" font-weight="800" fill="#1c2128">User</text>
+              <rect x="124" y="14" width="72" height="34" rx="7" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="160" y="34" text-anchor="middle" font-size="8.6" font-weight="800" fill="#1c2128">API 25 ms!</text>
+              <rect x="124" y="54" width="72" height="24" rx="6" fill="#f7eedc" stroke="#a87122" stroke-width="1.3"/><text x="160" y="69" text-anchor="middle" font-size="7.6" font-weight="800" fill="#7a4f12">Job Queue</text>
+              <rect x="242" y="50" width="66" height="30" rx="6" fill="#fff" stroke="#a87122" stroke-width="1.3"/><text x="275" y="68" text-anchor="middle" font-size="8" font-weight="700" fill="#1c2128">Worker</text>
+              <line x1="78" y1="34" x2="124" y2="31" stroke="#2b6848" stroke-width="2"/>
+              <line x1="160" y1="48" x2="160" y2="54" stroke="#a87122" stroke-width="1.6" stroke-dasharray="3 2"/>
+              <line x1="196" y1="66" x2="242" y2="66" stroke="#a87122" stroke-width="1.8" stroke-dasharray="4 3"/>
+            </svg>
+            <p>User gets <code>201 Created</code> in <strong>25 ms</strong>! Worker sends email and retries cleanly.</p>
+          </div>
+        </div>
+        <p>Think of Rohan clicking <strong>"Place Order"</strong>. Checking stock and charging his card <em>must</em> be synchronous — he cannot leave checkout guessing whether he actually bought the shoes. Sending the receipt email and updating analytics belong safely off the request path.</p>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch signup flow"><span class="sec-num">3</span>Watch signup with email vendor hanging!</h2>
+        <div id="saPlayer"></div>
+      </section>
+
+      <section class="sec" id="classify">
+        <h2 class="sec-h" data-toc="Sync or Async?"><span class="sec-num">4</span>Practice: keep it sync or move it async?</h2>
+        <div id="saClassifier"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 sneaky async traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · FIRE-AND-FORGET IN RAM</span><h4>Deploy restarts Java — 400 welcome emails vanish forever!</h4></div>
+            <p>Using bare <code>CompletableFuture.runAsync(() -&gt; sendEmail())</code> stores jobs only in volatile JVM RAM — lost immediately on restart!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Persist critical jobs durably in a <strong>PostgreSQL job table or message queue</strong> (Outbox pattern in Phase 5!) before replying <code>201</code>.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · SILENT DEAD WORKER</span><h4>Queue depth hits 50,000 while dashboards look green!</h4></div>
+            <p>The API replies <code>202 Accepted</code> happily in 10 ms — nobody notices the background worker crashed 3 hours ago!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Alert on <strong>queue depth, oldest-job age, and DLQ count</strong> so background outages wake someone fast!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · RETRY WITHOUT IDEMPOTENCY</span><h4>Customer gets 3 identical welcome emails (or charged 3×!)</h4></div>
+            <p>Worker succeeded yet timed out before marking the job done — retrying ran it again.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Design async jobs to be <strong>idempotent</strong> (safe to execute twice!) using a unique job/event ID!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Keep <strong>auth, balance checks &amp; DB commit</strong> synchronous so users see honest truth immediately!</li>
+            <li>Move slow/flaky side effects (emails, PDFs, thumbnails, webhooks) async.</li>
+            <li>Persist important async jobs durably (DB job table or queue) so restarts never drop them.</li>
+            <li>Monitor queue depth, oldest job age, and DLQ count!</li>
+            <li>Return <code>202 Accepted</code> honestly when kicking off a background task.</li>
+            <li>Make async workers <strong>idempotent</strong> so retries stay safe!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't send PDF invoices or call flaky email vendors inside checkout HTTP requests.</li>
+            <li>Don't use bare in-memory <code>CompletableFuture.runAsync</code> for critical jobs you can't lose!</li>
+            <li>Don't pretend a background job already finished when it's still queued (<code>202</code> vs <code>200</code>).</li>
+            <li>Don't forget exponential backoff + max retries (infinite retries melt vendors!).</li>
+            <li>Don't ignore background worker crashes just because main API latency looks fast!</li>
+            <li>Don't make users guess whether a credit card charge actually succeeded!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>Sync</strong> when the user needs the truth right now (login, seat lock, charge card).</li>
+          <li><strong>Async</strong> for slow/flaky side effects (emails, PDFs, video transcoding, analytics).</li>
+          <li>Always persist critical jobs durably, retry safely (idempotency!), and alert on queue lag!</li>
+          <li>Return <code>202 Accepted</code> honestly for queued tasks instead of faking instant completion.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Split these 4 food-delivery checkout actions into <strong>Sync</strong> vs. <strong>Async</strong> — and name 1 safeguard needed for the async side: (1) check restaurant is open, (2) charge customer card, (3) send SMS receipt, (4) update nightly analytics.</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><strong>Sync:</strong> (1) check open + (2) charge card (user must know right now!). <strong>Async:</strong> (3) SMS receipt + (4) analytics. <strong>Safeguard:</strong> save jobs durably in the same DB transaction (Outbox pattern!), retry with backoff, and alert on stuck DLQ items!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CompletableFuture.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 — CompletableFuture</strong><span>Composing non-blocking async stages in Java.</span></a>
+          <a class="ref-card" href="https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/" target="_blank" rel="noopener noreferrer"><strong>AWS Builders' Library</strong><span>Why async work needs durable retries, backoff &amp; visibility.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="1-3-processes-threads.html">← 1.3 Threads &amp; pools</a><a class="btn-solid" href="1-5-databases-101.html">1.5 Databases 101 &amp; SQL →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createSeqPlayer('saPlayer', {
+        lanes: [
+          { icon: '💻', name: 'Browser', sub: 'Sign up form' },
+          { icon: '☕', name: 'Java API', sub: 'App server' },
+          { icon: '📬', name: 'Email Vendor', sub: 'Hanging 10s!' },
+          { icon: '⚙', name: 'Worker', sub: 'Background job' },
+        ],
+        chapters: [
+          { label: 'Sync (Email stalls signup!)', steps: [
+            { from: 0, to: 1, pill: 'POST /signup', states: [['Spinning...', 'warn'], ['Saved user', 'info'], ['Hanging!', 'bad'], ['Idle', 'neutral']], title: 'User submits signup', body: 'Java inserts the new user in 20 ms.', why: 'The account already exists — yet the user is about to wait!', wireTitle: 'Step 1', wire: 'INSERT INTO users ... (20 ms ✓)' },
+            { from: 1, to: 2, pill: 'sendEmail() — HUNG 10s!', tone: 'bad', dropAt: 0.72, states: [['TIMEOUT ✕', 'bad'], ['Thread stuck!', 'bad'], ['DOWN 10s!', 'bad'], ['Idle', 'neutral']], title: 'Email outage breaks signup!', body: 'Signup returned `504` even though the user row was already saved!', why: 'Never let a non-critical vendor knock out your front door!', wireTitle: 'Bad coupling', wire: 'POST /signup -> 504 Gateway Timeout' },
+          ]},
+          { label: 'Async (Fast + durable!)', steps: [
+            { from: 0, to: 1, pill: 'POST /signup', states: [['Submitting', 'info'], ['User + Job TX', 'ok'], ['DOWN 10s!', 'bad'], ['Listening', 'ok']], title: 'Save user + durable WelcomeEmail job', body: 'Both commit in the same DB transaction in ~25 ms!', why: 'Email Vendor can be down all hour without breaking signup!', wireTitle: 'Atomic TX', wire: 'TX: INSERT users + INSERT job(WelcomeEmail)\nTotal: 25 ms ✓' },
+            { from: 1, to: 0, pill: '201 Created (25 ms!)', dashed: true, tone: 'ok', states: [['Welcome! ✓', 'ok'], ['Thread free ✓', 'ok'], ['DOWN', 'bad'], ['Picked up', 'info']], title: 'Instant reply to user!', body: 'Zero spinner, zero stuck worker thread.', why: 'Wait time dropped from 10,000 ms → 25 ms!', wireTitle: 'HTTP Response', wire: 'HTTP/2 201 Created (25 ms)' },
+            { from: 3, to: 2, pill: 'Retry email later ✓', tone: 'ok', states: [['Inside app ✓', 'ok'], ['Idle', 'neutral'], ['Recovered!', 'ok'], ['Succeeded ✓', 'ok']], title: 'Worker delivers email when vendor recovers', body: 'Exponential backoff succeeds automatically on try #2!', why: 'Phase 5 covers Outbox, DLQs & Kafka deeply.', wireTitle: 'Worker log', wire: 'try 1: fail -> backoff 30s\ntry 2: 200 OK ✓' },
+          ]},
+        ]
+      });
+      SDEngine.createClassifier('saClassifier', 'Keep Sync or Move Async?', ['Keep Sync', 'Move Async'], [
+        { title: 'Verifying a user\'s password on Login', desc: 'User must know immediately if they signed in.', ans: 'Keep Sync', why: 'Login cannot proceed without verifying credentials right now.' },
+        { title: 'Generating a 20-page monthly PDF invoice', desc: 'Takes 8 seconds of CPU + fonts.', ans: 'Move Async', why: 'Return `202 Accepted` and email or push a download link when ready.' },
+        { title: 'Sending a welcome email after signup', desc: 'SMTP vendor sometimes hangs 5–10 seconds.', ans: 'Move Async', why: 'Never let a flaky email server break account creation!' },
+        { title: 'Checking if the last concert seat is still free', desc: 'Must reserve atomically before charging.', ans: 'Keep Sync', why: 'Double-booking requires an immediate atomic DB check.' },
+        { title: 'Resizing an uploaded photo into 3 thumbnails', desc: 'CPU-heavy image work after upload.', ans: 'Move Async', why: 'Save original first; workers resize thumbnails smoothly off-path.' },
+      ]);
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Which action MUST stay synchronous?', o: ['Sending a newsletter', 'Verifying a user\'s password during Login', 'Generating a 50 MB CSV export', 'Resizing avatar thumbnails'], a: 1, ok: 'Exact! The user cannot log in until verification returns.', no: 'Keep sync only when callers literally need the answer right now.' },
+        { q: 'Why is bare `CompletableFuture.runAsync()` unsafe for critical receipt emails?', o: ['Java cancels it after 1 ms', 'Jobs live only in volatile RAM — a server restart or deploy silently drops them!', 'TCP drops async emails', 'It breaks TLS'], a: 1, ok: 'Spot on! Persist critical jobs in a DB table or durable queue.', no: 'In-memory fire-and-forget tasks vanish on crash or deploy!' },
+        { q: 'Which HTTP status honestly says "we queued your 10-second PDF export, check back soon"?', o: ['`200 OK`', '`202 Accepted`', '`404 Not Found`', '`301 Moved`'], a: 1, ok: 'Yes! `202 Accepted` accurately communicates queued async work.', no: 'Use `202 Accepted` for accepted-but-not-yet-complete jobs.' },
+        { q: 'Why should async workers always be idempotent (safe to run twice)?', o: ['Saves CPU cores', 'A worker may succeed and crash before marking the job done, causing a retry!', 'TLS requires it', 'Skips JSON parsing'], a: 1, ok: 'Exact! Deduplicate with a unique job/event ID.', no: 'At-least-once delivery means duplicates *will* happen on retries.' },
+        { q: 'What is a Dead-Letter Queue (DLQ) for?', o: ['Storing deleted users', 'Holding jobs that keep failing after max retries so humans can inspect & replay them instead of losing data!', 'Caching static images', 'Encrypting logs'], a: 1, ok: 'Spot on! Prevents poison-pill messages from blocking the whole queue.', no: 'DLQs keep repeatedly failing jobs visible and recoverable.' },
+        { q: 'Your API returns `202` in 10 ms all day, yet zero emails sent for 3 hours. What metric was missing?', o: ['DNS TTL', 'Queue depth / oldest-job-age alert!', 'Browser viewport width', 'Heap size'], a: 1, ok: 'Yes! Async systems fail quietly unless you monitor queue lag!', no: 'Always alert when queues back up or oldest message age climbs.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

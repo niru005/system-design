@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Phase 1 Mini Project: Single-Server Expense Tracker | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="1mp">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>Mini Project: Expense Tracker</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 1</a><span>/</span><span>Mini project</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Phase 1 Mini Project · Putting 1.1–1.7 Together</div>
+          <h1>Single-server Expense Tracker</h1>
+          <p class="hero-lead">Before touching microservices or Kafka, build a <strong>rock-solid single-server app</strong>! Combine Nginx (TLS + static), Java 21 (bounded pool + integer paise), PostgreSQL (ACID + constraints + index), structured JSON logs, health probes, and restore-tested daily backups.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 25 minutes</span>
+            <span class="meta-pill">Phase 1 Capstone</span>
+            <span class="meta-pill">Java 21 + PostgreSQL + Nginx</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>Architecture checklist</h3>
+          <ul class="goals-list">
+            <li>Nginx on <code>:443</code> hiding Java (<code>:8080</code>) &amp; Postgres (<code>:5432</code>).</li>
+            <li>Exact money stored as <code>BIGINT amount_paise</code> (never <code>double</code>!).</li>
+            <li>Bounded thread pool + HikariCP DB pool + JSON logs with <code>trace_id</code>.</li>
+            <li>Separate <code>/health/live</code> &amp; <code>/health/ready</code> + log rotation.</li>
+            <li>Daily off-server backups verified by a real restore drill!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="blueprint">
+        <h2 class="sec-h" data-toc="Architecture & schema"><span class="sec-num">1</span>Complete single-server architecture</h2>
+        <div class="cmp-card" style="margin-bottom:0.9rem;">
+          <h3>Production-ready single-box layout</h3>
+          <svg viewBox="0 0 640 112" aria-label="Single-server Expense Tracker architecture">
+            <rect x="14" y="34" width="106" height="44" rx="8" fill="#e6eff1" stroke="#245d6d" stroke-width="1.6"/><text x="67" y="53" text-anchor="middle" font-size="10" font-weight="800" fill="#1c2128">Browser</text><text x="67" y="67" text-anchor="middle" font-size="8" fill="#245d6d">HTTPS :443</text>
+            <line x1="120" y1="56" x2="176" y2="56" stroke="#245d6d" stroke-width="2"/>
+            <rect x="176" y="28" width="118" height="56" rx="8" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.6"/><text x="235" y="51" text-anchor="middle" font-size="10" font-weight="800" fill="#1c2128">Nginx :443</text><text x="235" y="66" text-anchor="middle" font-size="7.8" fill="#2b6848">TLS + static + limits</text>
+            <line x1="294" y1="56" x2="348" y2="56" stroke="#2b6848" stroke-width="2"/>
+            <rect x="348" y="28" width="122" height="56" rx="8" fill="#f7eedc" stroke="#a87122" stroke-width="1.6"/><text x="409" y="51" text-anchor="middle" font-size="10" font-weight="800" fill="#1c2128">Java 21 :8080</text><text x="409" y="66" text-anchor="middle" font-size="7.8" fill="#7a4f12">Pool + JSON logs</text>
+            <line x1="470" y1="56" x2="516" y2="56" stroke="#a87122" stroke-width="2"/>
+            <rect x="516" y="28" width="110" height="56" rx="8" fill="#eaebf3" stroke="#464878" stroke-width="1.6"/><text x="571" y="51" text-anchor="middle" font-size="10" font-weight="800" fill="#1c2128">Postgres :5432</text><text x="571" y="66" text-anchor="middle" font-size="7.8" fill="#464878">WAL + daily backup</text>
+            <text x="488" y="100" text-anchor="middle" font-size="8" font-weight="700" fill="#626872">Ports :8080 &amp; :5432 stay strictly private (localhost / VPC only!)</text>
+          </svg>
+        </div>
+        <div class="callout"><strong class="cl">Real-world engineering wisdom</strong>A clean single-server Expense Tracker like this easily serves <strong>50,000+ monthly active users</strong> for under $120/mo — with zero distributed bugs, instant debugging, and exact ACID money accuracy!</div>
+        <div class="code-cmp">
+          <div class="code-box good">
+            <div class="code-box-head"><span>PostgreSQL schema + pagination index</span><span>schema.sql</span></div>
+            <pre>CREATE TABLE expenses (
+  id           BIGSERIAL   PRIMARY KEY,
+  user_id      BIGINT      NOT NULL,
+  amount_paise BIGINT      NOT NULL CHECK (amount_paise &gt; 0),
+  category     TEXT        NOT NULL,
+  note         TEXT,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX idx_expenses_user_date
+  ON expenses (user_id, created_at DESC);</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>Java 21 DTO (fail-fast invariant!)</span><span>CreateExpenseReq.java</span></div>
+            <pre>public record CreateExpenseReq(
+  long amountPaise, String category, String note
+) {
+  public CreateExpenseReq {
+    if (amountPaise &lt;= 0)
+      throw new IllegalArgumentException("amount &gt; 0");
+    if (category == null || category.isBlank())
+      throw new IllegalArgumentException("category req");
+  }
+}</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="End-to-end flow"><span class="sec-num">2</span>Watch: add an expense &amp; verify daily backup</h2>
+        <div id="mp1Player"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">3</span>Failure lab: 3 single-server launch failures</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · TRUSTING USER_ID IN BODY</span><h4>User edits JSON to log fake expenses into another user's account!</h4></div>
+            <p>Endpoint reads <code>user_id</code> from the POST JSON payload instead of the verified JWT/session token.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always extract <code>user_id</code> strictly from the <strong>authenticated server session/JWT</strong> — never accept ownership IDs from the request body!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · SYNC 12-MONTH PDF EXPORT</span><h4>One user exporting a huge PDF stalls normal expense logging!</h4></div>
+            <p>Generating a 12-month PDF inside the HTTP thread hogs CPU &amp; DB connections for 10 seconds.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Move exports <strong>async</strong> (<code>202 Accepted</code> + background worker + email/download link) using the <code>(user_id, created_at DESC)</code> index!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · UNTESTED BACKUP</span><h4>SSD dies — backup restore fails because file was 0 bytes!</h4></div>
+            <p>Nobody ever ran a real restore drill against the nightly dump.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Run weekly automated <strong>restore tests</strong> into a temp DB and alert immediately on any failure!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Launch checklist"><span class="sec-num">4</span>Single-server launch checklist</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Ready to launch</h3><ul>
+            <li>Tested off-server backup restore drill passed!</li>
+            <li>Log rotation configured + disk alert at 75–80% full.</li>
+            <li><code>/health/live</code> &amp; <code>/health/ready</code> separated cleanly.</li>
+            <li>Exact integer paise + DB <code>CHECK (amount_paise &gt; 0)</code>.</li>
+            <li><code>user_id</code> extracted strictly from verified session/JWT.</li>
+            <li><code>(user_id, created_at DESC)</code> index powering paginated history!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Rookie traps</h3><ul>
+            <li>Storing money in <code>float</code> or <code>double</code>!</li>
+            <li>Exposing PostgreSQL port <code>5432</code> or Java <code>:8080</code> publicly.</li>
+            <li>Skipping pagination on <code>GET /v1/expenses</code>.</li>
+            <li>Leaving debug logs unrotated until disk hits 100%.</li>
+            <li>Running slow PDF exports synchronously on web threads!</li>
+            <li>Skipping backup restore drills ("assume it works").</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">5</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="done">
+        <h2 class="sec-h" data-toc="Phase 1 complete"><span class="sec-num">6</span>Phase 1 complete &amp; reading</h2>
+        <div class="takeaways"><h3>What you mastered in Phase 1</h3><ul>
+          <li>CPU/RAM/disk/network latency gaps, Nginx reverse proxies, and bounded Java thread pools.</li>
+          <li>Sync vs. async separation, ACID PostgreSQL safety, vertical scaling limits, JSON logs &amp; health checks.</li>
+          <li>Next up: <strong>Phase 2 — Low-Level Design (LLD) Foundations in Java</strong>!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Your Expense Tracker now has 10,000 users and adds <strong>"Export last 12 months as PDF"</strong>. Name 2 Phase-1 choices stopping exports from slowing everyday expense logging!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>1) Run PDF export <strong>async</strong> (dedicated bounded worker queue returning <code>202 Accepted</code>) so slow CPU work never hogs web threads! 2) Query via the <code>(user_id, created_at DESC)</code> index and cap/stream rows so RAM doesn't spike.</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://www.postgresql.org/docs/current/backup.html" target="_blank" rel="noopener noreferrer"><strong>PostgreSQL — Backup &amp; Restore</strong><span>Protecting single-server data from total disk loss.</span></a>
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Record.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 — Record</strong><span>Clean immutable request/response DTOs.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="1-7-logs-metrics-health.html">← 1.7 Logs, metrics &amp; health</a><a class="btn-solid" href="2-1-lld-vs-hld.html">Continue to Phase 2 (LLD Java) →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createSeqPlayer('mp1Player', {
+        lanes: [
+          { icon: '📱', name: 'Browser', sub: 'User app' },
+          { icon: '🛡', name: 'Nginx :443', sub: 'TLS + static' },
+          { icon: '☕', name: 'Java :8080', sub: 'Bounded pool' },
+          { icon: '🐘', name: 'Postgres :5432', sub: 'Private + WAL' },
+        ],
+        chapters: [
+          { label: 'Save expense (happy path)', steps: [
+            { from: 0, to: 1, pill: 'POST /expenses (₹450)', states: [['Saving', 'info'], ['TLS decrypt', 'ok'], ['Ready', 'ok'], ['Ready', 'ok']], title: 'Encrypted request hits Nginx', body: 'User submits ₹450 lunch expense (`45000` paise).', why: 'Integer paise eliminates floating-point rounding bugs!', wireTitle: 'JSON payload', wire: 'POST /v1/expenses\n{"amountPaise":45000,"category":"food"}' },
+            { from: 1, to: 2, pill: 'Proxy → Java pool', states: [['Waiting', 'warn'], ['Proxying', 'info'], ['Validating', 'info'], ['Ready', 'ok']], title: 'Java validates & checks auth', body: 'Extracts `user_id` strictly from verified session/JWT!', why: 'Stops users posting expenses into someone else\'s account.', wireTitle: 'Structured log', wire: '{"level":"INFO","trace_id":"t-41","user_id":7}' },
+            { from: 2, to: 3, pill: 'INSERT parameterized', tone: 'ok', states: [['Waiting', 'warn'], ['Waiting', 'warn'], ['Waiting DB', 'info'], ['WAL commit ✓', 'ok']], title: 'Committed durably to PostgreSQL', body: 'Passes `CHECK (amount_paise > 0)` and flushes to WAL.', why: 'Survives sudden power loss!', wireTitle: 'SQL', wire: 'INSERT INTO expenses (user_id, amount_paise, category)\nVALUES ($1, $2, $3) RETURNING id;' },
+            { from: 3, to: 0, pill: '201 Created (18 ms ✓)', dashed: true, tone: 'ok', states: [['Saved! ✓', 'ok'], ['Done', 'ok'], ['Thread free ✓', 'ok'], ['Idle', 'neutral']], title: 'Clean fast reply', body: 'Saved in ~18 ms with full auditability!', why: 'Simple, observable, backed up, accurate.', wireTitle: 'Response', wire: 'HTTP/2 201 Created\n{"id":1042,"amountPaise":45000}' },
+          ]},
+          { label: 'DB backup & restore drill', steps: [
+            { from: 3, to: 3, pill: 'Daily pg_dump → Off-site', tone: 'ok', states: [['Idle', 'neutral'], ['Idle', 'neutral'], ['Ready ✓', 'ok'], ['Backed up ✓', 'ok']], title: 'Automated off-server backup + drill', body: 'Weekly restore test proves your backups actually recover real rows!', why: 'An untested backup is NOT a backup.', wireTitle: 'Backup check', wire: 'backup: pg_dump -> encrypted object store\nrestore_drill: PASSED (weekly)' },
+          ]},
+        ]
+      });
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Which action stops unrotated log files from crashing PostgreSQL on a single server?', o: ['Disabling TLS', 'Log rotation + disk alerts around 75–80% full so free disk never hits 0%!', 'Setting JVM heap to 99%', 'Moving SQL to GET'], a: 1, ok: 'Exact! A 100% full disk immediately halts PostgreSQL writes.', no: 'Always rotate logs and alert before disk fills!' },
+        { q: 'Why store money as integer paise (`BIGINT`) instead of Java `double`?', o: ['double caps at 1,000', 'Binary floating-point causes rounding bugs like `0.1 + 0.2 = 0.30000000000000004`!', 'SQL rejects decimals', 'BIGINT compresses TLS'], a: 1, ok: 'Spot on! Exact integer minor units keep ledgers penny-accurate.', no: 'Never use `float` or `double` for money.' },
+        { q: 'Which single upgrade delivers the biggest reliability gain right after launching on one box?', o: ['Rewriting into 5 microservices', 'Automated daily off-server DB backups + verifying you can restore them!', 'Adding dark-mode CSS', 'Switching REST to custom UDP'], a: 1, ok: 'Yes! Tested backups save user data from disk death or accidental deletes.', no: 'Always back up off-server and verify restores!' },
+        { q: 'Why extract `user_id` from the verified JWT/session instead of trusting `userId` inside the JSON body?', o: ['JSON strips numbers', 'Otherwise any attacker can spoof another user\'s ID and tamper with their expenses!', 'JWT compresses SQL', 'Nginx blocks `userId`'], a: 1, ok: 'Exact! Always enforce ownership from server-verified identity.', no: 'Never trust identity fields sent inside request bodies.' },
+        { q: 'Why add `CREATE INDEX idx_expenses_user_date ON expenses (user_id, created_at DESC)`?', o: ['Encrypts rows', 'Makes paginated "my newest 20 expenses" queries stay fast in milliseconds as rows grow to millions!', 'Stops duplicate categories', 'Replaces backups'], a: 1, ok: 'Spot on! Matching index order to your query prevents full-table scans.', no: 'Composite indexes accelerate per-user chronological pagination!' },
+        { q: 'Why run "Export 12 months as PDF" asynchronously on a single server?', o: ['PDF requires UDP', 'So heavy CPU/query work never starves bounded web threads handling fast expense logging!', 'PostgreSQL forbids PDFs', 'Reduces TLS handshake'], a: 1, ok: 'Yes! Return `202 Accepted` and process slow exports cleanly off the request path.', no: 'Keep web threads fast and free for interactive user actions!' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

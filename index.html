@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>System Design from Scratch — Complete Visual Course (Phases 0–10)</title>
+  <link rel="stylesheet" href="assets/course.css">
+  <style>
+    .map-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(255px, 1fr)); gap: 0.85rem; margin-top: 1rem; }
+    .map-card { display: flex; flex-direction: column; gap: 0.35rem; text-decoration: none; background: var(--surface-pure); border: 1px solid var(--border); border-radius: var(--r-md); padding: 0.95rem 1.05rem; color: inherit; box-shadow: var(--shadow-sm); transition: border-color 0.14s ease, transform 0.14s ease; }
+    .map-card:hover { border-color: var(--teal); transform: translateY(-2px); }
+    .map-card.new { background: var(--surface-dark); border-color: var(--surface-dark); color: #eef2f6; }
+    .map-card.new .mc-num { color: #e2bd78; }
+    .map-card.new .mc-desc { color: #b7c4d1; }
+    .map-card.new .mc-foot { color: #96d1b0; }
+    .mc-num { font-size: 0.7rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: var(--teal); }
+    .mc-title { font-size: 1rem; font-weight: 800; line-height: 1.28; }
+    .mc-desc { font-size: 0.81rem; color: var(--text-soft); flex: 1; line-height: 1.45; }
+    .mc-foot { font-size: 0.74rem; font-weight: 700; color: var(--sage); margin-top: 0.25rem; }
+    .badge-row { display: inline-flex; gap: 0.35rem; align-items: center; }
+    .pill-new { font-size: 0.65rem; font-weight: 800; padding: 0.12rem 0.42rem; border-radius: 999px; background: var(--teal); color: #fff; }
+  </style>
+</head>
+<body data-lesson="home">
+  <div class="mob-bar">
+    <a class="mob-bar-brand" href="index.html"><span>System Design Course</span></a>
+    <button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button>
+  </div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar" aria-label="Course navigation"></aside>
+
+    <main class="content-wrap">
+      <div class="crumb"><span>System Design Course</span><span>/</span><span>Course map</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Complete Visual Edition · All 11 Phases + Whole System</div>
+          <h1>System Design, clearly explained.</h1>
+          <p class="hero-lead">A calm, beginner-friendly visual handbook covering <strong>High-Level Design (HLD)</strong> and <strong>Low-Level Design (LLD) in Java</strong> — from how the internet talks to scaling past 200K req/s. Every lesson pairs plain English, analogies, live calculators, labeled SVGs, chaptered animations, Failure Labs, and shuffled quizzes.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">11 phases · 98 lessons</span>
+            <span class="meta-pill">594 shuffled questions</span>
+            <span class="meta-pill">100 pages · 100% offline</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>Recommended study path</h3>
+          <ul class="goals-list">
+            <li><strong>Complete beginner?</strong> Start calmly at <a href="0-1-client-server.html">Lesson 0.1</a> (5 hrs/week pacing!).</li>
+            <li><strong>Want the big picture first?</strong> Open the <a href="whole-system.html">10-Stage Whole System Map</a>.</li>
+            <li><strong>Preparing for interviews?</strong> Jump to <a href="9-1-url-shortener.html">Phase 9 Case Studies</a> &amp; <a href="10-1-reading-existing-designs.html">Phase 10 UML</a>.</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="preview">
+        <h2 class="sec-h" data-toc="Quick start"><span class="sec-num">1</span>Recommended starting points</h2>
+        <div class="map-grid" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr));">
+          <a class="map-card new" href="0-1-client-server.html">
+            <div class="badge-row"><span class="mc-num">Begin Here · Phase 0</span><span class="pill-new">Beginner Path</span></div>
+            <div class="mc-title">Lesson 0.1: Client, server &amp; network</div>
+            <div class="mc-desc">Step-by-step from zero prior knowledge through DNS, TCP/UDP, TLS 1.3, HTTP, REST, Java LLD, scaling, distributed systems, SRE, and real-world capstones.</div>
+            <div class="mc-foot">Start Lesson 0.1 →</div>
+          </a>
+          <a class="map-card" href="whole-system.html" style="border-color:var(--teal);background:#fcfffe;">
+            <div class="badge-row"><span class="mc-num">Interactive Map · 10 Stages</span><span class="pill-new" style="background:var(--sage);">Big Picture</span></div>
+            <div class="mc-title">The Whole System (10 → 200K req/s)</div>
+            <div class="mc-desc">Watch one app grow stage by stage with live fault injection (10× Spike, DB Fail, Worker Crash) and direct links into every deep-dive lesson.</div>
+            <div class="mc-foot">Open 10-stage map →</div>
+          </a>
+        </div>
+      </section>
+
+      <section class="sec" id="phases">
+        <h2 class="sec-h" data-toc="All 11 phases"><span class="sec-num">2</span>All 11 phases (complete &amp; redesigned)</h2>
+        <p>Every single phase, mini-project, capstone, and the 10-stage architecture map are complete in the unified warm-stone handbook design — browse in order or jump directly to any topic below.</p>
+        <div class="map-grid">
+          <a class="map-card" href="0-1-client-server.html" style="border-color:var(--teal);background:#fcfffe;"><div class="badge-row"><span class="mc-num">Phase 0 · Complete</span><span class="pill-new" style="background:var(--sage);">Redesigned</span></div><div class="mc-title">How the Internet Talks</div><div class="mc-desc">DNS, TCP/UDP, TLS 1.3, HTTP/1.1–3, latency vs. bandwidth, REST &amp; Quote API.</div><div class="mc-foot">Start Lesson 0.1 (9 lessons live!) →</div></a>
+          <a class="map-card" href="1-1-inside-a-server.html" style="border-color:var(--teal);background:#fcfffe;"><div class="badge-row"><span class="mc-num">Phase 1 · Complete</span><span class="pill-new" style="background:var(--sage);">Redesigned</span></div><div class="mc-title">Single Server Well</div><div class="mc-desc">CPU/RAM/disk, reverse proxy, JVM thread pools, sync vs. async, SQL/ACID &amp; health checks.</div><div class="mc-foot">Start Lesson 1.1 (8 lessons live!) →</div></a>
+          <a class="map-card" href="2-1-lld-vs-hld.html" style="border-color:var(--teal);background:#fcfffe;"><div class="badge-row"><span class="mc-num">Phase 2 · Complete</span><span class="pill-new" style="background:var(--sage);">Redesigned</span></div><div class="mc-title">LLD Foundations (Java)</div><div class="mc-desc">OOP, UML, SOLID, immutability, 10+ design patterns &amp; Parking Lot.</div><div class="mc-foot">Start Lesson 2.1 (11 lessons live!) →</div></a>
+          <a class="map-card" href="3-1-horizontal-vs-vertical.html" style="border-color:var(--teal);background:#fcfffe;"><div class="badge-row"><span class="mc-num">Phase 3 · Complete</span><span class="pill-new" style="background:var(--sage);">Redesigned</span></div><div class="mc-title">Horizontal Scaling</div><div class="mc-desc">L4/L7 load balancers, stateless apps, caching, LRU/LFU, CDNs &amp; rate limits.</div><div class="mc-foot">Start Lesson 3.1 (8 lessons live!) →</div></a>
+          <a class="map-card" href="4-1-btrees-lsm-indexes.html" style="border-color:var(--teal);background:#fcfffe;"><div class="badge-row"><span class="mc-num">Phase 4 · Complete</span><span class="pill-new" style="background:var(--sage);">Redesigned</span></div><div class="mc-title">Data Storage at Scale</div><div class="mc-desc">B-Trees/LSM, ACID/isolation, replicas, sharding, consistent hashing, NoSQL, S3 &amp; search.</div><div class="mc-foot">Start Lesson 4.1 (9 lessons live!) →</div></a>
+          <a class="map-card" href="5-1-queues-workers.html" style="border-color:var(--teal);background:#fcfffe;"><div class="badge-row"><span class="mc-num">Phase 5 · Complete</span><span class="pill-new" style="background:var(--sage);">Redesigned</span></div><div class="mc-title">Async &amp; Microservices</div><div class="mc-desc">Queues, Kafka, jitter/DLQ, 3-state idempotency, Outbox/CDC, gRPC/GraphQL, breakers &amp; Sagas.</div><div class="mc-foot">Start Lesson 5.1 (9 lessons live!) →</div></a>
+          <a class="map-card" href="6-1-jmm-visibility-atomicity.html" style="border-color:var(--teal);background:#fcfffe;"><div class="badge-row"><span class="mc-num">Phase 6 · Complete</span><span class="pill-new" style="background:var(--sage);">Redesigned</span></div><div class="mc-title">LLD &amp; Concurrency (Java)</div><div class="mc-desc">JMM, deadlocks, pools, Virtual Threads, Rate Limiter, LRU, Elevator, BookMyShow &amp; Splitwise.</div><div class="mc-foot">Start Lesson 6.1 (9 lessons live!) →</div></a>
+          <a class="map-card" href="7-1-partial-failures-observability.html" style="border-color:var(--teal);background:#fcfffe;"><div class="badge-row"><span class="mc-num">Phase 7 · Complete</span><span class="pill-new" style="background:var(--sage);">Redesigned</span></div><div class="mc-title">Distributed Systems</div><div class="mc-desc">CAP/PACELC, quorums, Raft, vector clocks, gossip, Snowflake, fencing &amp; Bloom/HLL.</div><div class="mc-foot">Start Lesson 7.1 (9 lessons live!) →</div></a>
+          <a class="map-card" href="8-1-capacity-math.html" style="border-color:var(--teal);background:#fcfffe;"><div class="badge-row"><span class="mc-num">Phase 8 · Complete</span><span class="pill-new" style="background:var(--sage);">Redesigned</span></div><div class="mc-title">Observability &amp; SRE</div><div class="mc-desc">Capacity math, p99 tail, OTel, SLOs, postmortems, Canary/flags, security &amp; RPO/RTO.</div><div class="mc-foot">Start Lesson 8.1 (9 lessons live!) →</div></a>
+          <a class="map-card" href="9-1-url-shortener.html" style="border-color:var(--teal);background:#fcfffe;"><div class="badge-row"><span class="mc-num">Phase 9 · Complete</span><span class="pill-new" style="background:var(--sage);">Redesigned</span></div><div class="mc-title">Case Studies &amp; Capstone</div><div class="mc-desc">URL shortener, feed, chat, trie, video, Uber H3, crawler, limiter/CRDT &amp; food delivery.</div><div class="mc-foot">Start Lesson 9.1 (9 lessons live!) →</div></a>
+          <a class="map-card" href="10-1-reading-existing-designs.html" style="border-color:var(--teal);background:#fcfffe;"><div class="badge-row"><span class="mc-num">Phase 10 · Bonus</span><span class="pill-new" style="background:var(--sage);">Redesigned</span></div><div class="mc-title">Reading Designs &amp; UML</div><div class="mc-desc">5-pass reading, Class/Sequence/State/ER, 5 two-way flows, C4, ADRs &amp; Strangler workshop.</div><div class="mc-foot">Start Lesson 10.1 (8 lessons live!) →</div></a>
+          <a class="map-card" href="whole-system.html" style="border-color:var(--teal);background:#fcfffe;"><div class="badge-row"><span class="mc-num">Big Picture</span><span class="pill-new" style="background:var(--sage);">Redesigned</span></div><div class="mc-title">The Whole System (10 stages)</div><div class="mc-desc">Grow one app from 10 req/s to 200K req/s with live fault injection &amp; SVG map.</div><div class="mc-foot">Open interactive 10-stage map →</div></a>
+        </div>
+      </section>
+    </main>
+
+    <aside class="toc" id="pageToc" aria-label="On this page"></aside>
+  </div>
+
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>SDEngine.initTOC();</script>
+</body>
+</html>

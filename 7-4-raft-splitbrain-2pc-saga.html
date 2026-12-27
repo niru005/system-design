@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 7.4: Raft Consensus, Split-Brain &amp; 2PC vs. Saga | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="74">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>7.4 Raft, split-brain &amp; 2PC</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 7: Distributed Systems</a><span>/</span><span>Lesson 7.4</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 7.4 · Phase 7 Distributed Systems Core</div>
+          <h1>Raft consensus, split-brain &amp; 2PC vs. Saga</h1>
+          <p class="hero-lead">How do 5 machines agree on <strong>who is the boss</strong> — and agree on the exact order of log entries — even when cables break and servers die? Enter <strong>Raft</strong> (powering etcd, CockroachDB, TiKV &amp; KRaft Kafka). Learn the crucial <strong>one leader per term</strong> invariant, how split-brain recovers cleanly, and why <strong>2-Phase Commit (2PC)</strong> blocks where <strong>Sagas</strong> stay available!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 24 minutes</span>
+            <span class="meta-pill">Builds on 5.8 &amp; 7.2</span>
+            <span class="meta-pill">Raft Paper &amp; DDIA Ch. 9</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Distinguish Raft's iron rule: <strong>at most ONE elected leader per term</strong> (vs. temporary stale leaders from <em>earlier</em> terms!).</li>
+            <li>Explain why <strong>majority voting + randomized election timeouts</strong> prevent split-vote deadlocks.</li>
+            <li>Recover safely from <strong>split-brain</strong> when an old Term-4 leader reconnects to a Term-5 cluster!</li>
+            <li>Compare blocking <strong>2-Phase Commit (2PC)</strong> vs. non-blocking <strong>Saga</strong> workflows cleanly.</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="calc">
+        <h2 class="sec-h" data-toc="Raft quorum & fault tolerance"><span class="sec-num">1</span>Interactive: Raft cluster size &amp; fault tolerance</h2>
+        <div class="calc-card" aria-label="Raft consensus quorum calculator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="rfN">Consensus cluster nodes (N)</label><span id="vRfN">5 nodes</span></div>
+              <input type="range" id="rfN" min="2" max="9" value="5">
+            </div>
+            <div><div class="calc-row-top"><label for="rfDead">Failed / unreachable nodes</label><span id="vRfD">2 dead</span></div>
+              <input type="range" id="rfDead" min="0" max="5" value="2">
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="rfState">Elects Leader ✓</div><div class="calc-big-lbl" id="rfSub">3 alive ≥ majority quorum (3)</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="rfMaj">3 votes</strong><span>Majority quorum needed</span></div>
+              <div class="calc-sub"><strong id="rfTol">2 nodes</strong><span>Max crashes tolerated</span></div>
+            </div>
+            <div class="calc-note" id="rfNote">5 nodes tolerate up to 2 dead nodes cleanly! Notice 4 nodes STILL tolerate only 1 failure — odd counts (3, 5, 7) never waste a node!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Term (logical epoch)</strong><p>Monotonic integer (<code>1, 2, 3…</code>) acting like an election cycle. Every RPC carries the sender's term!</p><div class="v-ex">Seeing a higher term forces an old leader to step down immediately!</div></div>
+          <div class="vocab-card"><strong>One leader per term</strong><p>Because every node casts at most <strong>1 vote per term</strong> and winning needs a majority (<code>&gt; N/2</code>), two leaders can <em>never</em> win the exact same term!</p><div class="v-ex">Two temporary leaders can only exist across <em>different</em> terms!</div></div>
+          <div class="vocab-card"><strong>Split-brain</strong><p>Isolated old Term-4 leader still thinks it's boss while Term-5 leader serves the majority side — resolved cleanly via terms + fencing!</p><div class="v-ex">Term-4 leader CANNOT commit new writes (lacks majority ACKs)!</div></div>
+          <div class="vocab-card"><strong>2PC (Two-Phase Commit)</strong><p>Phase 1: Coordinator asks all DBs <em>PREPARE</em> (holds locks!). Phase 2: sends <em>COMMIT</em> or <em>ABORT</em>.</p><div class="v-ex">If Coordinator dies after PREPARE, DB locks stay <strong>stuck indefinitely!</strong></div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Raft terms vs. 2PC vs. Saga"><span class="sec-num">3</span>Accurate Raft invariant: 1 leader per term (NOT "2 in same term"!)</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>Split-brain across DIFFERENT terms</h3>
+            <svg viewBox="0 0 320 96" aria-label="Raft old term 4 vs new term 5 leader">
+              <rect x="12" y="16" width="128" height="46" rx="6" fill="#f7eedc" stroke="#a87122" stroke-width="1.6"/>
+              <text x="76" y="34" text-anchor="middle" font-size="7.4" font-weight="800" fill="#7a4f12">Old Term 4 (minority 2)</text>
+              <text x="76" y="48" text-anchor="middle" font-size="6.4" fill="#7a4f12">Cannot commit writes!</text>
+              <line x1="154" y1="8" x2="154" y2="70" stroke="#9c3838" stroke-width="2" stroke-dasharray="4 3"/>
+              <rect x="168" y="16" width="140" height="46" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.8"/>
+              <text x="238" y="34" text-anchor="middle" font-size="7.4" font-weight="800" fill="#22593a">New Term 5 (majority 3)</text>
+              <text x="238" y="48" text-anchor="middle" font-size="6.4" fill="#22593a">Elected &amp; committing ✓</text>
+              <text x="160" y="84" text-anchor="middle" font-size="6.6" font-weight="700" fill="#626872">On heal, Term 4 leader sees Term 5 → immediately steps down!</text>
+            </svg>
+            <p><strong>Crucial distinction:</strong> Raft never allows two leaders in the <em>same</em> term; only an old-term leader can briefly linger isolated until it sees a higher term!</p>
+          </div>
+          <div class="cmp-card"><h3>2PC (blocking) vs. Saga (non-blocking)</h3>
+            <svg viewBox="0 0 320 96" aria-label="2PC blocking vs Saga">
+              <rect x="14" y="14" width="136" height="68" rx="6" fill="#f6e5e5" stroke="#9c3838"/>
+              <text x="82" y="32" text-anchor="middle" font-size="7.5" font-weight="800" fill="#8f2d2d">2-Phase Commit (2PC)</text>
+              <text x="82" y="48" text-anchor="middle" font-size="6.4" fill="#8f2d2d">Holds locks across PREPARE</text>
+              <text x="82" y="61" text-anchor="middle" font-size="6.4" fill="#8f2d2d">Coordinator crash = STUCK!</text>
+              <rect x="170" y="14" width="136" height="68" rx="6" fill="#e6f0ea" stroke="#2b6848"/>
+              <text x="238" y="32" text-anchor="middle" font-size="7.5" font-weight="800" fill="#22593a">Saga Pattern (5.8)</text>
+              <text x="238" y="48" text-anchor="middle" font-size="6.4" fill="#22593a">Local commits (no held locks)</text>
+              <text x="238" y="61" text-anchor="middle" font-size="6.4" fill="#22593a">Undo via refund/compensation</text>
+            </svg>
+            <p>Use 2PC only inside tight low-latency clusters (e.g., sharded Spanner); use <strong>Sagas</strong> across microservices!</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch election & step-down"><span class="sec-num">4</span>Watch a Term-5 election &amp; old Term-4 leader step down cleanly</h2>
+        <div id="rfPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 consensus &amp; transaction traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · STALE READ FROM OLD LEADER</span><h4>Isolated Term-4 leader serves cached reads without checking quorum!</h4></div>
+            <p>Although Term-4 cannot <em>commit writes</em>, answering plain local reads returns stale pre-partition values (violating linearizability!).</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use Raft <strong>ReadIndex / leader-lease</strong> confirmation with a majority heartbeat before answering linearizable reads!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · SPLIT VOTES FOREVER</span><h4>4 followers time out at the exact same millisecond every term!</h4></div>
+            <p>Each votes for itself — nobody reaches majority quorum, stalling elections indefinitely.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Raft uses <strong>randomized election timeouts</strong> (e.g., 150–300 ms) so one candidate asks first and wins cleanly!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · 2PC OVER EXTERNAL HTTP</span><h4>Coordinator died after <code>PREPARE</code> — DB row locks froze until manual restart!</h4></div>
+            <p>Classic blocking weakness of 2PC when participants cannot unilaterally commit or abort.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Across microservices &amp; payment gateways, prefer <strong>Outbox + Idempotency + Sagas</strong> (Phase 5)!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Use <strong>3 or 5 Raft nodes across 3 AZs</strong> (never 2 nodes expecting automatic failover!).</li>
+            <li>Use battle-tested consensus engines (<strong>etcd, ZooKeeper, Consul, CockroachDB</strong>) — don't hand-roll Raft!</li>
+            <li>Always check leader terms &amp; require majority quorum for linearizable reads (ReadIndex).</li>
+            <li>Pick <strong>Sagas</strong> across independent microservices and 2PC only inside tight internal DB coordinators.</li>
+            <li>Understand Raft safety: <strong>only 1 leader can ever be elected per term</strong>!</li>
+            <li>Replicate uncommitted writes only after majority quorum ACKs before reporting success!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't say "Raft lets two leaders win inside the same term" — false! Only across <em>different</em> terms!</li>
+            <li>Don't build a 4-node Raft cluster expecting better fault tolerance than 3 nodes (both tolerate just 1 crash!).</li>
+            <li>Don't run 2-Phase Commit across external internet APIs or Stripe webhooks.</li>
+            <li>Don't forget an old isolated leader's local reads can be stale without ReadIndex/leases.</li>
+            <li>Don't write your own Paxos/Raft implementation from scratch in production.</li>
+            <li>Don't ignore disk fsync latency — Raft leaders stall if WAL fsync spikes!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>Raft guarantees <strong>at most ONE elected leader per term</strong> — split-brain lingers only across an <em>older</em> vs. <em>newer</em> term!</li>
+          <li>An isolated old-term leader <strong>cannot commit new writes</strong> (no majority), and steps down immediately upon seeing a higher term.</li>
+          <li><strong>Randomized election timeouts</strong> break split-vote ties effortlessly.</li>
+          <li><strong>2PC blocks</strong> holding locks if the coordinator dies; <strong>Sagas</strong> release locks early and compensate forward!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A 5-node etcd cluster spans 3 AZs: AZ-A (2 nodes), AZ-B (2 nodes), AZ-C (1 node). AZ-A goes completely dark. Can the remaining cluster still elect a leader and accept writes? What if AZ-A + AZ-C both go down?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><strong>AZ-A down:</strong> 3 nodes survive (2 in AZ-B + 1 in AZ-C) — <code>3 ≥ majority (3)</code>, so Raft elects a leader and stays <strong>100% healthy</strong>! <strong>AZ-A + AZ-C down:</strong> only 2 nodes survive (<code>2 &lt; 3</code>) — CP cluster safely stops accepting writes until quorum returns!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://raft.github.io/" target="_blank" rel="noopener noreferrer"><strong>Raft Consensus Official Site</strong><span>Interactive leader election &amp; log replication animation!</span></a>
+          <a class="ref-card" href="https://dataintensive.net/" target="_blank" rel="noopener noreferrer"><strong>Designing Data-Intensive Applications</strong><span>Chapter 9 — Consensus, total order broadcast &amp; 2PC vs. Saga.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="7-3-replication-quorum-math.html">← 7.3 Replication &amp; quorum math</a><a class="btn-solid" href="7-5-clocks-vector-clocks-gossip.html">7.5 Clocks, vector clocks &amp; gossip →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const nEl = document.getElementById('rfN'), dEl = document.getElementById('rfDead');
+      function upd() {
+        const n = +nEl.value; dEl.max = n; if (+dEl.value > n) dEl.value = n;
+        const dead = +dEl.value, alive = n - dead, maj = Math.floor(n / 2) + 1, tol = n - maj;
+        const ok = alive >= maj;
+        document.getElementById('vRfN').textContent = `${n} nodes`;
+        document.getElementById('vRfD').textContent = `${dead} dead`;
+        document.getElementById('rfMaj').textContent = `${maj} votes`;
+        document.getElementById('rfTol').textContent = `${tol} node${tol === 1 ? '' : 's'}`;
+        document.getElementById('rfState').textContent = ok ? 'Elects Leader ✓' : 'No Quorum ✕';
+        document.getElementById('rfSub').textContent = `${alive} alive ${ok ? '≥' : '<'} majority quorum (${maj})`;
+        document.getElementById('rfNote').textContent = n % 2 === 0
+          ? `Even cluster (${n} nodes) needs ${maj} votes — tolerating just ${tol} crash(es), same as ${n - 1} nodes! Always pick odd counts.`
+          : (ok ? `${alive} surviving nodes hold quorum (${maj}/${n}) — safe commits continue cleanly!` : `Only ${alive} alive (< ${maj}) — CP cluster safely pauses writes until quorum returns!`);
+      }
+      [nEl, dEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createSeqPlayer('rfPlayer', {
+        lanes: [
+          { icon: '👑', name: 'Node 1', sub: 'Old Term 4' },
+          { icon: '🗳️', name: 'Node 2', sub: 'Majority side' },
+          { icon: '🗳️', name: 'Node 3', sub: 'Majority side' },
+          { icon: '🗳️', name: 'Node 4', sub: 'Majority side' },
+        ],
+        chapters: [
+          { label: 'Term 5 election + old Term 4 step-down', steps: [
+            { from: 1, to: 2, pill: 'RequestVote(term=5)', tone: 'info', states: [['Cut off (Term 4)', 'warn'], ['Candidate T5', 'info'], ['Votes T5 ✓', 'ok'], ['Votes T5 ✓', 'ok']], title: 'Step 1: Node 2 times out first & starts Term 5!', body: 'Randomized timeout breaks ties cleanly; Nodes 2, 3, and 4 grant their 1 Term-5 vote.', why: 'Majority reached (3/5) — Node 2 wins Term 5!', wireTitle: 'Election', wire: 'term=5 · votes=[N2, N3, N4] (3/5 >= majority 3!)' },
+            { from: 1, to: 0, pill: 'Link heals: AppendEntries(T5)', tone: 'ok', states: [['Steps down → Follower!', 'ok'], ['Leader Term 5 ✓', 'ok'], ['Follower T5', 'ok'], ['Follower T5', 'ok']], title: 'Step 2: Old Term-4 leader sees Term 5 → steps down!', body: 'Any uncommitted Term-4 log entries on Node 1 are overwritten by Term-5 committed log.', why: 'Single consistent history restored automatically!', wireTitle: 'Step-down', wire: 'Node 1: observed term 5 > 4 -> transition FOLLOWER' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Can Raft elect TWO different leaders during the exact SAME term number?', o: ['Yes — constantly', 'NO! Each node casts at most 1 vote per term and winning requires a strict majority (`> N/2`), so at most ONE leader can win any term!', 'Only with 5 nodes', 'Only on UDP'], a: 1, ok: 'Exact! Temporary dual leaders only ever belong to DIFFERENT terms (e.g., old Term 4 vs. new Term 5).', no: 'Majority intersection mathematically forbids two winners in the same term.' },
+        { q: 'What happens to an isolated old Term-4 leader trying to write new data while a Term-5 leader serves the majority?', o: ['It corrupts the majority', 'It cannot gather majority ACKs so writes CANNOT commit — and once reconnected, seeing Term 5 forces it to step down!', 'It upgrades itself to Term 6', 'Both logs merge randomly'], a: 1, ok: 'Spot on! Terms + majority quorums prevent divergent committed histories.', no: 'Only the majority side can commit new Raft log entries.' },
+        { q: 'Why does a 4-node Raft cluster give ZERO extra crash tolerance over a 3-node cluster?', o: ['Both require 3 votes (`floor(N/2)+1`), so both tolerate at most 1 dead node!', '4 is illegal in Java', 'TCP caps at 3', '4 slows JSON'], a: 0, ok: 'Yes! Always deploy odd node counts (3, 5, 7) to avoid wasting nodes.', no: 'Check `N - (floor(N/2)+1)`: for 3 → 1; for 4 → 1; for 5 → 2!' },
+        { q: 'Why does Raft randomize election timeouts (e.g., 150–300 ms) on every follower?', o: ['For security encryption', 'To stop multiple followers from starting elections simultaneously and splitting votes forever!', 'To reduce RAM', 'To speed disks'], a: 1, ok: 'Exact! Simple brilliant fix preventing repeated split-vote ties.', no: 'Without jitter, simultaneous candidates keep stealing each other\'s votes.' },
+        { q: 'What is the biggest operational weakness of classic **2-Phase Commit (2PC)**?', o: ['Too simple to code', 'It is *blocking*: if the coordinator crashes after participants reply `PREPARE`, participants hold locks stuck indefinitely!', 'It cannot lock rows', 'It skips logs'], a: 1, ok: 'Spot on! That\'s why microservice workflows favor Sagas over 2PC.', no: 'Participants cannot safely guess commit vs. abort once they promised `PREPARE`.' },
+        { q: 'Why shouldn\'t a Raft leader serve linearizable reads purely from local RAM without checking quorum or lease?', o: ['RAM is slow', 'An isolated old-term leader wouldn\'t realize a newer leader was already elected — serving stale reads!', 'Reads change terms', 'Followers drop reads'], a: 1, ok: 'Yes! Use ReadIndex (quorum heartbeat check) or strict leader leases.', no: 'Always verify you are still the current-term leader before linearizable reads.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

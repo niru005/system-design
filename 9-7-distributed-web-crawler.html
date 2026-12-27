@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 9.7: Distributed Web Crawler | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="97">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>9.7 Distributed Web Crawler</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 9: Case Studies</a><span>/</span><span>Lesson 9.7</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 9.7 · Phase 9 Real-World HLD Case Studies</div>
+          <h1>Distributed Web Crawler</h1>
+          <p class="hero-lead">Crawling billions of web pages sounds as simple as a BFS loop — until you accidentally <strong>DDoS a tiny blog</strong> with 500 req/s, get trapped forever inside an <strong>infinite calendar link loop</strong> (<code>/cal/2099/04/12</code>!), crawl internal cloud secrets (<strong>SSRF!</strong>), and waste 40% of your disks storing duplicate pages. Learn the clean <strong>URL Frontier</strong> architecture!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">Builds on 7.8 &amp; 8.7</span>
+            <span class="meta-pill">RFC 9309 robots.txt · SSRF</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Design the 2-stage <strong>URL Frontier</strong>: <strong>Front queues (Priority)</strong> + <strong>Back queues (Per-host Politeness!)</strong>.</li>
+            <li>Respect <strong>RFC 9309 <code>robots.txt</code></strong> and cap crawl rate per domain so you never DDoS websites!</li>
+            <li>Deduplicate efficiently using <strong>Bloom Filter (seen URLs)</strong> + <strong>SimHash (near-duplicate HTML)</strong>!</li>
+            <li>Lock down fetchers against <strong>SSRF</strong> (<code>169.254.169.254</code>, DNS rebinding, private IPs!) &amp; <strong>spider traps</strong>!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="arch">
+        <h2 class="sec-h" data-toc="Words you'll need & blueprint"><span class="sec-num">1</span>Words you'll need, analogy &amp; crawler blueprint</h2>
+        <div class="callout teal" style="margin-bottom:0.85rem;"><strong class="cl">Real-life analogy — a polite town archivist</strong>Instead of 500 interns banging on one small library's door at once, the archivist sends <strong>1 gentle request per second per website</strong> (politeness), reads the front door rules (<code>robots.txt</code>), and skips photocopying pamphlets she already filed (SimHash)!</div>
+        <div class="vocab-grid" style="margin-bottom:0.95rem;">
+          <div class="vocab-card"><strong>URL Frontier</strong><p>2-stage scheduler: <strong>Front queues</strong> pick high-value sites; <strong>Back queues</strong> keep 1 lane per domain for politeness.</p></div>
+          <div class="vocab-card"><strong>Spider Trap</strong><p>Dynamic URLs (like infinite calendars <code>/2099/05/next</code>) that trick crawlers into looping forever.</p></div>
+          <div class="vocab-card"><strong>SimHash</strong><p>64-bit fingerprint where nearly identical pages yield nearly identical bits — catches near-duplicates!</p></div>
+          <div class="vocab-card"><strong>DNS Rebinding</strong><p>Attack swapping a domain's IP to <code>127.0.0.1</code> between validation and actual socket connect.</p></div>
+        </div>
+        <div class="cmp-card" style="margin-bottom:0.9rem;">
+          <svg viewBox="0 0 640 132" aria-label="Distributed web crawler URL frontier architecture">
+            <rect x="8" y="34" width="94" height="58" rx="6" fill="#e6eff1" stroke="#245d6d"/><text x="55" y="56" text-anchor="middle" font-size="7.2" font-weight="800" fill="#1a4c59">Seed URLs</text><text x="55" y="70" text-anchor="middle" font-size="5.9" fill="#245d6d">Priority Rank</text>
+            <line x1="102" y1="63" x2="128" y2="63" stroke="#245d6d" stroke-width="1.6"/>
+            <rect x="128" y="18" width="142" height="90" rx="7" fill="#f7eedc" stroke="#a87122" stroke-width="1.6"/><text x="199" y="36" text-anchor="middle" font-size="7.4" font-weight="800" fill="#7a4f12">URL Frontier</text><text x="199" y="52" text-anchor="middle" font-size="6.1" fill="#4f3915">Front: Priority queues</text><text x="199" y="66" text-anchor="middle" font-size="6.1" fill="#4f3915">Back: 1 queue / host!</text><text x="199" y="80" text-anchor="middle" font-size="6.0" font-weight="700" fill="#a87122">Min-heap delay timer</text><text x="199" y="94" text-anchor="middle" font-size="5.9" fill="#7a4f12">(Politeness enforced!)</text>
+            <line x1="270" y1="63" x2="300" y2="63" stroke="#a87122" stroke-width="1.6"/>
+            <rect x="300" y="28" width="128" height="70" rx="6" fill="#161d26"/><text x="364" y="47" text-anchor="middle" font-size="7.3" font-weight="800" fill="#eef2f6">Safe Fetcher Pods</text><text x="364" y="61" text-anchor="middle" font-size="5.9" fill="#b7c4d1">Local DNS + robots.txt</text><text x="364" y="74" text-anchor="middle" font-size="5.9" fill="#96d1b0">SSRF IP blocklist! ✓</text><text x="364" y="87" text-anchor="middle" font-size="5.9" fill="#b7c4d1">Strict timeout/size cap</text>
+            <line x1="428" y1="48" x2="462" y2="30" stroke="#2b6848" stroke-width="1.5"/>
+            <line x1="428" y1="78" x2="462" y2="96" stroke="#464878" stroke-width="1.5"/>
+            <rect x="462" y="10" width="166" height="40" rx="6" fill="#e6f0ea" stroke="#2b6848"/><text x="545" y="28" text-anchor="middle" font-size="7.2" font-weight="800" fill="#22593a">Parse + SimHash Dedup</text><text x="545" y="40" text-anchor="middle" font-size="5.9" fill="#22593a">Store HTML → S3 / Index</text>
+            <rect x="462" y="74" width="166" height="40" rx="6" fill="#eaebf3" stroke="#464878"/><text x="545" y="92" text-anchor="middle" font-size="7.2" font-weight="800" fill="#464878">Bloom Seen-URL Filter</text><text x="545" y="104" text-anchor="middle" font-size="5.9" fill="#464878">New links → Frontier</text>
+            <path d="M545 114 C545 128, 199 128, 199 108" fill="none" stroke="#464878" stroke-width="1.3" stroke-dasharray="3 2"/>
+          </svg>
+        </div>
+        <div class="tbl-wrap" style="margin-top:0.9rem;"><table class="ed-tbl">
+          <thead><tr><th>Dedup Tool</th><th>Matches What?</th><th>Memory / Trade-Off</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Bloom Filter</strong></td><td>Already-seen canonical URLs</td><td>Tiny RAM; tiny false-positive rate (may skip rare new URL)</td></tr>
+            <tr><td><strong>SHA-256 Hash</strong></td><td>100% byte-identical HTML</td><td>Fast exact check; 1 changed timestamp alters hash completely</td></tr>
+            <tr><td><strong>64-bit SimHash</strong></td><td>Near-duplicate mirrors (ads/footers)</td><td>Small Hamming distance spots copied articles cleanly!</td></tr>
+          </tbody>
+        </table></div>
+        <div class="code-cmp" style="margin-top:0.9rem;">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Vulnerable to SSRF &amp; DNS rebinding!</span><span>BadFetcher.java</span></div>
+            <pre>if (!url.contains("localhost")) { // Bypassed by 127.0.0.1 / 302!
+  return httpClient.get(url); // Re-resolves DNS to 169.254.169.254!
+}</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ Strict IPv4/IPv6 check + pinned IP</span><span>SafeUrl.java</span></div>
+            <pre>static InetAddress validatePublicIp(URI uri) throws Exception {
+  if (!Set.of("http", "https").contains(uri.getScheme()))
+    throw new SecurityException("Bad scheme");
+  InetAddress[] addrs = InetAddress.getAllByName(uri.getHost());
+  for (InetAddress ip : addrs) // Validate EVERY A/AAAA record!
+    if (ip.isAnyLocalAddress() || ip.isLoopbackAddress()
+        || ip.isLinkLocalAddress() || ip.isSiteLocalAddress())
+      throw new SecurityException("Blocked private/SSRF IP!");
+  return addrs[0]; // Connect socket directly to THIS pinned IP!
+}</pre>
+          </div>
+        </div>
+        <div class="mindset-card" style="margin-top:0.9rem;">
+          <div class="mindset-head">
+            <span class="mh-dot" style="background:#9c3838"></span><span class="mh-dot" style="background:#a87122"></span><span class="mh-dot" style="background:#2b6848"></span>
+            <span class="mh-url">crawler-ops · Re-Crawl Freshness, Sitemaps &amp; Mercator Design</span>
+          </div>
+          <div class="mindset-mock">
+            <div class="mm-box"><strong>Freshness</strong><span>News sites re-crawled hourly; static docs weekly via priority score!</span></div>
+            <div class="mm-box"><strong>ETag / 304</strong><span>Send <code>If-Modified-Since</code> to skip downloading unchanged bodies!</span></div>
+            <div class="mm-box"><strong>URL Limits</strong><span>Cap length ≤ 2,048 bytes, depth ≤ 10, max 5 redirects per chain.</span></div>
+            <div class="mm-box"><strong>Isolation</strong><span>Zero-IAM egress VPC so compromised parsers cannot touch prod DB!</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="explorer">
+        <h2 class="sec-h" data-toc="4 crawler safeguards"><span class="sec-num">2</span>Explore the 4 pillars keeping crawlers polite &amp; safe</h2>
+        <div id="cwExplorer"></div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Trace safe fetch & dedup"><span class="sec-num">3</span>Trace fetching a page safely (politeness + SSRF + SimHash!)</h2>
+        <div id="cwPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">4</span>Failure lab: 3 crawler disasters</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · SSRF METADATA LEAK</span><h4>Crawled a user-submitted redirect chain ending at <code>http://169.254.169.254/</code>!</h4></div>
+            <p>Fetched AWS instance IAM credentials straight into the search index!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Pin resolved IPs before connect, block RFC1918 / loopback / link-local ranges on <strong>every hop including 302 redirects</strong>, and run crawler fetchers in an isolated zero-privilege VPC!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · INFINITE SPIDER TRAP</span><h4>Crawler followed <code>/events/2099/05/12/next/next...</code> for 4 million pages!</h4></div>
+            <p>Single dynamic calendar URL exhausted crawl budget &amp; storage.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Enforce <strong>max URL length, max path depth, per-domain page caps</strong>, and drop repeating URL parameter loops!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · ACCIDENTAL DDoS</span><h4>500 crawler workers hit 1 tiny university website simultaneously!</h4></div>
+            <p>Brought the site down within seconds and got the crawler IP range banned globally.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Route every URL for the same host into <strong>1 politeness back queue</strong> guarded by a min-heap next-fetch timestamp + honor <code>Crawl-delay</code> / <code>robots.txt</code>!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">5</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Separate <strong>Priority (front queues)</strong> from <strong>Politeness (per-host back queues)</strong> in the URL Frontier!</li>
+            <li>Respect <strong>RFC 9309 <code>robots.txt</code></strong> (cached per host!) and identify your crawler via <code>User-Agent</code>.</li>
+            <li>Cache <strong>DNS locally</strong> inside crawler pods (public DNS lookups become a huge bottleneck!).</li>
+            <li>Deduplicate URLs via <strong>Bloom Filter</strong> + canonicalization, and content via <strong>SimHash / SHA-256</strong>!</li>
+            <li>Block <strong>SSRF / private IPs</strong> on every redirect hop &amp; isolate fetcher pods from internal VPCs!</li>
+            <li>Cap max download size (e.g., 5 MB) &amp; max URL depth to defeat spider traps!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't hammer 1 host with 50 parallel fetcher workers (accidental DDoS!).</li>
+            <li>Don't store raw HTML inside the URL queue (save pages to S3/blob store!).</li>
+            <li>Don't trust raw un-normalized URLs (<code>example.com/a</code> vs <code>example.com/a#top</code> = duplicate!).</li>
+            <li>Don't follow infinite HTTP redirect chains (cap at e.g. 5 hops!).</li>
+            <li>Don't skip <code>robots.txt</code> refresh TTL or HTTP <code>429</code> / <code>503</code> exponential backoff!</li>
+            <li>Don't run crawler fetchers with IAM access to your production database!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">6</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">7</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>The <strong>URL Frontier</strong> splits <strong>Priority (front)</strong> from <strong>Politeness (1 back queue per host + delay heap!)</strong>.</li>
+          <li>Respect <strong>RFC 9309 <code>robots.txt</code></strong>, cache DNS locally, and isolate fetchers against <strong>SSRF</strong>!</li>
+          <li>Use <strong>Bloom Filters</strong> for fast seen-URL checks and <strong>SimHash</strong> to catch near-duplicate pages.</li>
+          <li>Cap max URL length, depth, redirects, and body bytes to survive <strong>spider traps</strong> cleanly!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Two URLs point to the exact same article: <code>https://Site.com/post?utm_source=x#comments</code> and <code>https://site.com/post</code>. Name the <strong>2 deduplication layers</strong> preventing crawling and indexing it twice!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>1) <strong>URL canonicalization + Bloom Filter:</strong> Lowercase host, strip fragment (<code>#comments</code>) and tracking query params (<code>utm_*</code>), and check normalized URL in seen-URL store! 2) <strong>Content dedup (SimHash / checksum):</strong> Even if different query URLs slip past, content hashing detects identical/near-identical HTML before re-indexing!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://www.rfc-editor.org/rfc/rfc9309" target="_blank" rel="noopener noreferrer"><strong>RFC 9309 — Robots Exclusion Protocol</strong><span>Official standard for <code>robots.txt</code> compliance.</span></a>
+          <a class="ref-card" href="https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html" target="_blank" rel="noopener noreferrer"><strong>OWASP — SSRF Prevention</strong><span>Blocking internal IPs, redirects &amp; DNS rebinding.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="9-6-location-dispatch-uber.html">← 9.6 Location &amp; Dispatch</a><a class="btn-solid" href="9-8-distributed-limiter-collab-docs.html">9.8 Rate Limiter &amp; Collab Docs →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createExplorer('cwExplorer', [
+        { label: 'Politeness', title: 'Per-host Back Queues + Min-Heap', def: 'Maps each domain to strictly 1 back queue and schedules its next allowed fetch via a min-heap timestamp.', plain: 'Guarantees e.g. max 1 req/sec per small website while still crawling 10,000 different sites in parallel!', everyday: ['Knocking gently once per second at each neighbor\'s door while visiting 1,000 houses concurrently.'], technical: ['Honor `robots.txt` (`RFC 9309`), `429 Retry-After` & `503` backoff!'], breaks: ['Random global BFS sends 50 workers simultaneously to the same popular domain!'], fix: ['Hash strictly by hostname into politeness queues!'] },
+        { label: 'SSRF Defense', title: 'Zero-trust Fetcher Isolation', def: 'Resolve DNS once, verify IP is strictly public (not RFC1918/loopback/`169.254.0.0/16`), connect to that exact pinned IP!', plain: 'Stops attackers sneaking redirects to internal admin panels or cloud metadata.', everyday: ['Guard checking the exact street address before mailing out a courier!'], technical: ['Re-check on every HTTP `301/302` redirect (max 5 hops) + isolated egress VPC!'], breaks: ['DNS rebinding swaps a public IP to `127.0.0.1` between check and fetch!'], fix: ['Pin the validated IP on the socket connect call!'] },
+        { label: 'SimHash Dedup', title: 'Content Fingerprinting (Near-Duplicates)', def: 'Locality-sensitive hash producing similar 64-bit fingerprints for nearly identical HTML pages (small Hamming distance!).', plain: 'Skips indexing 50 mirrors copying the exact same news article with different ads!', everyday: ['Spotting two essays that differ by only 1 footer sentence!'], technical: ['Fast bitwise Hamming check against stored 64-bit document fingerprints.'], breaks: ['Plain SHA-256 changes wildly if just 1 timestamp or ad banner changes!'], fix: ['Use SHA-256 for exact dupes and SimHash for near-duplicates!'] },
+        { label: 'DNS Cache', title: 'Local High-Throughput DNS Cache', def: 'Embedded async DNS resolver caching records locally in crawler pods with TTL respect.', plain: 'Removes the surprisingly huge bottleneck of billions of external UDP :53 lookups!', everyday: ['Keeping a phonebook on your desk instead of calling directory assistance every second!'], technical: ['Avoids exhausting OS/router DNS rate limits under high crawl speed.'], breaks: ['Using synchronous OS `getaddrinfo()` blocks worker threads waiting on slow domains!'], fix: ['Use non-blocking async DNS clients with short bounded timeouts!'] },
+      ], (items, active) => {
+        const cols = ['#a87122', '#9c3838', '#2b6848', '#245d6d'];
+        const subs = ['1 queue/host', 'Pin public IP', '64-bit SimHash', 'Local async :53'];
+        return `<svg viewBox="0 0 320 104" aria-label="Crawler safety pillars">
+          ${items.map((it, i) => {
+            const x = 8 + i * 78, sel = i === active;
+            return `<g data-exp="${i}" style="cursor:pointer">
+              <rect x="${x}" y="14" width="70" height="72" rx="8" fill="${sel ? '#ffffff' : '#faf9f5'}" stroke="${sel ? cols[i] : '#d8d2c6'}" stroke-width="${sel ? 2.4 : 1.2}"/>
+              <text x="${x + 35}" y="42" text-anchor="middle" font-size="6.9" font-weight="800" fill="${sel ? cols[i] : '#4a525d'}">${it.label.split(' ')[0]}</text>
+              <text x="${x + 35}" y="60" text-anchor="middle" font-size="5.8" fill="#626872">${subs[i]}</text>
+              <rect x="${x + 12}" y="70" width="46" height="7" rx="3.5" fill="${sel ? cols[i] : '#e4e0d7'}"/>
+            </g>`;
+          }).join('')}
+        </svg>`;
+      });
+
+      SDEngine.createSeqPlayer('cwPlayer', {
+        lanes: [
+          { icon: '🗂️', name: 'Frontier', sub: 'Politeness heap' },
+          { icon: '🛡️', name: 'Fetcher', sub: 'SSRF + DNS' },
+          { icon: '🌐', name: 'Target Site', sub: 'robots.txt OK' },
+          { icon: '🔎', name: 'Parser/Dedup', sub: 'SimHash + Bloom' },
+        ],
+        chapters: [
+          { label: 'Polite, SSRF-safe crawl cycle', steps: [
+            { from: 0, to: 1, pill: 'Pop example.com (timer ready)', tone: 'ok', states: [['Next host ready', 'ok'], ['DNS + IP check', 'info'], ['Idle', 'neutral'], ['Idle', 'neutral']], title: 'Step 1: Frontier releases 1 URL per host on schedule', body: 'Fetcher verifies cached `robots.txt` allows path AND resolved IP is public.', why: 'Zero accidental DDoS & zero SSRF!', wireTitle: 'Check', wire: 'robots=ALLOW · ip=93.184.216.34 (public ✓)' },
+            { from: 1, to: 2, pill: 'GET /article (max 5 MB, 3s)', tone: 'info', states: [['Wait +1s heap', 'info'], ['200 OK HTML', 'ok'], ['Gentle 1 rps ✓', 'ok'], ['Idle', 'neutral']], title: 'Step 2: Polite bounded GET downloads page', body: 'Enforces strict byte cap & timeout so slow tarpit servers can\'t pin fetchers.', why: 'Keeps crawler resilient across messy internet hosts.', wireTitle: 'Fetch', wire: 'HTTP/2 200 OK · 84 KB · 240 ms' },
+            { from: 1, to: 3, pill: 'SimHash new → queue new links', tone: 'ok', states: [['Queued unseen ✓', 'ok'], ['Done ✓', 'ok'], ['Healthy', 'ok'], ['Saved S3 ✓', 'ok']], title: 'Step 3: Deduplicate content, normalize links & check Bloom!', body: 'Drops near-duplicate mirrors and feeds only canonical unseen links back into Frontier.', why: 'Prevents infinite loops and wasted disk space!', wireTitle: 'Dedup', wire: 'SimHash unique -> S3 | 12 links -> 3 unseen -> Frontier' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why does a distributed web crawler split its URL Frontier into **Priority (front)** and **Politeness (back)** queues?', o: ['Compresses downloaded HTML bodies inside Kafka logs', 'Ranks importance while throttling 1 queue per host', 'Eliminates the need for DNS caching on fetchers', 'Allows SQL JOINs across discovered web hyperlinks'], a: 1, ok: 'Exact! Both crawl quality and domain politeness work together cleanly.', no: 'Front queues rank importance; back queues enforce per-host delays.' },
+        { q: 'Why must a crawler fetcher check for private/link-local IPs (`169.254.169.254`, `10.x.x.x`) on **every redirect hop** and pin the resolved IP?', o: ['Blocks SSRF and DNS rebinding credential leaks', 'Speeds up JPEG decoding inside parser workers', 'Required by RFC 9309 robots.txt syntax rules', 'Enables HTTP/3 QUIC multiplexing on redirects'], a: 0, ok: 'Spot on! Always validate resolved IPs at socket connect time across every redirect.', no: 'Initial URL checks alone are bypassed by `302` redirects and DNS rebinding.' },
+        { q: 'Which technique catches **near-duplicate** web pages that differ only by a tiny ad banner or timestamp?', o: ['Cryptographic exact SHA-256 content hashing', '64-bit SimHash locality-sensitive fingerprints', 'Comparing only total character length of URLs', 'Randomly skipping every second discovered link'], a: 1, ok: 'Yes! SHA-256 changes totally on a 1-byte diff; SimHash preserves similarity.', no: 'Use SHA-256 for exact copies and SimHash for near-duplicates.' },
+        { q: 'What is a **spider trap**?', o: ['A fast CDN edge PoP caching HTML pages', 'An infinite dynamic URL loop trapping crawlers', 'An authoritative DNS server blocking crawlers', 'A TLS firewall inspecting crawler certificates'], a: 1, ok: 'Exact! Defeat with max URL length, path depth & per-domain page caps.', no: 'Always bound depth and detect repeating URL segments.' },
+        { q: 'Which official standard defines **`robots.txt`** rules telling crawlers which paths they must not visit?', o: ['IETF RFC 6455 (WebSocket Framing Protocol)', 'IETF RFC 9309 (Robots Exclusion Protocol)', 'IETF RFC 791 (Internet Protocol Version 4)', 'IETF RFC 6298 (TCP Retransmission Timer)'], a: 1, ok: 'Spot on! Cache parsed `robots.txt` per host with a sensible TTL.', no: 'RFC 9309 standardizes the Robots Exclusion Protocol.' },
+        { q: 'Why run an async **local DNS cache** inside crawler worker pods?', o: ['External DNS lookups become a major bottleneck', 'Local DNS completely replaces HTTP GET fetching', 'Caching DNS automatically blocks malicious spam', 'Local DNS lowers S3 object storage egress bills'], a: 0, ok: 'Yes! Caching respects TTL while keeping crawl throughput high.', no: 'Synchronous OS DNS calls stall fetcher threads badly.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

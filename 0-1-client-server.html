@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 0.1: Client, Server &amp; Network | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="01">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>0.1 Client, server &amp; network</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 0: Foundations</a><span>/</span><span>Lesson 0.1</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 0.1 · Phase 0 How the Internet Talks</div>
+          <h1>Client, server &amp; network</h1>
+          <p class="hero-lead">Before learning load balancers, Redis, or Kafka, start at the very first building block of every system on Earth: <strong>one device asking for something (client)</strong>, <strong>one computer answering (server)</strong>, and the <strong>unreliable roads connecting them (network)</strong>.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">First lesson — zero prior knowledge</span>
+            <span class="meta-pill">MDN &amp; HPBN Basics</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Explain what a <strong>client</strong>, a <strong>server</strong>, and a <strong>network</strong> each do using a cafe analogy.</li>
+            <li>Explain why a "server" is really just a <em>role</em> — the exact same machine can be both client and server!</li>
+            <li>Name the <strong>3 classic ways</strong> every network request can go wrong (lost, slow, or server crashed).</li>
+            <li>Explain why you must <strong>never trust</strong> prices or user IDs sent directly from the client.</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="why">
+        <h2 class="sec-h" data-toc="Why this split exists"><span class="sec-num">1</span>Why apps split into client and server</h2>
+        <p>Imagine <strong>Priya</strong> opens a food-delivery app on her phone. Her phone cannot hold the live menus, rider GPS locations, and secret payment keys of 10,000 restaurants — it would run out of battery, run out of storage, and let anyone peek inside and change a pizza price from ₹400 to ₹1!</p>
+        <p>So software splits into two roles: <strong>Priya's phone (the client)</strong> shows buttons and sends polite requests. A <strong>remote computer running 24/7 (the server)</strong> owns the real truth (prices, orders, permissions), checks every rule safely, and replies over the <strong>network</strong>.</p>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Client</strong><p>The program that <em>starts</em> the conversation by asking for data or an action.</p><div class="v-ex">Your browser, mobile app, <code>curl</code>, or another backend service making an API call.</div></div>
+          <div class="vocab-card"><strong>Server</strong><p>The always-on program that <em>listens</em> for requests, runs checks/logic, and sends replies.</p><div class="v-ex">Nginx, Java Spring Boot, PostgreSQL — software roles, not magic hardware!</div></div>
+          <div class="vocab-card"><strong>Network</strong><p>The Wi-Fi, cellular towers, routers, and undersea fiber cables carrying tiny data packets.</p><div class="v-ex">Physical distance + congestion = delay (latency) and occasional packet loss.</div></div>
+          <div class="vocab-card"><strong>Request / Response</strong><p>One complete round-trip: client asks a question, server computes and sends back the answer.</p><div class="v-ex"><code>GET /menu</code> → <code>200 OK</code> with JSON list of dishes.</div></div>
+          <div class="vocab-card"><strong>Timeout</strong><p>The maximum time a client agrees to wait before giving up on a silent server.</p><div class="v-ex">Without a timeout, one frozen request can spin forever!</div></div>
+          <div class="vocab-card"><strong>Trust boundary</strong><p>The line between devices you don't control (user's phone) and servers you do control.</p><div class="v-ex">Always verify prices, roles, and ownership <em>inside</em> the server!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Roles up close"><span class="sec-num">3</span>Client is a role, not a machine</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>Browser → Web Server</h3>
+            <svg viewBox="0 0 320 84" aria-label="Browser calling web server">
+              <rect x="14" y="22" width="84" height="40" rx="7" fill="#e6eff1" stroke="#245d6d" stroke-width="1.5"/><text x="56" y="40" text-anchor="middle" font-size="8.6" font-weight="800" fill="#1c2128">Phone App</text><text x="56" y="53" text-anchor="middle" font-size="7" fill="#245d6d">Client</text>
+              <line x1="98" y1="36" x2="218" y2="36" stroke="#245d6d" stroke-width="1.8"/>
+              <line x1="218" y1="50" x2="98" y2="50" stroke="#2b6848" stroke-width="1.8" stroke-dasharray="4 3"/>
+              <text x="158" y="29" text-anchor="middle" font-size="7" font-weight="700" fill="#245d6d">GET /menu</text>
+              <text x="158" y="64" text-anchor="middle" font-size="7" font-weight="700" fill="#2b6848">200 JSON</text>
+              <rect x="218" y="22" width="88" height="40" rx="7" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="262" y="40" text-anchor="middle" font-size="8.6" font-weight="800" fill="#1c2128">Java API</text><text x="262" y="53" text-anchor="middle" font-size="7" fill="#22593a">Server</text>
+            </svg>
+            <p>Here the Java API plays the <strong>server</strong>, answering Priya's phone.</p>
+          </div>
+          <div class="cmp-card"><h3>Java API → PostgreSQL</h3>
+            <svg viewBox="0 0 320 84" aria-label="Java API acting as client to database">
+              <rect x="14" y="22" width="84" height="40" rx="7" fill="#f7eedc" stroke="#a87122" stroke-width="1.5"/><text x="56" y="40" text-anchor="middle" font-size="8.6" font-weight="800" fill="#1c2128">Java API</text><text x="56" y="53" text-anchor="middle" font-size="7" fill="#7a4f12">Now CLIENT!</text>
+              <line x1="98" y1="36" x2="218" y2="36" stroke="#a87122" stroke-width="1.8"/>
+              <line x1="218" y1="50" x2="98" y2="50" stroke="#464878" stroke-width="1.8" stroke-dasharray="4 3"/>
+              <text x="158" y="29" text-anchor="middle" font-size="7" font-weight="700" fill="#7a4f12">SELECT * FROM dishes</text>
+              <text x="158" y="64" text-anchor="middle" font-size="7" font-weight="700" fill="#464878">18 rows</text>
+              <rect x="218" y="22" width="88" height="40" rx="7" fill="#eaebf3" stroke="#464878" stroke-width="1.5"/><text x="262" y="40" text-anchor="middle" font-size="8.6" font-weight="800" fill="#1c2128">Postgres</text><text x="262" y="53" text-anchor="middle" font-size="7" fill="#464878">Server</text>
+            </svg>
+            <p>One millisecond later, the <em>exact same Java API</em> becomes a <strong>client</strong> asking PostgreSQL for rows!</p>
+          </div>
+        </div>
+        <div id="roleExplorer"></div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch request & timeout"><span class="sec-num">4</span>Watch a happy request vs. a silent timeout</h2>
+        <div id="csPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 surprises beginners hit on Day 1</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · TRUSTING CLIENT PRICES</span><h4>Buyer edits checkout JSON to <code>price: 1</code>!</h4></div>
+            <p>A mobile app sends <code>{"itemId": 9, "price": 1}</code> to the backend. An attacker uses a proxy tool to change ₹999 to ₹1 before sending.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>The client sits <strong>outside your trust boundary</strong>! Always accept only <code>itemId</code> + <code>qty</code>, then look up the real authoritative price inside your server's database.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · MISSING TIMEOUT</span><h4>One stuck server hangs 50 browser tabs forever</h4></div>
+            <p>When a downstream API drops packets silently, a client without a timeout waits indefinitely — tying up threads and memory.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always configure explicit <strong>connect &amp; read timeouts</strong> on every HTTP/DB call (for example 2–5 seconds) and show a friendly retry message.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · "MY LAPTOP ISN'T A SERVER"</span><h4>Confusion about running servers locally</h4></div>
+            <p>Beginners think servers require million-dollar racks. In reality, running <code>mvn spring-boot:run</code> on your laptop starts a real HTTP server right on <code>127.0.0.1:8080</code>!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>A server is just a <strong>software role</strong> waiting on a port. Production racks simply add reliable power, backups, fast cooling, and public IPs.</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Think of <strong>client</strong> and <strong>server</strong> as roles — one Java app often plays both!</li>
+            <li>Always set explicit timeouts on every network call you make.</li>
+            <li>Re-check prices, permissions, and account ownership inside the server on every request.</li>
+            <li>Assume the network can drop, delay, or duplicate messages at any moment.</li>
+            <li>Design friendly loading and error states on the client side.</li>
+            <li>Remember even a laptop can run a real server during development!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't trust prices, discounts, or <code>isAdmin: true</code> flags sent from a browser or phone.</li>
+            <li>Don't assume the network is infinitely fast, free, or 100% reliable.</li>
+            <li>Don't confuse a network timeout (silence) with an instant refusal (server actively rejecting).</li>
+            <li>Don't ship secrets (DB passwords, private API keys) inside mobile or JavaScript client code!</li>
+            <li>Don't retry failed payments blindly without checking whether the first try already succeeded (Phase 5!).</li>
+            <li>Don't wait forever on a hung socket with zero timeout configured.</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>A <strong>client</strong> initiates a request; a <strong>server</strong> listens, validates, computes, and replies.</li>
+          <li>The same Java app is a <strong>server</strong> to browsers and a <strong>client</strong> to PostgreSQL or Stripe.</li>
+          <li>Networks are unreliable: always plan for slowness, drops, timeouts, and retries.</li>
+          <li>Never trust sensitive values (prices, roles, IDs) arriving from outside your server boundary!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A mobile shopping app sends <code>POST /checkout {"itemId": 7, "qty": 2, "totalPrice": 10}</code>. Name the security bug — and list 2 ways the server fixes it!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Any user can tamper with <code>totalPrice</code> on their own device and pay ₹10 for a ₹2,000 item! Fix: (1) ignore client-supplied totals completely; (2) fetch authoritative price for <code>itemId=7</code> from the server's database and multiply by validated <code>qty &gt; 0</code> inside the server!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Server-side/First_steps/Client-Server_overview" target="_blank" rel="noopener noreferrer"><strong>MDN — Client-Server Overview</strong><span>Clear beginner introduction to browsers, servers &amp; dynamic apps.</span></a>
+          <a class="ref-card" href="https://hpbn.co/" target="_blank" rel="noopener noreferrer"><strong>High Performance Browser Networking</strong><span>Why physical networks introduce latency &amp; packet loss.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="index.html">← Course map</a><a class="btn-solid" href="0-2-ip-and-ports.html">0.2 IP addresses &amp; ports →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const ROLES = [
+        { label: 'Client', color: '#245d6d', title: 'Client — Starts the conversation',
+          def: 'The program initiating a request for data or an action.',
+          plain: 'Asks for menus, saves orders, shows screens, and waits politely with a timeout.',
+          everyday: 'A diner ordering at a cafe counter.',
+          technical: 'Browser, Android/iOS app, `curl`, or a backend service calling Redis/DB.',
+          breaks: ['Assuming the network never drops.', 'Sending hardcoded prices/roles and expecting blind trust.'],
+          fix: ['Set explicit timeouts & clear loading/error states.', 'Never store secrets in client bundles!'] },
+        { label: 'Network', color: '#a87122', title: 'Network — Unreliable shared roads',
+          def: 'Routers, Wi-Fi, cellular links, and fiber cables carrying packets between peers.',
+          plain: 'Moves data bytes physically across distance — can be slow, congested, or drop packets.',
+          everyday: 'City streets connecting customers to kitchens (traffic jams happen!).',
+          technical: 'Internet routing (IP) + reliable/fast delivery (TCP/UDP, Lesson 0.4).',
+          breaks: ['Packet loss, flaky mobile towers, ocean fiber delay (~150 ms RTT).'],
+          fix: ['Keep payloads small, cache hot data closer, and use safe retries.'] },
+        { label: 'Server', color: '#2b6848', title: 'Server — Authoritative listener',
+          def: 'An always-on program waiting on a port to validate and answer requests.',
+          plain: 'Owns the real rules, money calculations, and database access safely inside your boundary.',
+          everyday: 'The cafe kitchen checking ingredients, cooking, and billing the true price.',
+          technical: 'Nginx, Java Spring Boot, PostgreSQL running inside cloud VMs or containers.',
+          breaks: ['Crashing from OOM, full disk, or hanging waiting on slow downstream services.'],
+          fix: ['Validate every input, monitor health/logs, and scale horizontally later (Phase 3)!'] },
+      ];
+      SDEngine.createExplorer('roleExplorer', ROLES, (items, act) => {
+        let s = `<svg class="exp-svg" viewBox="0 0 220 176" aria-label="Client Network Server">`;
+        items.forEach((it, i) => {
+          const y = 14 + i * 52, on = i === act;
+          s += `<rect class="exp-hit" data-exp="${i}" x="14" y="${y}" width="192" height="42" rx="9" fill="${on ? it.color : '#fff'}" stroke="${it.color}" stroke-width="${on ? 2.4 : 1.4}"/>`;
+          s += `<text class="exp-hit" data-exp="${i}" x="110" y="${y + 25}" text-anchor="middle" font-size="10.5" font-weight="800" fill="${on ? '#fff' : it.color}">${it.label}</text>`;
+        });
+        return s + `</svg>`;
+      });
+
+      SDEngine.createSeqPlayer('csPlayer', {
+        lanes: [
+          { icon: '📱', name: 'Client', sub: 'Phone app' },
+          { icon: '🌐', name: 'Network', sub: 'Wi-Fi / 5G' },
+          { icon: '☕', name: 'Server', sub: 'Java API' },
+        ],
+        chapters: [
+          { label: 'Happy path (200 OK)', steps: [
+            { from: 0, to: 1, pill: 'GET /menu', states: [['Loading', 'info'], ['Routing', 'info'], ['Listening', 'ok']], title: 'Client starts the conversation', body: 'Priya taps a restaurant; her phone sends `GET /menu` onto Wi-Fi.', why: 'Nothing happens on the server until a client initiates a request!', wireTitle: 'Request', wire: 'GET /api/menu HTTP/2\nHost: food.example' },
+            { from: 1, to: 2, pill: 'Delivered to server', states: [['Waiting', 'warn'], ['Delivered', 'ok'], ['Running logic', 'info']], title: 'Server validates & prepares JSON', body: 'Server fetches today\'s dishes and real authoritative prices.', why: 'Price truth always lives inside the server!', wireTitle: 'Response', wire: 'HTTP/2 200 OK\n[{"id":9,"name":"Dosa","paise":12000}]' },
+            { from: 2, to: 0, pill: '200 OK (JSON)', dashed: true, tone: 'ok', states: [['Rendered! ✓', 'ok'], ['Idle', 'neutral'], ['Idle', 'neutral']], title: 'Menu appears on screen', body: 'Round-trip complete in ~60 ms!', why: 'Simple request → response foundation for the entire course.', wireTitle: 'Outcome', wire: 'Completed in 60 ms ✓' },
+          ]},
+          { label: 'Silent timeout (no reply)', steps: [
+            { from: 0, to: 2, pill: 'GET /menu (packet lost!)', tone: 'bad', dropAt: 0.65, states: [['Spinning...', 'warn'], ['Dropped! ✕', 'bad'], ['Never saw it', 'neutral']], title: 'Packet vanished in transit', body: 'The server never receives the request — or crashed silently without replying!', why: 'Silence looks identical to a super-slow server from the client\'s side!', wireTitle: 'Timeout guard', wire: 'readTimeout = 3000 ms -> abort & show Retry!' },
+            { from: 0, to: 0, pill: 'Timeout → Retry button', tone: 'warn', states: [['Friendly error', 'ok'], ['Idle', 'neutral'], ['Down/Unreachable', 'bad']], title: 'Timeout saves the client from hanging forever', body: 'After 3 seconds, the client gives up cleanly instead of spinning indefinitely.', why: 'Timeouts are mandatory on every network call!', wireTitle: 'UI state', wire: 'Could not reach server. [Tap to Retry]' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Can the exact same Java backend service act as both a server and a client?', o: ['No — one machine can only do one role forever', 'Yes! It is a server to browsers and a client when calling PostgreSQL or Stripe', 'Only on Linux servers', 'Only using UDP'], a: 1, ok: 'Exact! Client and server are communication roles, not fixed hardware labels.', no: 'Any program that initiates a call (like Java querying SQL) acts as a client!' },
+        { q: 'Why should the server ignore a `price` field sent directly by a shopping app?', o: ['Browsers cannot multiply decimals', 'Users can edit outgoing client requests to fake lower prices — clients are outside your trust boundary!', 'JSON drops numbers over 100', 'TCP scrambles prices'], a: 1, ok: 'Spot on! Always recompute totals from your server\'s authoritative DB.', no: 'Never trust prices, discounts, or admin flags coming from a client device!' },
+        { q: 'Why does every HTTP client need an explicit timeout?', o: ['To compress headers', 'Without a timeout, a dropped packet or frozen server hangs the caller indefinitely!', 'To change IP addresses', 'To skip TLS'], a: 1, ok: 'Yes! Bounded waiting keeps apps responsive during network trouble.', no: 'Networks fail silently — timeouts turn infinite hangs into clean retries!' },
+        { q: 'Which of these is a realistic failure on a network between client and server?', o: ['Packets can be delayed, dropped, or arrive after the server already crashed', 'Java classes rename themselves', 'Monitors run out of colors', 'Ports disappear permanently'], a: 0, ok: 'Exact! Design assuming networks are imperfect.', no: 'Network links always carry risk of delay, loss, and silent outages.' },
+        { q: 'Where should sensitive API keys (like your Stripe secret key) live?', o: ['Inside JavaScript frontend code', 'Only on the server side (environment/secret store), never shipped inside client apps!', 'Inside URL query strings', 'Inside CSS comments'], a: 1, ok: 'Spot on! Anything shipped to a browser or phone can be read by users.', no: 'Keep secrets strictly on your server inside the trust boundary.' },
+        { q: 'Running `mvn spring-boot:run` on your laptop starts a server on `127.0.0.1:8080`. Is that a "real" server?', o: ['No — servers must be inside cloud data centers', 'Yes! A server is simply a running program listening for incoming requests on a port', 'Only after buying a `.com` domain', 'Only with 64 GB RAM'], a: 1, ok: 'Yes! Hardware size doesn\'t define the server role.', no: 'Any listening program answering requests acts as a server.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

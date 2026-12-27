@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Phase 4 Mini Project: E-Commerce Data Layer | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="4mp">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>Mini project: E-commerce data</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 4: Data Storage</a><span>/</span><span>Mini Project</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Phase 4 Capstone · Polyglot Persistence</div>
+          <h1>Mini project: Design an E-Commerce Data Layer</h1>
+          <p class="hero-lead">No single database handles checkout orders, shopping carts, 50 MB product images, AND typo-tolerant search equally well. Combine everything from Phase 4 — <strong>B-Trees, ACID, replicas, sharding, Key-Value, Object Storage &amp; Search</strong> — into one cohesive, failure-resistant data architecture!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 25 minutes</span>
+            <span class="meta-pill">Combines 4.1–4.8</span>
+            <span class="meta-pill">Polyglot architecture</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Assign every e-commerce data type to the exact right storage engine — and explain <strong>what breaks</strong> on bad picks!</li>
+            <li>Spot why <strong>choosing Key-Value for orders</strong> destroys ACID safety and queryability.</li>
+            <li>Reason clearly about <strong>Search lagging behind the primary database</strong> during flash sales.</li>
+            <li>Defend your choices in plain English using a structured architecture rubric.</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="arch">
+        <h2 class="sec-h" data-toc="Reference data architecture"><span class="sec-num">1</span>The 4-engine e-commerce data blueprint</h2>
+        <div class="cmp-grid" style="grid-template-columns:1fr;">
+          <div class="cmp-card">
+            <svg viewBox="0 0 640 165" aria-label="Polyglot e-commerce data architecture">
+              <rect x="240" y="10" width="160" height="32" rx="7" fill="#161d26"/><text x="320" y="30" text-anchor="middle" font-size="10.2" font-weight="800" fill="#eef2f6">Stateless Java API Pods</text>
+              <line x1="270" y1="42" x2="86" y2="76" stroke="#245d6d" stroke-width="1.8"/>
+              <line x1="305" y1="42" x2="242" y2="76" stroke="#a87122" stroke-width="1.8"/>
+              <line x1="335" y1="42" x2="398" y2="76" stroke="#2b6848" stroke-width="1.8"/>
+              <line x1="370" y1="42" x2="554" y2="76" stroke="#464878" stroke-width="1.8"/>
+
+              <rect x="14" y="76" width="144" height="72" rx="8" fill="#e6eff1" stroke="#245d6d" stroke-width="1.8"/>
+              <text x="86" y="96" text-anchor="middle" font-size="9.5" font-weight="800" fill="#1a4c59">PostgreSQL (+Replicas)</text>
+              <text x="86" y="114" text-anchor="middle" font-size="7.6" fill="#2c3a44">Users · Orders · Payments</text>
+              <text x="86" y="128" text-anchor="middle" font-size="7.2" font-weight="700" fill="#245d6d">ACID + Source of truth</text>
+              <text x="86" y="140" text-anchor="middle" font-size="6.8" fill="#58636d">B-Tree indexes + HikariCP</text>
+
+              <rect x="170" y="76" width="144" height="72" rx="8" fill="#f7eedc" stroke="#a87122" stroke-width="1.8"/>
+              <text x="242" y="96" text-anchor="middle" font-size="9.5" font-weight="800" fill="#7a4f12">Redis / Key-Value</text>
+              <text x="242" y="114" text-anchor="middle" font-size="7.6" fill="#4f3915">Carts · Sessions · Cache</text>
+              <text x="242" y="128" text-anchor="middle" font-size="7.2" font-weight="700" fill="#a87122">Sub-ms TTL lookups</text>
+              <text x="242" y="140" text-anchor="middle" font-size="6.8" fill="#7a5b2b">Consistent hash ring</text>
+
+              <rect x="326" y="76" width="144" height="72" rx="8" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.8"/>
+              <text x="398" y="96" text-anchor="middle" font-size="9.5" font-weight="800" fill="#22593a">S3 Object + CDN</text>
+              <text x="398" y="114" text-anchor="middle" font-size="7.6" fill="#22593a">Product Photos · Invoices</text>
+              <text x="398" y="128" text-anchor="middle" font-size="7.2" font-weight="700" fill="#2b6848">Pre-signed direct URLs</text>
+              <text x="398" y="140" text-anchor="middle" font-size="6.8" fill="#3a6b4e">Lifecycle archive rules</text>
+
+              <rect x="482" y="76" width="144" height="72" rx="8" fill="#eaebf3" stroke="#464878" stroke-width="1.8"/>
+              <text x="554" y="96" text-anchor="middle" font-size="9.5" font-weight="800" fill="#464878">OpenSearch / Elastic</text>
+              <text x="554" y="114" text-anchor="middle" font-size="7.6" fill="#35375c">Catalog Text + Facets</text>
+              <text x="554" y="128" text-anchor="middle" font-size="7.2" font-weight="700" fill="#464878">Inverted index + BM25</text>
+              <text x="554" y="140" text-anchor="middle" font-size="6.8" fill="#54567a">Derived copy (CDC lag)</text>
+            </svg>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="builder">
+        <h2 class="sec-h" data-toc="Design & test your picks"><span class="sec-num">2</span>Interactive: test your storage choices (watch what breaks!)</h2>
+        <p>Pick a store for each of the 4 core e-commerce datasets. Unlike older drafts, if you pick <strong>Key-Value for Orders</strong>, our caption immediately drops the "healthy design" message and explains <em>exactly</em> what broke (lost ACID, broken joins/range queries, eviction risk)!</p>
+        <div class="calc-card" aria-label="E-commerce polyglot storage selector">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="mpOrders">1. Orders &amp; Payments</label><span>Source of truth</span></div>
+              <select id="mpOrders">
+                <option value="sql" selected>PostgreSQL (Relational SQL)</option>
+                <option value="kv">Redis (Key-Value Store)</option>
+                <option value="s3">S3 (Object Storage)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="mpCart">2. Live Shopping Carts &amp; Sessions</label><span>High churn, TTL</span></div>
+              <select id="mpCart">
+                <option value="kv" selected>Redis (Key-Value + TTL)</option>
+                <option value="s3">S3 (Object Storage)</option>
+                <option value="sql">PostgreSQL Primary</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="mpMedia">3. Product Images &amp; Invoice PDFs</label><span>Large binaries</span></div>
+              <select id="mpMedia">
+                <option value="s3" selected>S3 Object Storage + CDN</option>
+                <option value="sql">PostgreSQL BYTEA BLOB</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="mpSearch">4. Typo-tolerant Catalog Search</label><span>Full-text</span></div>
+              <select id="mpSearch">
+                <option value="search" selected>OpenSearch / Inverted Index</option>
+                <option value="like">SQL LIKE '%term%' on Primary</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="mpScore">4 / 4 healthy</div><div class="calc-big-lbl" id="mpStatus">Architecture health check</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="mpAcid">YES ✓</strong><span>ACID Orders</span></div>
+              <div class="calc-sub"><strong id="mpCartLat">~1 ms</strong><span>Cart latency</span></div>
+              <div class="calc-sub"><strong id="mpBackup">Lean</strong><span>DB backup size</span></div>
+              <div class="calc-sub"><strong id="mpSrchLat">~15 ms</strong><span>Search latency</span></div>
+            </div>
+            <div class="calc-note" id="mpCaption">Healthy polyglot design! Postgres protects orders &amp; money with strict ACID, Redis keeps carts sub-millisecond, S3+CDN offload images cheaply, and Search serves ranked queries off a derived inverted index.</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="mindset">
+        <h2 class="sec-h" data-toc="Think like an operator"><span class="sec-num">3</span>Think like an operator: what breaks at 2 AM?</h2>
+        <div class="mindset-card">
+          <div class="mindset-head">
+            <span class="mh-dot" style="background:#9c3838"></span><span class="mh-dot" style="background:#a87122"></span><span class="mh-dot" style="background:#2b6848"></span>
+            <span class="mh-url">prod-alert · Diwali Flash Sale · Data Layer Health</span>
+          </div>
+          <div class="mindset-mock">
+            <div class="mm-box"><strong>Postgres Primary</strong><span>CPU 48% · Connections 22/30 · Lag 0.4s</span></div>
+            <div class="mm-box"><strong>OpenSearch Cluster</strong><span>Sync lag 14s ⚠️ · Query p95 28 ms</span></div>
+            <div class="mm-box"><strong>Redis Carts</strong><span>RAM 61% · Evictions 0 · Hit 98.4%</span></div>
+            <div class="mm-box"><strong>S3 + CDN</strong><span>Hit 94% · 0 errors · Pre-signed active</span></div>
+          </div>
+          <div class="q-acc">
+            <details><summary>OpenSearch sync lag just jumped to 14 seconds — can customers get double-charged or buy out-of-stock items?</summary><p>No — as long as checkout reads live stock &amp; price straight from <strong>PostgreSQL</strong> and decrements atomically (<code>UPDATE ... WHERE stock &gt;= qty</code>)! Customers might briefly click a sold-out listing and see "Just sold out" on the product page, which is safe and expected.</p></details>
+            <details><summary>Redis RAM hits 98% and starts evicting keys — what breaks first?</summary><p>Temporary carts or login sessions disappear, irritating shoppers. <em>Crucially</em>, paid orders remain 100% safe inside PostgreSQL because Redis is NOT the source of truth for money!</p></details>
+            <details><summary>A bug runs <code>DROP TABLE coupons</code> on Primary — does the read replica save you?</summary><p><strong>NO!</strong> Destructive SQL replicates immediately to every read replica within milliseconds. Only point-in-time recovery (PITR) WAL backups stored safely in S3 save you!</p></details>
+            <details><summary>Every seller uploads 4K product photos during peak sale — why don't Java pods slow down?</summary><p>Because browsers upload directly to S3 via <strong>5-minute pre-signed URLs</strong>! Zero image bytes pass through Tomcat worker threads.</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Trace one checkout end-to-end"><span class="sec-num">4</span>Trace a shopper from search → checkout</h2>
+        <div id="mpPlayer"></div>
+      </section>
+
+      <section class="sec" id="exercise">
+        <h2 class="sec-h" data-toc="Written reasoning prompt"><span class="sec-num">5</span>Your written design defense (Phase 4 sign-off)</h2>
+        <div class="callout amber"><strong class="cl">Write down your reasoning before moving to Phase 5!</strong>Using a scratchpad or notebook, write 1–2 sentences explaining <strong>each</strong> of your 4 storage choices — and explicitly answer:
+          <ul style="margin:0.45rem 0 0 1.2rem;">
+            <li>Why can't we drop PostgreSQL and put orders in Redis Key-Value?</li>
+            <li><strong>What specifically happens if OpenSearch falls 30 seconds behind PostgreSQL</strong> (both to the shopper's screen AND to inventory correctness)?</li>
+            <li>Where would you shard first once the store hits 500M orders — and by which shard key?</li>
+          </ul>
+        </div>
+        <details class="hint-box"><summary>Compare with a strong sample defense</summary><p><strong>1) Orders → PostgreSQL:</strong> Strict ACID transactions, foreign keys, joins, and durable WAL/PITR backups; Key-Value risks eviction, corrupt balances, and breaks order history queries.<br><strong>2) Search 30s behind DB:</strong> Shoppers may briefly see slightly stale prices or sold-out listings in search results (UX annoyance), <em>but inventory &amp; pricing stay 100% safe</em> because the product page and checkout always re-verify &amp; decrement inside PostgreSQL atomically.<br><strong>3) First shard:</strong> Shard <code>orders</code> by <code>user_id</code> (or <code>tenant_id</code>) only after exhausting indexes/caching/replicas — keeps a shopper's orders co-located in 1 shard while using Snowflake/UUIDv7 IDs globally!</p></details>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">6</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 5 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="next">
+        <h2 class="sec-h" data-toc="Ready for Phase 5?"><span class="sec-num">7</span>Phase 4 complete!</h2>
+        <div class="takeaways"><h3>What you've mastered in Phase 4</h3><ul>
+          <li>B-Tree vs. LSM-Tree storage engines &amp; leftmost-prefix composite indexes.</li>
+          <li>MVCC, row-lock lifetime, Write Skew, Repeatable Read vs. Serializable + <code>40001</code> retries.</li>
+          <li>Read replicas, sync vs. async lag, read-your-own-writes &amp; modest HikariCP pool sizing.</li>
+          <li>Vertical vs. horizontal sharding, consistent hashing with vnodes, 4 NoSQL families, S3 pre-signed URLs &amp; inverted-index search!</li>
+        </ul></div>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://dataintensive.net/" target="_blank" rel="noopener noreferrer"><strong>Designing Data-Intensive Applications</strong><span>The complete Phase 4 companion (Ch. 2, 3, 5, 6, 7 &amp; 11).</span></a>
+          <a class="ref-card" href="https://www.postgresql.org/docs/current/transaction-iso.html" target="_blank" rel="noopener noreferrer"><strong>PostgreSQL — Transaction Isolation</strong><span>Official MVCC, snapshot &amp; SSI docs.</span></a>
+          <a class="ref-card" href="https://github.com/brettwooldridge/HikariCP/wiki/About-Pool-Sizing" target="_blank" rel="noopener noreferrer"><strong>HikariCP — About Pool Sizing</strong><span>Why smaller pools beat huge pools!</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="4-8-search-inverted-indexes.html">← 4.8 Search &amp; inverted indexes</a><a class="btn-solid" href="5-1-queues-workers.html">Continue to 5.1 (Queues &amp; workers) →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const oEl = document.getElementById('mpOrders'), cEl = document.getElementById('mpCart'), mEl = document.getElementById('mpMedia'), sEl = document.getElementById('mpSearch');
+      function upd() {
+        const o = oEl.value, c = cEl.value, m = mEl.value, s = sEl.value;
+        const issues = [];
+        let okCount = 0;
+
+        if (o === 'sql') okCount++;
+        else if (o === 'kv') issues.push('BROKEN ORDERS (Key-Value): No multi-row ACID, no joins/range queries ("orders last month"), and RAM eviction risk can lose paid orders!');
+        else issues.push('BROKEN ORDERS (Object Storage): Cannot run atomic balance updates, unique constraints, or row queries inside immutable S3 files!');
+
+        if (c === 'kv') okCount++;
+        else if (c === 's3') issues.push('SLOW CARTS (S3): Immutable full-object rewrites add ~80 ms+ per button click on hot carts!');
+        else issues.push('HEAVY CARTS (Postgres): Every abandoned cart click burns Primary write I/O & vacuum churn.');
+
+        if (m === 's3') okCount++;
+        else issues.push('BLOATED DB (Postgres BYTEA): Product photos explode pg_dump backup size and push hot indexes out of RAM!');
+
+        if (s === 'search') okCount++;
+        else issues.push('SLOW SEARCH (SQL LIKE): Leading % wildcards defeat B-Trees — full table scans & zero typo/BM25 ranking!');
+
+        document.getElementById('mpScore').textContent = `${okCount} / 4 healthy`;
+        document.getElementById('mpStatus').textContent = issues.length === 0 ? 'All 4 data engines match their workload!' : `${issues.length} design defect(s) detected!`;
+        document.getElementById('mpAcid').textContent = o === 'sql' ? 'YES ✓' : 'NO ✕';
+        document.getElementById('mpCartLat').textContent = c === 'kv' ? '~1 ms' : c === 'sql' ? '~10 ms' : '~90 ms!';
+        document.getElementById('mpBackup').textContent = m === 's3' ? 'Lean' : 'Bloated!';
+        document.getElementById('mpSrchLat').textContent = s === 'search' ? '~15 ms' : '800+ ms!';
+        document.getElementById('mpCaption').textContent = issues.length === 0
+          ? 'Healthy polyglot design! Postgres protects orders & money with strict ACID, Redis keeps carts sub-millisecond, S3+CDN offload images cheaply, and Search serves ranked queries off a derived inverted index.'
+          : issues.join(' · ');
+      }
+      [oEl, cEl, mEl, sEl].forEach(el => el.addEventListener('change', upd)); upd();
+
+      SDEngine.createSeqPlayer('mpPlayer', {
+        lanes: [
+          { icon: '🌐', name: 'Shopper', sub: 'Priya' },
+          { icon: '🔎', name: 'Search / CDN', sub: 'Read & media' },
+          { icon: '⚡', name: 'Redis', sub: 'Cart & cache' },
+          { icon: '🐘', name: 'PostgreSQL', sub: 'Orders & ACID' },
+        ],
+        chapters: [
+          { label: 'Discovery → safe ACID checkout', steps: [
+            { from: 0, to: 1, pill: 'GET /search?q=shoe + img', tone: 'info', states: [['Browsing', 'info'], ['BM25 + CDN HIT', 'ok'], ['Idle', 'neutral'], ['Idle (0 load!)', 'ok']], title: 'Step 1: Search & images stay off Postgres!', body: 'OpenSearch serves ranked matches; CDN serves product WebP photos directly.', why: 'Authoritative database stays protected for paying customers!', wireTitle: 'Discovery', wire: 'Search p95: 14 ms · CDN hit ratio: 94%' },
+            { from: 0, to: 2, pill: 'Add item to cart (TTL 7d)', tone: 'ok', states: [['Shopping', 'ok'], ['Idle', 'neutral'], ['Saved ~1 ms', 'ok'], ['Idle', 'neutral']], title: 'Step 2: Fast ephemeral cart write in Redis', body: 'Adding/removing items hits sub-ms Key-Value storage with automatic expiry.', why: 'Abandoned carts clean themselves up with zero DB bloat.', wireTitle: 'Redis', wire: 'HSET cart:priya sku:42 1; EXPIRE 604800' },
+            { from: 0, to: 3, pill: 'POST /checkout (ACID TX)', tone: 'ok', states: [['Paying...', 'info'], ['Idle', 'neutral'], ['Clear cart later', 'info'], ['Re-verify & COMMIT!', 'ok']], title: 'Step 3: Checkout verifies live truth in Postgres!', body: 'Postgres checks authoritative price & runs atomic `UPDATE stock = stock - 1 WHERE stock >= 1` inside one tiny transaction.', why: 'Even if Search lagged 14s behind, overselling or stale-price billing is impossible!', wireTitle: 'SQL TX', wire: 'BEGIN;\nUPDATE products SET stock=stock-1 WHERE id=42 AND stock>=1;\nINSERT INTO orders ...;\nCOMMIT;' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'If you mistakenly put e-commerce Orders inside Redis Key-Value instead of PostgreSQL, what breaks immediately?', o: ['Nothing — Redis is faster', 'Loss of multi-row ACID guarantees, broken joins/range queries ("orders last month"), and eviction risk on paid orders!', 'Images vanish', 'TLS stops working'], a: 1, ok: 'Exact! Try selecting Key-Value for Orders in the simulator above to see the live defect!', no: 'Redis is built for fast volatile keys, not strict financial order truth.' },
+        { q: 'During a flash sale, OpenSearch lags 15 seconds behind PostgreSQL. What protects stock from overselling?', o: ['Making Redis bigger', 'Checkout always verifies price and runs an atomic conditional decrement inside PostgreSQL!', 'Increasing TTL', 'Adding more CDN edge PoPs'], a: 1, ok: 'Spot on! Search is for discovery; Postgres enforces correctness.', no: 'Authoritative transactions must always run on the primary database.' },
+        { q: 'An engineer accidentally runs `DROP TABLE orders` on Primary. What saves your company?', o: ['Async read replicas', 'Point-in-time recovery (PITR) backups stored safely in S3!', 'Consistent hashing', 'Sticky sessions'], a: 1, ok: 'Yes! Replicas faithfully replay destructive DROP statements too!', no: 'Only immutable off-box backups/PITR recover accidental deletes.' },
+        { q: 'Why does the reference blueprint pair S3 + CDN instead of Postgres `BYTEA` for product images?', o: ['Images are illegal in SQL', 'Keeps DB backups/RAM lean and serves static images from edge PoPs cheaply via pre-signed URLs!', 'CDN supports JOINs', 'SQL lacks HTTPS'], a: 1, ok: 'Exact! Right tool for large immutable blobs.', no: 'Keep big media files out of relational tables.' },
+        { q: 'In Phase 4 overall, what is the golden rule of polyglot persistence?', o: ['Use all 6 database types in every microservice', 'Default to PostgreSQL and add specialized stores (Redis, S3, Search, Wide-Column, Graph) only for clear access-pattern or scale wins!', 'Never use SQL after 10K users', 'Use MongoDB for everything'], a: 1, ok: 'Spot on! Every extra engine adds operational cost — earn it with a concrete problem!', no: 'Simplicity wins until a real bottleneck justifies another store.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

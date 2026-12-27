@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 2.5: Clean Code Habits &amp; Immutability (Java) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="25">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>2.5 Clean code &amp; immutability</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 2: LLD (Java)</a><span>/</span><span>Lesson 2.5</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 2.5 · Phase 2 LLD Foundations (Java)</div>
+          <h1>Clean code habits &amp; immutability (Java)</h1>
+          <p class="hero-lead">Big design patterns solve big problems, yet <strong>six tiny daily habits</strong> prevent 80% of production Java bugs: immutable <strong><code>record</code>s</strong>, defensive copying, typed value objects, flat guard clauses, honest <code>Optional</code>s, and never swallowing exceptions silently.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">Builds on 2.4</span>
+            <span class="meta-pill">Java 21 · Effective Java Item 17</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Explain why immutable objects are thread-safe by default and safe as <code>HashMap</code> keys.</li>
+            <li>Write validated Java 21 <code>record</code>s — and close the sneaky shallow-immutability trap with <code>List.copyOf()</code>.</li>
+            <li>Replace nested arrow-head <code>if</code> pyramids with readable early-return guard clauses.</li>
+            <li>Eliminate <code>NullPointerException</code> surprises and silent empty <code>catch</code> blocks.</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="why">
+        <h2 class="sec-h" data-toc="Why mutability bites"><span class="sec-num">1</span>Why shared mutable objects cause mystery bugs</h2>
+        <p>Imagine <strong>Maya</strong> builds an e-commerce cart helper that passes a <code>Price</code> object to both a tax service and an async receipt logger. One afternoon a coupon helper mutates <code>price.setAmount(...)</code> in place so it can "temporarily" show a preview — and suddenly customers get billed the <em>preview</em> amount or receipts disagree with invoices!</p>
+        <p>When an object is <strong>immutable</strong> (cannot change after birth), you can pass it freely to 10 threads, store it in a cache, or use it as a <code>HashMap</code> key without ever copying defensively at every call site or worrying who modified it last.</p>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Immutable object</strong><p>An object whose state can never change after its constructor finishes.</p><div class="v-ex">Java <code>String</code>, <code>LocalDate</code>, <code>BigDecimal</code>, and well-built <code>record</code>s!</div></div>
+          <div class="vocab-card"><strong>Shallow immutability</strong><p>Making a field reference <code>final</code> while the object inside (like an <code>ArrayList</code>) can still be mutated!</p><div class="v-ex"><code>record Order(List&lt;Item&gt; items)</code> without <code>List.copyOf()</code> is shallow!</div></div>
+          <div class="vocab-card"><strong>Value Object</strong><p>A small immutable class identified by its <em>value</em> rather than an ID.</p><div class="v-ex">Two <code>Money(500, "INR")</code> objects are completely interchangeable.</div></div>
+          <div class="vocab-card"><strong>Guard clause</strong><p>A quick early <code>if (...) return/throw;</code> at the top of a method that rejects bad inputs immediately.</p><div class="v-ex">Keeps the main "happy path" flat at zero extra indentation!</div></div>
+          <div class="vocab-card"><strong>Defensive copy</strong><p>Copying an incoming or outgoing mutable collection so external code can't mutate your internal state.</p><div class="v-ex"><code>items = List.copyOf(items);</code> inside a constructor.</div></div>
+          <div class="vocab-card"><strong>Fail fast</strong><p>Validating inputs right at object birth so illegal states crash loudly at the bug's source instead of 10 methods later.</p><div class="v-ex"><code>if (paise &lt; 0) throw new IllegalArgumentException();</code></div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Mutable vs. immutable"><span class="sec-num">3</span>Mutable is not safe to share</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>✕ Mutable bean (race &amp; aliasing!)</h3>
+            <svg viewBox="0 0 320 86" aria-label="Mutable object shared bug">
+              <rect x="12" y="14" width="76" height="24" rx="5" fill="#e6eff1" stroke="#245d6d" stroke-width="1.3"/><text x="50" y="29" text-anchor="middle" font-size="7.6" font-weight="700" fill="#1c2128">Thread A</text>
+              <rect x="12" y="48" width="76" height="24" rx="5" fill="#f6e7e7" stroke="#9c3838" stroke-width="1.3"/><text x="50" y="63" text-anchor="middle" font-size="7.6" font-weight="700" fill="#8f2d2d">Thread B</text>
+              <line x1="88" y1="26" x2="188" y2="38" stroke="#245d6d" stroke-width="1.5"/>
+              <line x1="88" y1="60" x2="188" y2="48" stroke="#9c3838" stroke-width="1.8"/>
+              <rect x="188" y="22" width="118" height="42" rx="7" fill="#f6e7e7" stroke="#9c3838" stroke-width="1.5"/><text x="247" y="40" text-anchor="middle" font-size="8.2" font-weight="800" fill="#1c2128">Price.setAmt()</text><text x="247" y="54" text-anchor="middle" font-size="7" fill="#8f2d2d">Silently overwritten!</text>
+            </svg>
+            <p>Thread B alters shared state behind Thread A's back — breaks <code>HashMap</code> keys too if fields in <code>hashCode()</code> mutate!</p>
+          </div>
+          <div class="cmp-card"><h3>✓ Immutable Java <code>record</code></h3>
+            <svg viewBox="0 0 320 86" aria-label="Immutable record safety">
+              <rect x="12" y="22" width="84" height="40" rx="7" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="54" y="40" text-anchor="middle" font-size="8" font-weight="800" fill="#1c2128">Money(₹500)</text><text x="54" y="53" text-anchor="middle" font-size="6.8" fill="#22593a">final · read-only</text>
+              <line x1="96" y1="36" x2="176" y2="28" stroke="#2b6848" stroke-width="1.6"/>
+              <line x1="96" y1="48" x2="176" y2="56" stroke="#2b6848" stroke-width="1.6" stroke-dasharray="3 2"/>
+              <rect x="176" y="14" width="130" height="24" rx="5" fill="#e6eff1" stroke="#245d6d" stroke-width="1.3"/><text x="241" y="29" text-anchor="middle" font-size="7.5" font-weight="700" fill="#1c2128">Thread A reads ₹500 ✓</text>
+              <rect x="176" y="46" width="130" height="24" rx="5" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.3"/><text x="241" y="61" text-anchor="middle" font-size="7.5" font-weight="700" fill="#22593a">plus(100) → NEW ₹600 ✓</text>
+            </svg>
+            <p>Thread-safe with zero locks, safe as a <code>Map</code> key, and guaranteed valid from birth!</p>
+          </div>
+        </div>
+        <div class="callout"><strong class="cl">Subtle Java trap · Shallow immutability in <code>record</code>s</strong>Writing <code>record Order(List&lt;String&gt; items) {}</code> makes only the <em>reference</em> final — not the list contents! Always add <code>items = List.copyOf(items);</code> in a compact constructor so callers modifying the original <code>ArrayList</code> can never corrupt your Order.</div>
+      </section>
+
+      <section class="sec" id="habits">
+        <h2 class="sec-h" data-toc="Before vs. After habits"><span class="sec-num">4</span>Clean habits in Java (Before vs. After)</h2>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Before — Nested "arrow-head" if pyramid</span><span>Cancel.java</span></div>
+            <pre>public String cancel(Order o) {
+  if (o != null) {
+    if (!o.shipped()) {
+      if (o.ownerMatches()) {
+        o.markCancelled();
+        return "ok";
+      } else { return "forbidden"; }
+    } else { return "shipped"; }
+  } else { return "missing"; }
+}</pre>
+            <div class="code-box-note">Every error case hides 5 tabs away from its own <code>if</code> condition!</div>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ After — Flat early-return guard clauses</span><span>Cancel.java</span></div>
+            <pre>public String cancel(Order o) {
+  if (o == null) return "missing";
+  if (o.shipped()) return "shipped";
+  if (!o.ownerMatches()) return "forbidden";
+
+  // Happy path sits calmly at column 0!
+  o.markCancelled();
+  return "ok";
+}</pre>
+            <div class="code-box-note">Easy to scan vertically in 3 seconds — every failure handled next to its check.</div>
+          </div>
+        </div>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Before — Primitive obsession &amp; float money</span><span>Pay.java</span></div>
+            <pre>// Easy to swap (userId, amount) by accident!
+void refund(long userId, long orderId, double amt) {
+  // 0.1 + 0.2 = 0.30000000000000004!
+  try { gateway.refund(orderId, amt); }
+  catch (Exception e) {} // SWALLOWED SILENTLY!
+}</pre>
+            <div class="code-box-note">Swapping two <code>long</code> args compiles silently; empty catch hides failed refunds forever!</div>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ After — Value Objects + exact integer paise</span><span>Money.java</span></div>
+            <pre>public record Money(long paise, String cur) {
+  public Money {
+    if (paise &lt; 0) throw new IllegalArgumentException();
+    Objects.requireNonNull(cur);
+  }
+  public Money plus(Money o) {
+    if (!cur.equals(o.cur)) throw new IllegalArgumentException();
+    return new Money(paise + o.paise, cur);
+  }
+}
+public record Order(String id, List&lt;String&gt; items) {
+  public Order { items = List.copyOf(items); }
+}</pre>
+            <div class="code-box-note">Exact integer money, currency checks, and defensive <code>List.copyOf</code> immutability!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 sneaky Java clean-code traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · MUTATING A MAP KEY</span><h4>Entry "vanishes" inside a <code>HashMap</code>!</h4></div>
+            <p>A developer puts a mutable <code>Customer</code> object into a <code>HashMap</code>, then calls <code>c.setEmail("new@...")</code>. Calling <code>map.get(c)</code> suddenly returns <code>null</code> even though the key is inside the map!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Changing a field used by <code>hashCode()</code> changes which bucket the map searches — stranding the entry in the wrong bucket! <strong>Fix:</strong> Always use immutable types (<code>String</code>, <code>UUID</code>, <code>record</code>) as <code>Map</code>/<code>Set</code> keys.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · NULL INSIDE OPTIONAL</span><h4>Returning <code>null</code> from a method typed <code>Optional&lt;User&gt;</code></h4></div>
+            <p>A repo returns <code>return null;</code> instead of <code>Optional.empty()</code>, crashing callers who immediately chain <code>findUser(id).map(...)</code>.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Never return <code>null</code> for an <code>Optional</code> method (or pass <code>Optional</code> as a field/parameter everywhere). Use <code>Optional.empty()</code> or <code>Optional.ofNullable(...)</code>!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · LIST.COPYOF NULL TRAP</span><h4><code>List.copyOf()</code> throws on lists containing <code>null</code></h4></div>
+            <p>An API receives a JSON array <code>["milk", null, "bread"]</code> and calls <code>List.copyOf(items)</code> inside a <code>record</code>, throwing <code>NullPointerException</code>!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Unlike <code>new ArrayList&lt;&gt;</code>, <code>List.copyOf()</code> rejects <code>null</code> elements strictly — which is great for catching bad data! Validate/filter nulls at the Controller boundary before constructing domain records.</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Make value objects and DTOs immutable using Java 21 <code>record</code>s.</li>
+            <li>Defensively copy incoming mutable lists/maps via <code>List.copyOf</code> / <code>Map.copyOf</code>.</li>
+            <li>Use exact integer minor units (<code>long paise</code>) or <code>BigDecimal</code> for currency.</li>
+            <li>Return <code>Optional&lt;T&gt;</code> for "might be absent" lookup methods instead of silent <code>null</code>.</li>
+            <li>Validate inputs once at object construction (fail fast!) and flatten nested checks with guard clauses.</li>
+            <li>Wrap raw IDs/amounts in small domain types (<code>OrderId</code>, <code>Money</code>) to stop swapped-arg bugs.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't write empty <code>catch (Exception e) {}</code> blocks — always log with context or rethrow!</li>
+            <li>Don't use mutable objects as <code>HashMap</code> or <code>HashSet</code> keys.</li>
+            <li>Don't return internal mutable <code>ArrayList</code> references directly from getters.</li>
+            <li>Don't use <code>float</code> or <code>double</code> for money, taxes, or wallet balances.</li>
+            <li>Don't return <code>null</code> when a method promises <code>Optional&lt;T&gt;</code>.</li>
+            <li>Don't assume a <code>record</code> automatically deep-copies nested mutable collections.</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>Immutability</strong> eliminates aliasing bugs, race conditions, and broken <code>HashMap</code> keys.</li>
+          <li>Always close shallow immutability in Java <code>record</code>s using <code>List.copyOf()</code> / <code>Map.copyOf()</code>.</li>
+          <li>Flat <strong>guard clauses</strong> + typed value objects (<code>Money</code>) make Java calm and bug-resistant.</li>
+          <li>Never swallow exceptions silently or store money in <code>float</code>/<code>double</code>.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Spot <strong>two bugs</strong> in this snippet: <code>public record Cart(List&lt;String&gt; items, double total) {}</code> when called with <code>Cart c = new Cart(myList, 0.1 + 0.2); myList.clear();</code> — and rewrite it cleanly in 5 lines of Java 21!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Bug 1: <strong>shallow immutability</strong> — <code>myList.clear()</code> empties <code>c.items()</code>! Bug 2: <strong>floating-point money</strong> — <code>0.1 + 0.2 = 0.30000000000000004</code>. Fix: <code>public record Cart(List&lt;String&gt; items, long totalPaise) { public Cart { items = List.copyOf(items); if (totalPaise &lt; 0) throw new IllegalArgumentException(); } }</code>.</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Record.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 — Record Docs</strong><span>Compact constructors &amp; canonical immutable DTOs.</span></a>
+          <a class="ref-card" href="https://www.oreilly.com/library/view/effective-java-3rd/9780134686097/" target="_blank" rel="noopener noreferrer"><strong>Effective Java — Item 17</strong><span>"Minimize mutability" — why immutable value classes shine.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="2-4-solid-principles.html">← 2.4 SOLID principles</a><a class="btn-solid" href="2-6-creational-patterns.html">2.6 Creational patterns →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why does `record Cart(List<Item> items) {}` still need `items = List.copyOf(items);`?', o: ['Java rejects List fields without it', 'Records only make the reference `final` — callers can still mutate the original `ArrayList` unless defensively copied!', 'List.copyOf doubles CPU speed', 'It converts List into JSON'], a: 1, ok: 'Exact! Shallow immutability leaves mutable collections exposed.', no: 'Always copy incoming mutable collections inside compact constructors!' },
+        { q: 'Why does mutating a field used in `hashCode()` break a `HashMap`?', o: ['Java deletes the whole map', 'The key\'s bucket hash changes, so future `get(key)` looks in the wrong bucket and returns `null`!', 'Threads deadlock automatically', 'Values become negative'], a: 1, ok: 'Spot on! Immutable keys keep hash buckets rock-steady.', no: 'Never mutate objects stored as `HashMap` or `HashSet` keys.' },
+        { q: 'What is the main advantage of early-return guard clauses over nested `if/else` pyramids?', o: ['They avoid bytecode compilation', 'Bad inputs fail immediately at the top, keeping the happy path flat and easy to scan', 'They run in parallel across cores', 'They replace unit tests'], a: 1, ok: 'Yes! Flat code dramatically reduces mental load.', no: 'Guard clauses handle edge cases immediately so core logic stays clear.' },
+        { q: 'Why should money be stored in `long paise` or `BigDecimal` instead of `double`?', o: ['double rejects numbers above 1,000', 'Binary floating-point causes rounding errors like `0.1 + 0.2 = 0.30000000000000004`', 'SQL rejects decimal math', 'Java deprecated double'], a: 1, ok: 'Exact! Integer minor units keep financial ledgers penny-accurate.', no: 'Never use `float` or `double` for money.' },
+        { q: 'What happens if a method returning `Optional<User>` executes `return null;`?', o: ['Java converts it safely to `Optional.empty()`', 'Callers chaining `.map()` or `.isPresent()` crash with `NullPointerException`!', 'It retries the SQL query', 'Nothing — both behave identically'], a: 1, ok: 'Spot on! Always return `Optional.empty()` when absent.', no: 'Returning `null` defeats the entire purpose of `Optional`!' },
+        { q: 'Why are empty `catch (Exception e) {}` blocks dangerous in production?', o: ['They slow GC pause times', 'They erase evidence of real failures, making outages look silently "successful" until customers complain!', 'They crash the compiler', 'They leak TLS keys'], a: 1, ok: 'Yes! Always handle, log with trace context, or rethrow exceptions.', no: 'Silent failure is one of the hardest bugs to diagnose at 2 AM.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

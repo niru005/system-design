@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 0.6: Opening a Website, Step by Step | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="06">
+  <div class="mob-bar">
+    <a class="mob-bar-brand" href="index.html"><span>0.6 Opening a website</span></a>
+    <button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button>
+  </div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar" aria-label="Course navigation"></aside>
+
+    <main class="content-wrap">
+      <div class="crumb">
+        <a href="index.html">Course map</a><span>/</span>
+        <a href="index.html#phases">Phase 0: How the Internet Talks</a><span>/</span>
+        <span>Lesson 0.6</span>
+      </div>
+
+      <!-- HERO -->
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 0.6 · Flagship Redesign Preview</div>
+          <h1>Opening a website, step by step</h1>
+          <p class="hero-lead">Type an address, press Enter, and a page appears in a blink. Follow one real browser request across DNS, TCP, TLS 1.3, HTTP, and caching — and see the exact message travelling on the wire at every step.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">Builds on 0.1–0.5</span>
+            <span class="meta-pill">Checked against RFC 9293, 8446, 9113, 9114 &amp; 6298</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Explain the five stages between pressing Enter and seeing pixels on screen.</li>
+            <li>Tell a cold first visit apart from a fast cached repeat visit — and estimate how round trips add up.</li>
+            <li>Trace why packet loss triggers a ~1 second wait (RFC 6298) and how HTTP/3 is discovered safely.</li>
+            <li>Diagnose which layer broke when a website hangs, refuses a connection, or returns 503.</li>
+          </ul>
+        </div>
+      </header>
+
+      <!-- SECTION 1: WHY IT MATTERS + DARK CALCULATOR -->
+      <section class="sec" id="why-it-exists">
+        <h2 class="sec-h" data-toc="Why one request matters"><span class="sec-num">1</span>Why one request matters</h2>
+        <p>Every distributed system you will ever design — from a tiny blog to a food-delivery app serving millions — starts with <strong>one user waiting on one round trip</strong>. When a page feels slow, adding bigger servers rarely helps if the browser is spending 300 ms just shaking hands across an ocean.</p>
+        <p>Use the sliders below to see how <strong>distance</strong>, <strong>protocol</strong>, <strong>caching</strong>, and <strong>backend work</strong> combine into the wait a real person feels. <em>All timings are simplified educational estimates to build intuition.</em></p>
+
+        <div class="calc-card" aria-label="Request latency estimator">
+          <div class="calc-left">
+            <div>
+              <div class="calc-row-top"><label for="cRtt">One network round trip (RTT)</label><span id="vRtt">40 ms</span></div>
+              <input type="range" id="cRtt" min="5" max="200" step="5" value="40">
+            </div>
+            <div>
+              <div class="calc-row-top"><label for="cDb">Server &amp; database work</label><span id="vDb">25 ms</span></div>
+              <input type="range" id="cDb" min="5" max="300" step="5" value="25">
+            </div>
+            <div>
+              <div class="calc-row-top"><label for="cProto">Connection &amp; protocol</label></div>
+              <select id="cProto">
+                <option value="h2">HTTPS · TLS 1.3 + HTTP/2 (modern default)</option>
+                <option value="h3">HTTPS · HTTP/3 over QUIC (repeat / Alt-Svc)</option>
+                <option value="h1">Plain HTTP · HTTP/1.1 (no TLS, extra serial stalls)</option>
+                <option value="tls12">HTTPS · Older TLS 1.2 + HTTP/2</option>
+              </select>
+            </div>
+            <div>
+              <div class="calc-row-top"><label for="cCache">Browser DNS &amp; connection cache</label></div>
+              <select id="cCache">
+                <option value="cold">Cold visit (brand-new site)</option>
+                <option value="warm">Repeat visit (warm DNS + open socket)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="calc-right">
+            <div>
+              <div class="calc-big" id="cTotal">185 ms</div>
+              <div class="calc-big-lbl">Estimated time to first useful byte (simplified)</div>
+            </div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="cTrips">4</strong><span>round trips before HTML arrives</span></div>
+              <div class="calc-sub"><strong id="cWire">160 ms</strong><span>spent travelling the network</span></div>
+            </div>
+            <div class="calc-note" id="cNote">On a cold visit, the browser spends more time introducing itself (DNS + TCP + TLS) than the server spends building the page!</div>
+            <p class="calc-disclaimer">Simplified simulation: ignores CPU parsing, images, and Wi-Fi jitter. Plain HTTP skips TLS, yet HTTP/1.1 lacks multiplexing so multi-asset pages often feel slower — never confuse that with encryption being faster than unencrypted bytes.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 2: INTERACTIVE EXPLORER -->
+      <section class="sec" id="five-stages">
+        <h2 class="sec-h" data-toc="The five stages"><span class="sec-num">2</span>Each stage up close</h2>
+        <p>Before watching the animation, click any slice on the lifecycle wheel (or any tab) to see what each stage does in plain words, at home, and on a real server.</p>
+        <div id="lifecycleExplorer"></div>
+      </section>
+
+      <!-- SECTION 3: SIDE-BY-SIDE COMPARISON -->
+      <section class="sec" id="cold-vs-warm">
+        <h2 class="sec-h" data-toc="Cold vs. repeat visit"><span class="sec-num">3</span>Cold visit vs. repeat visit</h2>
+        <p>Most websites load fast on your second visit for one simple reason: your browser and OS <strong>remember</strong> answers so they don't repeat expensive round trips.</p>
+        <div class="cmp-grid">
+          <div class="cmp-card">
+            <h3>Cold first visit (4+ round trips)</h3>
+            <svg viewBox="0 0 320 112" aria-label="Cold visit diagram">
+              <rect x="12" y="34" width="66" height="44" rx="8" fill="#ffffff" stroke="#245d6d" stroke-width="1.6"/>
+              <text x="45" y="60" text-anchor="middle" font-size="10" font-weight="800" fill="#1c2128">Browser</text>
+              <rect x="127" y="14" width="66" height="32" rx="7" fill="#f7eedc" stroke="#a87122" stroke-width="1.5"/>
+              <text x="160" y="34" text-anchor="middle" font-size="9.5" font-weight="700" fill="#7a4f12">DNS</text>
+              <rect x="242" y="34" width="66" height="44" rx="8" fill="#ffffff" stroke="#464878" stroke-width="1.6"/>
+              <text x="275" y="60" text-anchor="middle" font-size="10" font-weight="800" fill="#1c2128">Server</text>
+              <line x1="78" y1="42" x2="127" y2="30" stroke="#a87122" stroke-width="1.7"/>
+              <line x1="193" y1="30" x2="242" y2="42" stroke="#b8b1a3" stroke-width="1.3" stroke-dasharray="3 3"/>
+              <line x1="78" y1="54" x2="242" y2="54" stroke="#245d6d" stroke-width="1.7"/>
+              <line x1="78" y1="68" x2="242" y2="68" stroke="#464878" stroke-width="1.7"/>
+              <text x="160" y="88" text-anchor="middle" font-size="8.4" font-weight="700" fill="#626872">1. DNS  ·  2. TCP SYN/ACK  ·  3. TLS 1.3  ·  4. HTTP GET</text>
+            </svg>
+            <p>Nothing is saved yet. The browser looks up the IP address, opens a reliable TCP connection, negotiates encryption keys, and only <em>then</em> asks for the page.</p>
+          </div>
+          <div class="cmp-card">
+            <h3>Repeat visit (1 round trip — or 0!)</h3>
+            <svg viewBox="0 0 320 112" aria-label="Repeat visit diagram">
+              <rect x="12" y="34" width="66" height="44" rx="8" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.6"/>
+              <text x="45" y="54" text-anchor="middle" font-size="10" font-weight="800" fill="#1c2128">Browser</text>
+              <text x="45" y="67" text-anchor="middle" font-size="7.6" font-weight="700" fill="#2b6848">Cached IP</text>
+              <rect x="242" y="34" width="66" height="44" rx="8" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.6"/>
+              <text x="275" y="54" text-anchor="middle" font-size="10" font-weight="800" fill="#1c2128">Server</text>
+              <text x="275" y="67" text-anchor="middle" font-size="7.6" font-weight="700" fill="#2b6848">Keep-alive</text>
+              <line x1="78" y1="56" x2="242" y2="56" stroke="#2b6848" stroke-width="2.2"/>
+              <text x="160" y="47" text-anchor="middle" font-size="8.6" font-weight="800" fill="#2b6848">HTTP GET straight over open pipe</text>
+              <text x="160" y="88" text-anchor="middle" font-size="8.4" font-weight="700" fill="#626872">Skips DNS + TCP + TLS (TTL &amp; keep-alive save ~3 RTTs!)</text>
+            </svg>
+            <p>With a warm DNS entry (before its <strong>TTL</strong> expires) and an already-open encrypted connection, the browser sends the request immediately — often cutting load time by 60–75%.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 4: CHAPTERED SEQUENCE LANE PLAYER -->
+      <section class="sec" id="watch-it">
+        <h2 class="sec-h" data-toc="Watch one website load"><span class="sec-num">4</span>Watch one website load</h2>
+        <p>Four chapters, one request. Press <strong>Play</strong> and watch the dot travel across the swimlanes — solid arrows are requests, dashed arrows are replies. Click any row to jump straight there, and read the <strong>dark wire panel</strong> below to see the exact packet details.</p>
+        <div id="websitePlayer"></div>
+      </section>
+
+      <!-- SECTION 5: FAILURE MINDSET (like login security check) -->
+      <section class="sec" id="failure-mindset">
+        <h2 class="sec-h" data-toc="Think like an operator"><span class="sec-num">5</span>Think like an operator: what can go wrong?</h2>
+        <p>Builders ask <em>"how do I make this page load?"</em> Good engineers also ask <em>"what breaks on a messy train network or during a deploy?"</em> Open each question on the right to see what actually happens.</p>
+        <div class="mindset-card">
+          <div class="mock-browser">
+            <div class="mock-bar">🔒 https://northwind-shop.example/home</div>
+            <div class="mock-page">
+              <strong>Northwind Supplies</strong>
+              Fresh coffee beans delivered in 24 hours.
+              <div class="mock-btn">Browse Catalogue</div>
+            </div>
+            <div class="mock-cap">Every innocent URL hides 5 separate network hops that can time out, lie, or drop packets.</div>
+          </div>
+          <div class="q-acc">
+            <details><summary>What if DNS is completely down — even though I visited yesterday?</summary><p>If the saved DNS answer is still inside its <strong>TTL (Time To Live)</strong>, your browser skips DNS and loads the site normally! That's why caching can mask a DNS outage until entries expire.</p></details>
+            <details><summary>What's the difference between "connection refused" and "server down"?</summary><p>A <strong>refused</strong> port replies fast with a TCP <code>RST</code> packet ("nothing is listening here — stop waiting"). A dead/firewalled server usually sends <strong>silence</strong>, forcing retries and a long timeout.</p></details>
+            <details><summary>What happens if the very first TCP SYN packet is dropped?</summary><p>The browser does <em>not</em> retry after 20 ms! Per <strong>RFC 6298</strong>, the standard initial Retransmission Timeout (RTO) is roughly <strong>1 second</strong> — making one lost handshake packet feel huge.</p></details>
+            <details><summary>How does my browser know a site supports HTTP/3 on a first visit?</summary><p>It normally learns from an earlier response's <code>Alt-Svc: h3=":443"</code> header (<strong>RFC 7838</strong>) or a DNS <code>HTTPS</code> record (<strong>RFC 9460</strong>) — it doesn't just guess UDP blindly.</p></details>
+            <details><summary>What if café Wi-Fi blocks UDP port 443 (QUIC / HTTP/3)?</summary><p>Your browser detects silence or failure and falls back cleanly to <strong>TCP + TLS 1.3 + HTTP/2</strong> ("Happy Eyeballs" style) so the site still loads without you noticing.</p></details>
+            <details><summary>Why can't plain HTTP use HTTP/2 in normal browsers?</summary><p>Even though the RFC allows unencrypted HTTP/2 (<code>h2c</code>), major browsers only negotiate HTTP/2 over <strong>HTTPS (TLS ALPN)</strong> for compatibility and security.</p></details>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 6: INTERACTIVE CLASSIFIER -->
+      <section class="sec" id="classify-layer">
+        <h2 class="sec-h" data-toc="Which layer handles it?"><span class="sec-num">6</span>Practice: which layer handles this?</h2>
+        <p>Match each everyday symptom or task to the exact stage that owns it.</p>
+        <div id="layerClassifier"></div>
+      </section>
+
+      <!-- SECTION 7: DO'S AND DON'TS -->
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">7</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do">
+            <h3>✓ Do</h3>
+            <ul>
+              <li>Always measure <strong>DNS, TCP, TLS, and TTFB</strong> separately before blaming your Java code or database.</li>
+              <li>Reuse open connections (<strong>keep-alive / HTTP/2 multiplexing</strong>) so users pay the handshake cost once.</li>
+              <li>Enable <strong>HTTPS + TLS 1.3</strong> everywhere and advertise HTTP/3 via <code>Alt-Svc</code> when supported.</li>
+              <li>Set sensible <strong>DNS TTLs</strong> (long enough to cache, short enough to fail over during an outage).</li>
+              <li>Set explicit <strong>timeouts</strong> and bounded retries on every client call.</li>
+            </ul>
+          </div>
+          <div class="dd-card dont">
+            <h3>✕ Don't</h3>
+            <ul>
+              <li>Don't assume a 6-second load with low CPU means the server is idle — it could be a slow DB or saturated link.</li>
+              <li>Don't confuse <strong>connection refused</strong> (instant <code>RST</code>) with a <strong>dropped timeout</strong> (silence + retries).</li>
+              <li>Don't claim plain HTTP is slower than TLS 1.3 just because a test also switched from HTTP/2 to HTTP/1.1.</li>
+              <li>Don't assume browsers blindly speak HTTP/3 without <code>Alt-Svc</code> or a DNS <code>HTTPS</code> record.</li>
+              <li>Don't open a brand-new TCP + TLS socket for every single API request.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 8: QUIZ -->
+      <section class="sec" id="check-understanding">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">8</span>Check your understanding</h2>
+        <p>7 quick questions — options shuffle on every reset. Pick an answer to see why it's right or wrong.</p>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip">
+          <span id="quizScore">Score: 0 / 7 answered</span>
+          <button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button>
+        </div>
+      </section>
+
+      <!-- SECTION 9: KEY TAKEAWAYS + EXERCISE + SOURCES -->
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">9</span>Key takeaways &amp; further reading</h2>
+        <div class="takeaways">
+          <h3>Remember these 5 rules</h3>
+          <ul>
+            <li>A cold page load runs <strong>DNS → TCP → TLS 1.3 → HTTP → Render</strong>; caching skips the first three steps.</li>
+            <li>Each round trip multiplies physical distance — trimming RTTs beats buying a faster CPU on small requests.</li>
+            <li>Per RFC 6298, one dropped initial TCP <code>SYN</code> triggers roughly a <strong>1-second wait</strong> before retry.</li>
+            <li>Browsers discover HTTP/3 via <code>Alt-Svc</code> or DNS <code>HTTPS</code> records, and safely fall back to TCP if UDP is blocked.</li>
+            <li>Always separate <strong>connection refused</strong> (fast rejection) from <strong>timeout</strong> (silence + retry delay).</li>
+          </ul>
+        </div>
+
+        <div class="callout amber">
+          <strong class="cl">Small design exercise</strong>
+          A friend says: <em>"Our website takes 6 seconds to open, yet CPU usage on the app server is only 15%!"</em> Write down <strong>three completely different suspects</strong> you would inspect first (not all inside the network!) and how you'd check each one in Chrome DevTools or logs.
+        </div>
+        <details class="hint-box">
+          <summary>Hint (open after trying)</summary>
+          <p>Look at where time can sit <em>outside</em> the CPU: waiting on the network/handshake, waiting on another service/database, or waiting on a giant payload or disk.</p>
+        </details>
+        <details class="hint-box">
+          <summary>Sample answer (open after writing yours)</summary>
+          <p>1) <strong>Slow database query or lock wait</strong> (Java thread sits idle waiting for SQL — CPU stays low while TTFB climbs to 5.8s!). Check DB slow-query log / trace spans. 2) <strong>Slow external API call or dropped handshake packets</strong> (DNS/TCP retry adding 1–5s). Check Chrome DevTools → Network → Timing waterfall. 3) <strong>Saturated network link or huge uncached media</strong> (pipe is full, CPU barely works). Check response sizes &amp; CDN headers.</p>
+        </details>
+
+        <h3 style="margin:1.35rem 0 0.45rem;font-size:0.9rem;color:var(--text);">Official specs &amp; verified reading</h3>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://datatracker.ietf.org/doc/html/rfc9293" target="_blank" rel="noopener noreferrer"><strong>RFC 9293 — TCP</strong><span>Core TCP 3-way handshake &amp; RST rules.</span></a>
+          <a class="ref-card" href="https://datatracker.ietf.org/doc/html/rfc6298" target="_blank" rel="noopener noreferrer"><strong>RFC 6298 — TCP RTO</strong><span>Why the initial retransmit wait is ~1 second.</span></a>
+          <a class="ref-card" href="https://datatracker.ietf.org/doc/html/rfc8446" target="_blank" rel="noopener noreferrer"><strong>RFC 8446 — TLS 1.3</strong><span>Modern 1-RTT encrypted handshake.</span></a>
+          <a class="ref-card" href="https://datatracker.ietf.org/doc/html/rfc9113" target="_blank" rel="noopener noreferrer"><strong>RFC 9113 — HTTP/2</strong><span>Multiplexing streams over one TCP connection.</span></a>
+          <a class="ref-card" href="https://datatracker.ietf.org/doc/html/rfc9114" target="_blank" rel="noopener noreferrer"><strong>RFC 9114 — HTTP/3</strong><span>HTTP over QUIC (UDP) &amp; head-of-line fix.</span></a>
+          <a class="ref-card" href="https://datatracker.ietf.org/doc/html/rfc7838" target="_blank" rel="noopener noreferrer"><strong>RFC 7838 — Alt-Svc</strong><span>How servers advertise HTTP/3 safely.</span></a>
+          <a class="ref-card" href="https://datatracker.ietf.org/doc/html/rfc9460" target="_blank" rel="noopener noreferrer"><strong>RFC 9460 — DNS HTTPS</strong><span>Discovering ALPN/HTTP/3 on first visit.</span></a>
+          <a class="ref-card" href="https://hpbn.co/" target="_blank" rel="noopener noreferrer"><strong>HPBN (Ilya Grigorik)</strong><span>Free classic book on browser networking.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager" aria-label="Lesson navigation">
+        <a class="btn-out" href="0-5-http-and-https.html">← 0.5 HTTP &amp; HTTPS</a>
+        <a class="btn-solid" href="0-7-latency-vs-bandwidth.html">0.7 Latency vs. Bandwidth →</a>
+      </nav>
+    </main>
+
+    <aside class="toc" id="pageToc" aria-label="On this page"></aside>
+  </div>
+
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+
+      /* 1. Live Latency Calculator */
+      const cRtt = document.getElementById('cRtt'), cDb = document.getElementById('cDb');
+      const cProto = document.getElementById('cProto'), cCache = document.getElementById('cCache');
+      function updateCalc() {
+        const rtt = +cRtt.value, db = +cDb.value, proto = cProto.value, warm = cCache.value === 'warm';
+        document.getElementById('vRtt').textContent = `${rtt} ms`;
+        document.getElementById('vDb').textContent = `${db} ms`;
+        const dnsTrips = warm ? 0 : 1;
+        const connTrips = warm ? 0 : (proto === 'h3' ? 1 : (proto === 'h1' ? 1 : (proto === 'tls12' ? 3 : 2)));
+        const reqTrips = 1;
+        const trips = dnsTrips + connTrips + reqTrips;
+        const wire = trips * rtt;
+        const total = wire + db;
+        document.getElementById('cTotal').textContent = `${total} ms`;
+        document.getElementById('cTrips').textContent = String(trips);
+        document.getElementById('cWire').textContent = `${wire} ms`;
+        const notes = [];
+        if (warm) notes.push('Warm cache skipped DNS + handshake — only 1 round trip needed!');
+        else if (proto === 'h1') notes.push('Plain HTTP skipped TLS (1 fewer RTT than TLS 1.3), yet HTTP/1.1 cannot multiplex many files over one connection.');
+        else if (proto === 'h3') notes.push('HTTP/3 combines transport + TLS 1.3 into 1 RTT (after discovery via Alt-Svc or a DNS HTTPS record).');
+        else if (proto === 'tls12') notes.push('Older TLS 1.2 takes an extra handshake round trip compared to TLS 1.3.');
+        else notes.push(`Cold visit spent ${wire} ms in ${trips} round trips and only ${db} ms running server/DB work.`);
+        document.getElementById('cNote').textContent = notes.join(' ');
+      }
+      [cRtt, cDb, cProto, cCache].forEach(el => el.addEventListener('input', updateCalc));
+      updateCalc();
+
+      /* 2. Interactive 5-Stage Lifecycle Wheel */
+      const STAGES = [
+        { label: 'DNS', color: '#a87122', title: '1. DNS — Find the address',
+          plain: 'Translates a human name like northwind.example into a machine IP address like 203.0.113.10.',
+          everyday: 'Looking up a restaurant phone number in your contacts before dialing.',
+          technical: 'Recursive resolver checks cache (TTL) before asking root → .example → authoritative nameserver (RFC 1035).',
+          breaks: 'Stale records after a migration, expired TTLs during a resolver outage, or blocked UDP/53.',
+          fix: 'Sensible TTLs, redundant nameservers, and OS/browser caching.' },
+        { label: 'TCP', color: '#245d6d', title: '2. TCP — Open a reliable pipe',
+          plain: 'Performs a 3-way handshake (SYN, SYN-ACK, ACK) so both sides agree on sequence numbers.',
+          everyday: 'Saying "Hello?" → "Hello, I hear you!" → "Great, let\'s talk."',
+          technical: 'Guarantees ordered, lossless byte delivery over unreliable IP packets; retries dropped packets (RFC 9293).',
+          breaks: 'One dropped initial SYN triggers roughly a 1-second wait (RFC 6298), stalling the whole load.',
+          fix: 'Keep-alive connection reuse, CDNs placed closer to users, and HTTP/3 (QUIC).' },
+        { label: 'TLS 1.3', color: '#464878', title: '3. TLS 1.3 — Lock the conversation',
+          plain: 'Proves the server is genuine (certificate) and agrees on secret encryption keys in 1 round trip.',
+          everyday: 'Checking a courier\'s official ID badge and switching to a locked briefcase.',
+          technical: 'Prevents eavesdropping and tampering (RFC 8446); negotiates HTTP/2 via ALPN.',
+          breaks: 'Expired certificates, clock skew on user devices, or stripped TLS on misconfigured proxies.',
+          fix: 'Automated cert renewal (ACME), HSTS, and TLS 1.3 session resumption.' },
+        { label: 'HTTP', color: '#2b6848', title: '4. HTTP — Ask for & receive data',
+          plain: 'Sends a structured request (GET /home) and receives headers + HTML/JSON + status code.',
+          everyday: 'Handing your order slip across the counter and getting a numbered meal tray back.',
+          technical: 'HTTP/2 (RFC 9113) multiplexes many streams on one socket; HTTP/3 (RFC 9114) runs over QUIC to avoid TCP head-of-line blocking.',
+          breaks: 'Huge unoptimized payloads, slow database queries, or missing timeouts causing 504 Gateway Timeout.',
+          fix: 'Compression (Brotli/gzip), Cache-Control headers, CDN edge caching, and bounded DB queries.' },
+        { label: 'Render', color: '#9c3838', title: '5. Render — Paint pixels on screen',
+          plain: 'Browser parses HTML/CSS/JS, builds the DOM & render tree, and draws the page you see.',
+          everyday: 'Opening the takeout boxes, setting plates, and serving dinner on the table.',
+          technical: 'Render-blocking scripts in <head> pause painting until downloaded and executed.',
+          breaks: 'Giant JS bundles freezing low-end phones or layout shifts jumping buttons while users tap.',
+          fix: 'Defer non-critical JS, lazy-load below-the-fold images, and serve static assets from a CDN.' },
+      ];
+      function drawWheel(items, activeIdx) {
+        const cx = 110, cy = 110, rOut = 92, rIn = 40;
+        const n = items.length;
+        let out = `<svg class="exp-svg" viewBox="0 0 220 220" role="img" aria-label="Five stages of opening a website">`;
+        items.forEach((it, i) => {
+          const a0 = (-90 + i * (360 / n)) * Math.PI / 180;
+          const a1 = (-90 + (i + 1) * (360 / n)) * Math.PI / 180;
+          const gap = 0.03;
+          const p0x = cx + rOut * Math.cos(a0 + gap), p0y = cy + rOut * Math.sin(a0 + gap);
+          const p1x = cx + rOut * Math.cos(a1 - gap), p1y = cy + rOut * Math.sin(a1 - gap);
+          const q1x = cx + rIn * Math.cos(a1 - gap), q1y = cy + rIn * Math.sin(a1 - gap);
+          const q0x = cx + rIn * Math.cos(a0 + gap), q0y = cy + rIn * Math.sin(a0 + gap);
+          const mid = (a0 + a1) / 2;
+          const tx = cx + 66 * Math.cos(mid), ty = cy + 66 * Math.sin(mid) + 3.5;
+          const isAct = i === activeIdx;
+          out += `<path class="exp-hit" data-exp="${i}" d="M${p0x.toFixed(1)},${p0y.toFixed(1)} A${rOut},${rOut} 0 0,1 ${p1x.toFixed(1)},${p1y.toFixed(1)} L${q1x.toFixed(1)},${q1y.toFixed(1)} A${rIn},${rIn} 0 0,0 ${q0x.toFixed(1)},${q0y.toFixed(1)} Z" fill="${it.color}" opacity="${isAct ? '1' : '0.45'}" stroke="${isAct ? '#161d26' : '#fff'}" stroke-width="${isAct ? '2.5' : '1.5'}"/>`;
+          out += `<text class="exp-hit" data-exp="${i}" x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="middle" font-size="10.2" font-weight="800" fill="#fff">${it.label}</text>`;
+        });
+        out += `<circle cx="${cx}" cy="${cy}" r="36" fill="#161d26"/>`;
+        out += `<text x="${cx}" y="${cy - 2}" text-anchor="middle" font-size="9.5" font-weight="800" fill="#fff">1 Request</text>`;
+        out += `<text x="${cx}" y="${cy + 11}" text-anchor="middle" font-size="7.5" fill="#b7c4d1">click a slice</text></svg>`;
+        return out;
+      }
+      SDEngine.createExplorer('lifecycleExplorer', STAGES, drawWheel);
+
+      /* 3. Chaptered Sequence Lane Player */
+      SDEngine.createSeqPlayer('websitePlayer', {
+        lanes: [
+          { icon: '💻', name: 'Browser', sub: 'Your device' },
+          { icon: '📒', name: 'DNS Resolver', sub: 'ISP / 1.1.1.1' },
+          { icon: '🛡', name: 'Edge / LB', sub: 'TLS + Routing' },
+          { icon: '🗄', name: 'Origin App', sub: 'Java + SQL' },
+        ],
+        chapters: [
+          {
+            label: 'Cold visit (TLS 1.3 + H2)',
+            steps: [
+              { from: 0, to: 0, pill: 'Parse URL', states: [['Typing URL', 'warn'], ['Idle', 'neutral'], ['Idle', 'neutral'], ['Idle', 'neutral']],
+                title: 'Browser parses the address', body: 'You press Enter. The browser splits `https://northwind.example/home` into scheme (`https`), host (`northwind.example`), port (`443`), and path (`/home`).', why: 'Parsing happens locally in microseconds before any packet leaves your device.',
+                wireTitle: 'URL breakdown', wire: 'scheme:   https\nhost:     northwind.example\nport:     443 (default for https)\npath:     /home\ndns_cache: MISS (cold visit)' },
+              { from: 0, to: 1, pill: 'DNS query (A)', states: [['Waiting DNS', 'warn'], ['Looking up', 'info'], ['Idle', 'neutral'], ['Idle', 'neutral']],
+                title: 'Ask DNS for the IP address', body: 'Your browser checks its cache (miss), then sends a UDP query asking the resolver for the IP address of `northwind.example`.', why: 'Routers only understand IP numbers, not human domain names.',
+                wireTitle: 'DNS query (UDP port 53)', wire: ';; QUESTION SECTION:\nnorthwind.example.   IN   A\n\n(also commonly asks AAAA for IPv6\n and HTTPS record for HTTP/3 hints)' },
+              { from: 1, to: 0, pill: '203.0.113.10 (TTL 300s)', dashed: true, tone: 'ok', states: [['Got IP', 'ok'], ['Cached 300s', 'ok'], ['Idle', 'neutral'], ['Idle', 'neutral']],
+                title: 'DNS returns IP + TTL', body: 'The resolver returns `203.0.113.10` with a **TTL of 300 seconds**, meaning your device can reuse it for 5 minutes without asking again.', why: 'Documentation IPs (`203.0.113.x`, RFC 5737) are safe examples; real sites often serve IPs from nearby CDNs.',
+                wireTitle: 'DNS answer', wire: ';; ANSWER SECTION:\nnorthwind.example.  300  IN  A  203.0.113.10\n\n; TTL = 300 seconds (5 min cache)' },
+              { from: 0, to: 2, pill: 'TCP SYN', states: [['Opening TCP', 'info'], ['Cached 300s', 'neutral'], ['Listening :443', 'info'], ['Idle', 'neutral']],
+                title: 'Start TCP 3-way handshake', body: 'Browser sends a `SYN` packet to `203.0.113.10:443` proposing a reliable ordered byte stream.', why: 'TCP establishes agreement before sending application bytes so dropped packets get detected and resent.',
+                wireTitle: 'TCP segment (SYN)', wire: 'SRC: 198.51.100.14:51422\nDST: 203.0.113.10:443\nFLAGS: [SYN]\nSEQ: 0  (initial sequence number)' },
+              { from: 2, to: 0, pill: 'TCP SYN-ACK', dashed: true, tone: 'ok', states: [['Open ✓', 'ok'], ['Cached 300s', 'neutral'], ['Ready', 'ok'], ['Idle', 'neutral']],
+                title: 'Server accepts TCP connection', body: 'Edge replies with `SYN-ACK`. Browser immediately sends its final `ACK` piggybacked with TLS 1.3.', why: 'Piggybacking saves waiting an extra empty round trip!',
+                wireTitle: 'TCP segment (SYN-ACK)', wire: 'SRC: 203.0.113.10:443\nDST: 198.51.100.14:51422\nFLAGS: [SYN, ACK]\nACK: 1  SEQ: 0' },
+              { from: 0, to: 2, pill: 'TLS 1.3 ClientHello (ALPN h2)', states: [['Encrypting', 'info'], ['Cached 300s', 'neutral'], ['Verifying', 'info'], ['Idle', 'neutral']],
+                title: 'Negotiate encryption (TLS 1.3)', body: 'In **1 round trip** (RFC 8446), the browser proposes cipher suites and key share, and uses **ALPN** to ask for `h2` (HTTP/2).', why: 'TLS proves the server is genuine and keeps passwords, cookies, and tokens unreadable on café Wi-Fi.',
+                wireTitle: 'TLS 1.3 handshake', wire: 'ClientHello:\n  version: TLS 1.3\n  SNI: northwind.example\n  ALPN: ["h2", "http/1.1"]\n  key_share: x25519 (public)' },
+              { from: 2, to: 0, pill: 'Cert + ServerHello (h2)', dashed: true, tone: 'ok', states: [['Encrypted ✓', 'ok'], ['Cached 300s', 'neutral'], ['TLS ready ✓', 'ok'], ['Idle', 'neutral']],
+                title: 'Encrypted HTTP/2 pipe ready', body: 'Server replies with its signed certificate and key share. Both sides now share the exact same secret encryption key!', why: 'From this moment on, every header and byte is encrypted end-to-end.',
+                wireTitle: 'ServerHello + Certificate', wire: 'selected_version: TLS 1.3\nselected_alpn:    h2\ncert_cn:          northwind.example\nstatus:           VALID & TRUSTED' },
+              { from: 0, to: 2, pill: 'GET /home (HTTP/2)', states: [['Waiting HTML', 'warn'], ['Cached 300s', 'neutral'], ['Forwarding', 'info'], ['Idle', 'neutral']],
+                title: 'Send encrypted HTTP/2 request', body: 'Finally the browser asks for `/home`! HTTP/2 lets many CSS/JS/image requests share this single connection without blocking each other at the HTTP layer.', why: 'One connection avoids repeating TCP + TLS handshakes for every file.',
+                wireTitle: 'HTTP/2 request headers', wire: ':method: GET\n:scheme: https\n:authority: northwind.example\n:path: /home\naccept-encoding: br, gzip' },
+              { from: 2, to: 3, pill: 'Proxy → Java API', states: [['Waiting HTML', 'warn'], ['Cached 300s', 'neutral'], ['Proxying', 'info'], ['Running SQL', 'warn']],
+                title: 'Origin builds the response', body: 'The Load Balancer forwards the request over the private VPC to your Java app, which reads PostgreSQL/Redis and renders the HTML.', why: 'Separating Edge/LB from Origin hides internal database IPs from the public internet.',
+                wireTitle: 'Internal upstream call', wire: 'GET /home HTTP/1.1\nHost: origin-pool.internal\nX-Trace-Id: tr-8841a2\nDB query: 12 ms  |  Render: 8 ms' },
+              { from: 3, to: 0, pill: '200 OK + Alt-Svc: h3', dashed: true, tone: 'ok', states: [['Rendering ✓', 'ok'], ['Cached 300s', 'neutral'], ['Done', 'ok'], ['Idle', 'neutral']],
+                title: 'Response arrives & page paints!', body: 'Origin returns `200 OK` plus `Alt-Svc: h3=":443"` — teaching the browser it can try **HTTP/3** on future visits!', why: 'This is how browsers safely discover HTTP/3 without breaking older networks.',
+                wireTitle: 'HTTP/2 response headers', wire: ':status: 200\ncontent-type: text/html; charset=utf-8\ncache-control: max-age=60\nalt-svc: h3=":443"; ma=86400\ncontent-encoding: br' },
+            ]
+          },
+          {
+            label: 'Repeat visit (cached)',
+            steps: [
+              { from: 0, to: 0, pill: 'DNS HIT + Open Socket', states: [['Cache HIT ✓', 'ok'], ['Not needed!', 'neutral'], ['Keep-alive', 'ok'], ['Idle', 'neutral']],
+                title: 'Skipped DNS, TCP & TLS!', body: 'Because the IP is still inside its 300s TTL and the HTTP/2 socket stayed open, **three full round trips disappear instantly**.', why: 'Reusing connections and DNS cache is the biggest free speed win on the web.',
+                wireTitle: 'Browser connection pool', wire: 'dns_cache:   HIT (203.0.113.10, 212s left)\nsocket_pool: REUSED (#h2-pool-1)\nhandshake:   SKIPPED (saved 3 RTT!)' },
+              { from: 0, to: 3, pill: 'GET /home (direct)', tone: 'ok', states: [['Waiting', 'info'], ['Not needed!', 'neutral'], ['Pass-through', 'ok'], ['Serving', 'ok']],
+                title: 'Request flies straight to the app', body: 'One single round trip carries the request directly over the already-encrypted connection.', why: 'Total wait drops from ~185 ms down to ~65 ms on the exact same 40 ms network!',
+                wireTitle: 'HTTP/2 stream #3', wire: ':method: GET\n:path: /home\nif-none-match: "v42-etag"\n(reusing encrypted socket #h2-pool-1)' },
+              { from: 3, to: 0, pill: '304 Not Modified', dashed: true, tone: 'ok', states: [['Instant Paint ✓', 'ok'], ['Not needed!', 'neutral'], ['Done', 'ok'], ['Idle', 'neutral']],
+                title: '304 saves downloading unchanged HTML', body: 'The server sees the ETag still matches and replies with a tiny `304 Not Modified` (no body!). The browser renders its cached copy immediately.', why: 'Even when checking freshness, conditional requests save huge bandwidth on mobile.',
+                wireTitle: 'HTTP/2 response', wire: ':status: 304 Not Modified\netag: "v42-etag"\nbody_bytes: 0  (reused local copy!)' },
+            ]
+          },
+          {
+            label: 'Packet loss & timeout',
+            steps: [
+              { from: 0, to: 2, pill: 'TCP SYN (dropped!)', tone: 'bad', dropAt: 0.58, states: [['Waiting...', 'bad'], ['Cached 300s', 'neutral'], ['Never saw it!', 'neutral'], ['Idle', 'neutral']],
+                title: 'First TCP SYN vanishes on shaky Wi-Fi', body: 'A burst of radio noise drops the tiny `SYN` packet mid-air. The Edge never even knows you tried to connect!', why: 'Unlike a "Connection Refused" error (instant RST), silence gives the browser no clue whether the server is dead or just slow.',
+                wireTitle: 'Packet loss event', wire: 'DST: 203.0.113.10:443 [SYN]\nSTATUS: silently dropped in transit\nRFC 6298 initial RTO timer: ~1.0 sec' },
+              { from: 0, to: 0, pill: 'Wait ~1,000 ms (RFC 6298)', states: [['RTO Timer', 'warn'], ['Cached 300s', 'neutral'], ['Idle', 'neutral'], ['Idle', 'neutral']],
+                title: 'Standard ~1 second initial retry wait', body: 'Because **RFC 6298** sets the initial Retransmission Timeout to **1 second**, the browser pauses far longer than a normal 40 ms round trip before trying again!', why: 'If an old teaching demo showed "retry after 80 ms", that was misleading — real TCP waits ~1s first (and doubles each retry: 1s, 2s, 4s!).',
+                wireTitle: 'Backoff schedule', wire: 'Attempt 1: t = 0.0 s   (dropped)\nAttempt 2: t = 1.0 s   (RTO = 1 s)\nAttempt 3: t = 3.0 s   (RTO = 2 s)\nAttempt 4: t = 7.0 s   (RTO = 4 s)' },
+              { from: 0, to: 2, pill: 'Retry SYN → OK!', tone: 'ok', states: [['Connected ✓', 'ok'], ['Cached 300s', 'neutral'], ['Listening :443', 'ok'], ['Idle', 'neutral']],
+                title: 'Second SYN succeeds', body: 'On the second try the packet slips through and the site loads — just **~1 full second slower** than normal.', why: 'That explains why flaky mobile networks feel like random 1-second freezes!',
+                wireTitle: 'Recovered TCP handshake', wire: 'Attempt 2 [SYN] -> ACK received\nTotal extra penalty: +1,000 ms\n(now proceeding to TLS 1.3 + HTTP/2)' },
+            ]
+          },
+          {
+            label: 'HTTP/3 (QUIC / Alt-Svc)',
+            steps: [
+              { from: 0, to: 0, pill: 'Known from Alt-Svc', states: [['Knows h3 ✓', 'info'], ['HTTPS rec', 'neutral'], ['QUIC ready', 'info'], ['Idle', 'neutral']],
+                title: 'Browser learned about HTTP/3 earlier', body: 'On a *previous* visit the server sent `Alt-Svc: h3=":443"` (or DNS returned an `HTTPS` record). The browser does **not** guess blindly on a brand-new site!', why: 'Explicit discovery keeps backwards compatibility intact across the entire web.',
+                wireTitle: 'Discovery hint', wire: 'alt-svc: h3=":443"; ma=86400\n-- OR DNS HTTPS record (RFC 9460) --\nalpn="h3,h2"' },
+              { from: 0, to: 2, pill: 'QUIC UDP/443 blocked!', tone: 'bad', dropAt: 0.62, states: [['UDP blocked', 'bad'], ['Cached', 'neutral'], ['No UDP seen', 'warn'], ['Idle', 'neutral']],
+                title: 'Corporate firewall silently drops UDP/443', body: 'Strict office or hotel Wi-Fi sometimes blocks UDP port 443. Notice it returns **silence** (not a clean TCP `REJECT`!).', why: 'This is why HTTP/3 implementations MUST keep TCP + HTTP/2 ready as a safety net.',
+                wireTitle: 'UDP/443 probe', wire: 'QUIC Initial -> UDP 203.0.113.10:443\nRESULT: silence / ICMP blocked\nACTION: race fallback to TCP!' },
+              { from: 0, to: 2, pill: 'Auto-fallback → TCP h2 ✓', tone: 'ok', states: [['Loaded on h2 ✓', 'ok'], ['Cached', 'neutral'], ['Serving h2', 'ok'], ['Serving', 'ok']],
+                title: 'Seamless fallback to TCP + HTTP/2', body: 'Within ~100–250 ms the browser falls back to reliable TCP + TLS 1.3 + HTTP/2 so the user still loads the page effortlessly!', why: 'Real systems always design graceful fallback paths when newer protocols meet messy real-world networks.',
+                wireTitle: 'Fallback outcome', wire: 'winner:   TCP:443 + TLS 1.3 + HTTP/2\nresult:   200 OK\ncached:   mark h3 failed briefly' },
+            ]
+          },
+        ]
+      });
+
+      /* 4. Interactive Classifier */
+      SDEngine.createClassifier('layerClassifier', 'Which stage handles this?', ['DNS', 'TCP', 'TLS 1.3', 'HTTP', 'Cache'], [
+        { title: 'Turning shop.example into 203.0.113.10', desc: 'Your browser has a name and needs a routable IP number.', ans: 'DNS', why: 'DNS translates domain names to IPv4/IPv6 addresses (A / AAAA records) and gives each answer a TTL.' },
+        { title: 'Waiting ~1 second after a dropped SYN packet', desc: 'The first handshake packet vanished over café Wi-Fi.', ans: 'TCP', why: 'Per RFC 6298, TCP\'s initial Retransmission Timeout is ~1 second before resending the lost SYN.' },
+        { title: 'Checking a website\'s certificate & secret keys', desc: 'Stops someone on public Wi-Fi from reading your password.', ans: 'TLS 1.3', why: 'TLS 1.3 authenticates the server and encrypts the entire channel in 1 round trip.' },
+        { title: 'Sending 304 Not Modified to skip redownloading HTML', desc: 'The ETag still matches the browser\'s copy.', ans: 'HTTP', why: 'ETag and 304 conditional responses are HTTP semantics saving bandwidth.' },
+        { title: 'Site still loads even though DNS went down 2 min ago', desc: 'You visited the exact same site earlier today.', ans: 'Cache', why: 'A warm DNS entry still inside its TTL avoids calling the resolver until it expires!' },
+        { title: 'Receiving 503 Service Unavailable during a deploy', desc: 'TCP connected fine, yet the app cannot serve right now.', ans: 'HTTP', why: '503 is an HTTP status code from a reachable server saying it is temporarily overloaded or down.' },
+      ]);
+
+      /* 5. Shuffled Quiz */
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'On a brand-new first visit, how might a browser already know a site supports HTTP/3 before connecting?', o: ['It guesses UDP blindly on every URL', 'From a DNS `HTTPS` record (RFC 9460) or an earlier `Alt-Svc` header (RFC 7838)', 'By inspecting the favicon file size', 'Because port 80 always means HTTP/3'], a: 1,
+          ok: 'Exact! Browsers discover HTTP/3 explicitly via `Alt-Svc` or DNS `HTTPS` records.', no: 'Browsers do not guess HTTP/3 blindly — they learn from `Alt-Svc` or DNS `HTTPS` records!' },
+        { q: 'What is the standard initial TCP Retransmission Timeout (RTO) when the first `SYN` packet is lost (RFC 6298)?', o: ['About 10 milliseconds', 'About 50 milliseconds', 'About 1 second', 'About 30 seconds'], a: 2,
+          ok: 'Spot on! RFC 6298 sets the initial RTO to ~1 second — far longer than a typical 40 ms round trip.', no: 'Per RFC 6298, the standard initial retry wait is ~1 second.' },
+        { q: 'How does "connection refused" differ from a dead/firewalled server?', o: ['They behave identically', 'Refused sends back a quick TCP `RST` rejection; a dead server usually gives silence, retries, and a timeout', 'Refused encrypts the response twice', 'Dead servers return HTTP 200 OK'], a: 1,
+          ok: 'Yes! Fast `RST` vs. silent retries and timeout.', no: 'A refused port responds fast with `RST`; a dead/firewalled server stays silent until timeout.' },
+        { q: 'If strict Wi-Fi blocks UDP port 443 while trying HTTP/3 (QUIC), what does a modern browser normally do?', o: ['Shows an unrecoverable crash forever', 'Falls back cleanly to TCP + TLS 1.3 + HTTP/2', 'Switches automatically to plain unencrypted HTTP/1.0', 'Asks the user to type the IP address manually'], a: 1,
+          ok: 'Correct! Graceful fallback to TCP/HTTP/2 keeps sites reachable everywhere.', no: 'Browsers keep TCP + HTTP/2 ready as an automatic fallback whenever UDP/443 fails!' },
+        { q: 'Why can a site still load when DNS goes down if you visited it 2 minutes earlier?', o: ['TCP does not need IP addresses on repeat visits', 'A warm DNS cache entry (still inside its TTL) bypassed the DNS lookup completely', 'TLS certificates contain the whole website HTML', 'IPv6 ignores DNS outages'], a: 1,
+          ok: 'Exact! Warm cache entries protect repeat visits until their TTL expires.', no: 'Your OS/browser reused the cached IP address because its TTL had not expired yet.' },
+        { q: 'Why does a plain HTTP demo sometimes look slower than TLS 1.3 in a simulator?', o: ['Encryption actually speeds up electrons in fiber cables', 'Only when the comparison also switched from multiplexed HTTP/2 to serial HTTP/1.1 with extra stalls', 'HTTP/1.1 cannot cross routers', 'Browsers pause plain HTTP for 5 seconds by law'], a: 1,
+          ok: 'Great catch! Always hold protocol version constant before comparing encryption overhead.', no: 'TLS adds a handshake cost — HTTP/2 multiplexing is what often makes HTTPS feel faster!' },
+        { q: 'Your website takes 6 seconds to load while app-server CPU sits at only 15%. What is the BEST next step?', o: ['Buy a 4× larger CPU immediately', 'Inspect the timing waterfall & traces to check slow DB locks, external API waits, or dropped packets', 'Turn off HTTPS to save CPU', 'Delete all DNS TTLs'], a: 1,
+          ok: 'Spot on! Low CPU with high latency almost always means waiting on I/O, locks, or the network.', no: 'Bigger CPUs cannot speed up threads waiting on a slow database or dropped network packets!' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

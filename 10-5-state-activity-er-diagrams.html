@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 10.5: State, Activity &amp; ER Diagrams | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="105">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>10.5 State, Activity &amp; ER</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 10: Reading Designs &amp; UML</a><span>/</span><span>Lesson 10.5</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 10.5 · Bonus Phase 10 Reading Designs, UML &amp; 2-Way Flows</div>
+          <h1>State, Activity &amp; ER diagrams</h1>
+          <p class="hero-lead">Three practical diagrams do 80% of everyday backend work! <strong>State diagrams</strong> guard legal lifecycle jumps (no skipping <code>PAID → DELIVERED</code>!). <strong>Activity swimlanes</strong> expose <em>which team or service owns each step</em>. <strong>ER (Entity-Relationship) diagrams</strong> map directly into PostgreSQL foreign keys and <code>N:M</code> junction tables!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 22 minutes</span>
+            <span class="meta-pill">SQL DDL + Java State Guards</span>
+            <span class="meta-pill">Crow's-Foot ER Notation</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Read &amp; enforce <strong>State Machine transitions</strong> (including terminal states &amp; <code>[guard]</code> rules!).</li>
+            <li>Spot handoff delays and loops using <strong>Activity Swimlane diagrams</strong>.</li>
+            <li>Decode <strong>Crow's-Foot ER symbols</strong> (<code>||</code> exact one, <code>o|</code> optional, <code>&lt;</code> many!) directly into SQL!</li>
+            <li>Always break <strong><code>N:M</code> many-to-many</strong> relations into a clean <strong>junction table</strong>!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Analogy &amp; words you'll need</h2>
+        <div class="callout teal" style="margin-bottom:0.85rem;"><strong class="cl">Real-life analogy — 3 kitchen tools</strong>A <strong>State diagram</strong> is a traffic light (Green can't jump magically to Broken? No — Green → Yellow → Red!). An <strong>Activity swimlane</strong> is a restaurant ticket passing Cashier → Chef → Rider lanes. An <strong>ER diagram</strong> is a neat ledger connecting Orders, Dishes &amp; Customers with zero duplicated rows!</div>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>State &amp; Transition</strong><p>Legal status (<code>PAID</code>) + event/guard arrow moving to next status (<code>[stockOk] → PREPARING</code>).</p></div>
+          <div class="vocab-card"><strong>Swimlane (Activity)</strong><p>Columns separating ownership (User | API | Bank | Ops) so every handoff &amp; diamond decision stands out.</p></div>
+          <div class="vocab-card"><strong>Crow's-Foot (<code>1:N</code>)</strong><p>Three-pronged foot touches the "MANY" table — that exact table always holds the SQL <code>FOREIGN KEY</code>!</p></div>
+          <div class="vocab-card"><strong>Junction Table (<code>N:M</code>)</strong><p>Middle join table (e.g., <code>order_items</code> or <code>enrollments</code>) turning many-to-many into two clean <code>1:N</code> links.</p></div>
+        </div>
+      </section>
+
+      <section class="sec" id="three">
+        <h2 class="sec-h" data-toc="All 3 diagrams side by side"><span class="sec-num">2</span>Read all 3 core backend diagrams side by side</h2>
+        <div class="cmp-card" style="margin-bottom:0.85rem;">
+          <h3>1. State Machine — Legal Order Transitions (Block Illegal Jumps!)</h3>
+          <svg viewBox="0 0 640 86" aria-label="Order state machine diagram">
+            <circle cx="24" cy="36" r="8" fill="#161d26"/>
+            <line x1="32" y1="36" x2="54" y2="36" stroke="#161d26" stroke-width="1.5"/>
+            <rect x="54" y="20" width="82" height="32" rx="10" fill="#e6eff1" stroke="#245d6d" stroke-width="1.5"/><text x="95" y="39" text-anchor="middle" font-size="6.8" font-weight="800" fill="#1a4c59">CREATED</text>
+            <line x1="136" y1="36" x2="174" y2="36" stroke="#2b6848" stroke-width="1.5"/><text x="155" y="30" text-anchor="middle" font-size="5.4" fill="#22593a">payOk</text>
+            <rect x="174" y="20" width="76" height="32" rx="10" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="212" y="39" text-anchor="middle" font-size="6.8" font-weight="800" fill="#22593a">PAID</text>
+            <line x1="250" y1="36" x2="292" y2="36" stroke="#464878" stroke-width="1.5"/><text x="271" y="30" text-anchor="middle" font-size="5.4" fill="#464878">accept</text>
+            <rect x="292" y="20" width="90" height="32" rx="10" fill="#eaebf3" stroke="#464878" stroke-width="1.5"/><text x="337" y="39" text-anchor="middle" font-size="6.8" font-weight="800" fill="#464878">PREPARING</text>
+            <line x1="382" y1="36" x2="424" y2="36" stroke="#a87122" stroke-width="1.5"/><text x="403" y="30" text-anchor="middle" font-size="5.4" fill="#7a4f12">pickup</text>
+            <rect x="424" y="20" width="92" height="32" rx="10" fill="#f7eedc" stroke="#a87122" stroke-width="1.5"/><text x="470" y="39" text-anchor="middle" font-size="6.8" font-weight="800" fill="#7a4f12">DELIVERED</text>
+            <line x1="516" y1="36" x2="546" y2="36" stroke="#161d26" stroke-width="1.5"/>
+            <circle cx="556" cy="36" r="10" fill="none" stroke="#161d26" stroke-width="1.5"/><circle cx="556" cy="36" r="6" fill="#161d26"/>
+            <text x="598" y="39" text-anchor="middle" font-size="5.6" fill="#626872">Terminal</text>
+            <line x1="212" y1="52" x2="212" y2="66" stroke="#9c3838" stroke-width="1.4"/>
+            <text x="275" y="75" text-anchor="middle" font-size="5.8" font-weight="700" fill="#8f2d2d">reject → REFUND_PENDING → REFUNDED (no jumping CREATED → DELIVERED!)</text>
+          </svg>
+        </div>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>2. Activity Swimlanes — Who Owns What?</h3>
+            <svg viewBox="0 0 320 112" aria-label="Refund activity swimlane diagram">
+              <rect x="4" y="6" width="102" height="100" fill="#faf9f5" stroke="#d8d2c6"/><text x="55" y="19" text-anchor="middle" font-size="6.4" font-weight="800" fill="#245d6d">Customer</text>
+              <rect x="106" y="6" width="106" height="100" fill="#f5f3ee" stroke="#d8d2c6"/><text x="159" y="19" text-anchor="middle" font-size="6.4" font-weight="800" fill="#a87122">Order API</text>
+              <rect x="212" y="6" width="104" height="100" fill="#faf9f5" stroke="#d8d2c6"/><text x="264" y="19" text-anchor="middle" font-size="6.4" font-weight="800" fill="#2b6848">Bank / UPI</text>
+              <rect x="18" y="32" width="74" height="22" rx="6" fill="#e6eff1" stroke="#245d6d"/><text x="55" y="46" text-anchor="middle" font-size="5.6" fill="#1a4c59">Tap Cancel</text>
+              <line x1="92" y1="43" x2="120" y2="43" stroke="#161d26" stroke-width="1.3"/>
+              <polygon points="159,28 188,43 159,58 130,43" fill="#f7eedc" stroke="#a87122"/><text x="159" y="45" text-anchor="middle" font-size="5.2" font-weight="700" fill="#7a4f12">Paid?</text>
+              <line x1="188" y1="43" x2="226" y2="43" stroke="#2b6848" stroke-width="1.3"/>
+              <rect x="226" y="32" width="76" height="22" rx="6" fill="#e6f0ea" stroke="#2b6848"/><text x="264" y="46" text-anchor="middle" font-size="5.6" fill="#22593a">Send Refund</text>
+              <line x1="264" y1="54" x2="264" y2="74" stroke="#2b6848" stroke-width="1.3"/>
+              <line x1="264" y1="74" x2="92" y2="74" stroke="#2b6848" stroke-width="1.3"/>
+              <rect x="18" y="64" width="74" height="22" rx="6" fill="#e6f0ea" stroke="#2b6848"/><text x="55" y="78" text-anchor="middle" font-size="5.6" fill="#22593a">Notify Refund</text>
+            </svg>
+            <p>Swimlanes make cross-team handoffs &amp; decision diamonds crystal clear.</p>
+          </div>
+          <div class="cmp-card"><h3>3. Crow's-Foot ER — <code>N:M</code> Junction Table!</h3>
+            <svg viewBox="0 0 320 112" aria-label="Crow's-foot ER diagram with junction table">
+              <rect x="8" y="28" width="76" height="54" rx="5" fill="#e6eff1" stroke="#245d6d"/><text x="46" y="43" text-anchor="middle" font-size="6.4" font-weight="800" fill="#1a4c59">ORDERS</text><line x1="8" y1="49" x2="84" y2="49" stroke="#245d6d"/><text x="14" y="62" font-size="5.4" fill="#1d242c">PK id</text><text x="14" y="73" font-size="5.4" fill="#1d242c">FK user_id</text>
+              <!-- 1 to many crows foot -->
+              <line x1="84" y1="55" x2="118" y2="55" stroke="#161d26" stroke-width="1.4"/>
+              <line x1="90" y1="49" x2="90" y2="61" stroke="#161d26" stroke-width="1.3"/>
+              <line x1="110" y1="55" x2="118" y2="49" stroke="#161d26" stroke-width="1.3"/><line x1="110" y1="55" x2="118" y2="61" stroke="#161d26" stroke-width="1.3"/>
+              <rect x="118" y="24" width="84" height="62" rx="5" fill="#f7eedc" stroke="#a87122" stroke-width="1.6"/><text x="160" y="39" text-anchor="middle" font-size="6.2" font-weight="800" fill="#7a4f12">ORDER_ITEMS</text><line x1="118" y1="45" x2="202" y2="45" stroke="#a87122"/><text x="124" y="58" font-size="5.2" fill="#1d242c">PK,FK order_id</text><text x="124" y="69" font-size="5.2" fill="#1d242c">PK,FK dish_id</text><text x="124" y="80" font-size="5.2" fill="#1d242c">qty, price_paise</text>
+              <!-- many to 1 crows foot -->
+              <line x1="202" y1="55" x2="236" y2="55" stroke="#161d26" stroke-width="1.4"/>
+              <line x1="210" y1="55" x2="202" y2="49" stroke="#161d26" stroke-width="1.3"/><line x1="210" y1="55" x2="202" y2="61" stroke="#161d26" stroke-width="1.3"/>
+              <line x1="230" y1="49" x2="230" y2="61" stroke="#161d26" stroke-width="1.3"/>
+              <rect x="236" y="28" width="76" height="54" rx="5" fill="#e6f0ea" stroke="#2b6848"/><text x="274" y="43" text-anchor="middle" font-size="6.4" font-weight="800" fill="#22593a">DISHES</text><line x1="236" y1="49" x2="312" y2="49" stroke="#2b6848"/><text x="242" y="62" font-size="5.4" fill="#1d242c">PK id</text><text x="242" y="73" font-size="5.4" fill="#1d242c">name, price</text>
+            </svg>
+            <p>The crow's-foot end ALWAYS owns the SQL <code>FOREIGN KEY</code> column!</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="SQL & Java translation"><span class="sec-num">3</span>Direct translation: ER junction SQL &amp; State guard in Java</h2>
+        <div class="code-cmp">
+          <div class="code-box good">
+            <div class="code-box-head"><span>ER N:M → SQL Junction Table</span><span>order_items.sql</span></div>
+            <pre>CREATE TABLE order_items (
+  order_id    BIGINT REFERENCES orders(id) ON DELETE CASCADE,
+  dish_id     BIGINT REFERENCES dishes(id),
+  qty         INT NOT NULL CHECK (qty &gt; 0),
+  price_paise BIGINT NOT NULL, -- snapshot price at purchase!
+  PRIMARY KEY (order_id, dish_id)
+);</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>State Machine Guard (w/ Terminal States!)</span><span>OrderState.java</span></div>
+            <pre>static final Map&lt;Status, Set&lt;Status&gt;&gt; ALLOWED = Map.of(
+  CREATED,        Set.of(PAID, CANCELLED),
+  PAID,           Set.of(PREPARING, REFUND_PENDING),
+  PREPARING,      Set.of(DELIVERED, REFUND_PENDING),
+  REFUND_PENDING, Set.of(REFUNDED),
+  DELIVERED,      Set.of(), // terminal!
+  REFUNDED,       Set.of(), // terminal!
+  CANCELLED,      Set.of()  // terminal!
+);
+// Enforce atomically in SQL: UPDATE orders SET status=? WHERE id=? AND status=?</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Test legal vs. illegal jumps"><span class="sec-num">4</span>Watch a State Machine accept valid events &amp; block illegal jumps!</h2>
+        <div id="statePlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 state &amp; ER modeling bugs</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · MUTABLE DISH PRICE IN RECEIPTS</span><h4>Order total joined live <code>dishes.price</code> — raising prices changed old 2024 invoices!</h4></div>
+            <p>Missing historical snapshot column inside the junction table.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Store <strong><code>price_paise</code></strong> on <code>order_items</code> at purchase time so receipts stay permanently immutable!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · UNGUARDED STATUS SETTER</span><h4>Endpoint called <code>order.setStatus(DELIVERED)</code> directly without checking current state!</h4></div>
+            <p>A late retry moved a <code>REFUNDED</code> order back to <code>PREPARING</code> — shipping free food!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use atomic DB conditional updates (<code>WHERE status = 'PAID'</code>) + explicit Java transition table!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · COMMA-SEPARATED IDS</span><h4>Saved <code>dish_ids = "4,9,12"</code> inside one text column to skip a junction table!</h4></div>
+            <p>Broke foreign keys, indexes, quantities, and SQL analytics instantly.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always normalize real <code>N:M</code> links into a proper junction table (<code>order_items</code>)!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Put the SQL <strong><code>FOREIGN KEY</code></strong> on the crow's-foot ("many") side of every <code>1:N</code> arrow!</li>
+            <li>Store <strong>relationship data</strong> (qty, price snapshot, enrolled_at) inside <code>N:M</code> junction tables.</li>
+            <li>Mark <strong>terminal states</strong> explicitly (no escaping <code>REFUNDED</code> or <code>DELIVERED</code>!).</li>
+            <li>Enforce transitions atomically in SQL (<code>WHERE status = expected</code>), not just in Java!</li>
+            <li>Use swimlanes to expose bottlenecks &amp; missing error owners across teams.</li>
+            <li>Index foreign keys used heavily in <code>JOIN</code> and <code>DELETE</code> cascades!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't allow arbitrary <code>UPDATE orders SET status = ?</code> bypassing allowed state transitions!</li>
+            <li>Don't stuff comma-separated IDs inside a text column instead of an <code>N:M</code> junction table!</li>
+            <li>Don't forget <code>CHECK (qty &gt; 0)</code> or unique composite constraints on junction keys.</li>
+            <li>Don't confuse a State diagram (1 object's lifecycle) with a Sequence diagram (calls across services).</li>
+            <li>Don't create orphaned rows when deleting parent records without deciding <code>CASCADE</code> vs. <code>RESTRICT</code>.</li>
+            <li>Don't draw activity diamonds with unlabeled outgoing arrows (always label <code>Yes</code> / <code>No</code>!).</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>State diagrams</strong> guard legal lifecycle jumps &amp; terminal states.</li>
+          <li><strong>Swimlanes</strong> reveal ownership handoffs across Customer, API, Bank &amp; Ops.</li>
+          <li><strong>Crow's-foot ER</strong> places the SQL <code>FOREIGN KEY</code> on the "many" side!</li>
+          <li>Always break <strong><code>N:M</code></strong> links into a junction table holding snapshots like <code>price_paise</code>.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A <code>Student</code> can enroll in many <code>Course</code>s, and a <code>Course</code> holds many <code>Student</code>s, each with a <code>grade</code> and <code>enrolled_at</code>. Sketch the <strong>3 SQL table names</strong> and where the primary &amp; foreign keys live!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><code>students(id PK, name)</code>, <code>courses(id PK, title)</code>, and junction table <strong><code>enrollments(student_id FK, course_id FK, grade, enrolled_at, PRIMARY KEY (student_id, course_id))</code></strong> — clean <code>N:M</code> split into two <code>1:N</code> links!</p></details>
+        <div class="tbl-wrap" style="margin-top:0.9rem;"><table class="ed-tbl">
+          <thead><tr><th>Crow's-Foot</th><th>Meaning</th><th>SQL Mapping</th></tr></thead>
+          <tbody>
+            <tr><td><code>||</code></td><td>Exactly one</td><td><code>NOT NULL REFERENCES ...</code></td></tr>
+            <tr><td><code>o|</code></td><td>Zero or one (optional)</td><td>Nullable <code>FK</code> column</td></tr>
+            <tr><td><code>|&lt;</code></td><td>One or many</td><td>Child table holds <code>FK</code> (app enforces ≥1)</td></tr>
+            <tr><td><code>o&lt;</code></td><td>Zero or many</td><td>Child table holds <code>FK</code> (optional children)</td></tr>
+          </tbody>
+        </table></div>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://www.postgresql.org/docs/current/tutorial-sql.html" target="_blank" rel="noopener noreferrer"><strong>PostgreSQL — SQL Tutorial</strong><span>Tables, primary keys, foreign keys &amp; joins.</span></a>
+          <a class="ref-card" href="https://mermaid.js.org/intro/" target="_blank" rel="noopener noreferrer"><strong>Mermaid.js — State &amp; ER Syntax</strong><span>Generate clean ER &amp; State diagrams directly from text.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="10-4-two-way-communication-flows.html">← 10.4 All 5 Two-Way Flows</a><a class="btn-solid" href="10-6-c4-model-trust-boundaries.html">10.6 C4 Model &amp; Trust Boundaries →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createSeqPlayer('statePlayer', {
+        lanes: [
+          { icon: '📱', name: 'Caller', sub: 'API / Webhook' },
+          { icon: '🛡️', name: 'State Guard', sub: 'ALLOWED Map + SQL' },
+          { icon: '🐘', name: 'orders row', sub: 'status column' },
+        ],
+        chapters: [
+          { label: 'Valid flow vs. blocked illegal jump', steps: [
+            { from: 0, to: 1, pill: 'event: payOk (CREATED → PAID)', tone: 'ok', states: [['Paid!', 'ok'], ['Rule matched ✓', 'ok'], ['status = PAID ✓', 'ok']], title: 'Step 1: Valid transition commits atomically', body: 'SQL verifies `WHERE id=91 AND status=\'CREATED\'` before updating to `PAID`.', why: 'Zero race conditions even if two webhooks collide!', wireTitle: 'SQL', wire: 'UPDATE orders SET status=\'PAID\' WHERE id=91 AND status=\'CREATED\' -> 1 row' },
+            { from: 0, to: 1, pill: 'event: deliver (PAID → DELIVERED?)', tone: 'bad', states: [['409 Conflict!', 'bad'], ['BLOCKED ✕', 'bad'], ['Still PAID ✓', 'ok']], title: 'Step 2: Illegal skip blocked immediately!', body: 'Cannot jump `PAID → DELIVERED` without going through `PREPARING` first.', why: 'Protects business invariants from buggy clients or retries.', wireTitle: 'Reject', wire: 'HTTP/2 409 Conflict · illegal transition PAID -> DELIVERED' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'In a Crow\'s-Foot ER diagram (`USERS ||──< ORDERS`), which SQL table holds the **`FOREIGN KEY`**?', o: ['`USERS` holds a list of order IDs inside text', '`ORDERS` holds `user_id REFERENCES users(id)`', 'A separate table is mandatory for every 1:N', 'PostgreSQL decides randomly at query runtime'], a: 1, ok: 'Exact! The "many" (crow\'s-foot) side always carries the foreign key.', no: 'Never store comma lists on the `1` side — put `user_id` on `ORDERS`.' },
+        { q: 'How do you properly model a **many-to-many (`N:M`)** relationship between `ORDERS` and `DISHES`?', o: ['Create a junction table like `ORDER_ITEMS`', 'Add 20 columns `dish_1..dish_20` on `ORDERS`', 'Store JSON arrays with no foreign keys allowed', 'Duplicate the entire order row for each dish'], a: 0, ok: 'Spot on! Junction tables also hold `qty` and `price_paise` snapshots cleanly.', no: 'Always decompose `N:M` into two `1:N` links via a middle table.' },
+        { q: 'Why save **`price_paise`** inside `order_items` even though `dishes.price_paise` already exists?', o: ['So future menu price edits never alter old bills', 'PostgreSQL forbids joining `dishes` in reports', 'Indexes run slower without duplicated prices', 'Currency formatting requires two matching cols'], a: 0, ok: 'Yes! Receipts must preserve the exact price charged at checkout.', no: 'Snapshot historical values that must never retroactively change.' },
+        { q: 'Why enforce legal state transitions with `WHERE status = :expected` inside PostgreSQL SQL?', o: ['Stops concurrent retries causing illegal jumps', 'Automatically sends customer refund emails', 'Replaces primary key indexes on large tables', 'Converts enums into sorted JSON arrays safely'], a: 0, ok: 'Exact! Prevents shipping or double-refunding under parallel requests.', no: 'In-memory checks alone can still race across two app pods.' },
+        { q: 'Which diagram best highlights **which team or service owns each step** in a multi-step refund workflow?', o: ['Crow\'s-Foot ER database schema diagram', 'Activity diagram organized with swimlanes', 'UML Class inheritance hierarchy tree diagram', 'Network rack IP subnet allocation chart'], a: 1, ok: 'Spot on! Swimlanes make handoffs and ownership gaps impossible to miss.', no: 'ER models tables; Activity swimlanes model cross-actor workflows.' },
+        { q: 'What is a **terminal state** in a State Machine diagram (drawn with a bullseye circle)?', o: ['A temporary pause waiting on webhook retry', 'A final end state with zero outgoing arrows', 'The very first draft state before creation', 'Any state that triggers a database timeout'], a: 1, ok: 'Yes! Example: `REFUNDED` or `DELIVERED` should never bounce backwards.', no: 'Terminal states end the object lifecycle permanently.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 7.5: Physical vs. Logical Clocks, Vector Clocks &amp; Gossip | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="75">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>7.5 Clocks, vector clocks &amp; gossip</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 7: Distributed Systems</a><span>/</span><span>Lesson 7.5</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 7.5 · Phase 7 Distributed Systems Core</div>
+          <h1>Clocks, vector clocks &amp; gossip protocols</h1>
+          <p class="hero-lead">If Server A timestamps a write <code>12:00:01.200</code> and Server B timestamps another write <code>12:00:01.150</code> — <em>which happened first?</em> <strong>You literally can't tell!</strong> Real server wall clocks drift and jump backward on NTP sync. Learn how <strong>Vector Clocks</strong> track true causality without wall clocks, and how <strong>Gossip Protocols</strong> spread cluster membership like rumors in just <code>O(log N)</code> rounds!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 22 minutes</span>
+            <span class="meta-pill">Builds on 7.2 &amp; 7.3</span>
+            <span class="meta-pill">DDIA Ch. 8 · Dynamo · Cassandra</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Explain why <strong>wall-clock timestamps (NTP)</strong> cannot reliably order events across servers!</li>
+            <li>Compare two <strong>Vector Clocks</strong> to spot <em>causal order</em> (<code>A → B</code>) vs. <em>true concurrent conflict</em> (<code>A ∥ B</code>)!</li>
+            <li>Contrast <strong>Lamport</strong> (partial total-order timestamps) vs. <strong>Vector Clocks</strong> (detects concurrency!).</li>
+            <li>Calculate how fast a <strong>Gossip Protocol</strong> reaches 1,000 servers in just <strong>~10 rounds</strong>!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="calc">
+        <h2 class="sec-h" data-toc="Gossip spread simulator"><span class="sec-num">1</span>Interactive: how fast does Gossip infect an entire cluster?</h2>
+        <p>Like a rumor at a conference: every second, each server that knows "Node 42 joined!" tells <strong>K random peers</strong>. Watch exponential fan-out converge across <strong>thousands of nodes</strong> with zero central coordinator:</p>
+        <div class="calc-card" aria-label="Gossip protocol convergence calculator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="gsN">Total cluster nodes (N)</label><span id="vGsN">1,000 nodes</span></div>
+              <select id="gsN">
+                <option value="100">100 nodes</option>
+                <option value="1000" selected>1,000 nodes</option>
+                <option value="10000">10,000 nodes</option>
+                <option value="100000">100,000 nodes!</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="gsK">Peers pinged per node per round (fanout)</label><span id="vGsK">3 peers</span></div>
+              <input type="range" id="gsK" min="2" max="5" value="3">
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="gsRounds">~7 rounds</div><div class="calc-big-lbl">Estimated rounds to reach ~all nodes</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="gsScale">O(log N)</strong><span>Convergence complexity</span></div>
+              <div class="calc-sub"><strong id="gsSpoof">Zero SPOF ✓</strong><span>Single point of failure</span></div>
+            </div>
+            <div class="calc-note" id="gsNote">With fanout 3, infection grows exponentially (1 → 4 → 16 → 64 → 256 → 1000)! Even 100,000 nodes hear news in ~9–11 rounds!</div>
+            <p class="calc-disclaimer">Approximate epidemic growth model: rounds ≈ ceil(log_{k+1}(N)) + 1 tail round for final stragglers.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Clock skew / rollback</strong><p>Quartz crystals drift slightly; NTP periodically steps wall clocks forward OR <strong>backward</strong> — breaking "higher timestamp = newer"!</p><div class="v-ex">Use monotonic clocks for durations; logical clocks for order!</div></div>
+          <div class="vocab-card"><strong>Lamport clock</strong><p>Single integer counter incremented on each event (<code>max(local, msg) + 1</code>). If <code>A → B</code> then <code>L(A) &lt; L(B)</code>, <em>not the reverse!</em></p><div class="v-ex">Cannot tell whether <code>L=5</code> and <code>L=6</code> conflicted!</div></div>
+          <div class="vocab-card"><strong>Vector clock</strong><p>Map of <code>[node → counter]</code>! Compares element-by-element to distinguish <em>caused-by</em> vs. <em>concurrent conflict</em>!</p><div class="v-ex"><code>[2,0]</code> vs. <code>[0,2]</code> → CONCURRENT! Keep both siblings!</div></div>
+          <div class="vocab-card"><strong>Gossip protocol</strong><p>Decentralized peer-to-peer heartbeat/state sharing (Cassandra, Consul, SWIM) with bounded per-node bandwidth!</p><div class="v-ex">Eventual convergence — survives dead nodes effortlessly!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Comparing two vector clocks"><span class="sec-num">3</span>Vector Clock rule: happened-before vs. concurrent conflict!</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>Causal: <code>[1, 0]</code> &lt; <code>[2, 1]</code> (overwrite safe!)</h3>
+            <svg viewBox="0 0 320 88" aria-label="Causal vector clock ordering">
+              <rect x="18" y="24" width="96" height="36" rx="6" fill="#e6eff1" stroke="#245d6d"/><text x="66" y="45" text-anchor="middle" font-size="8.2" font-weight="800" fill="#1a4c59">A: [1, 0]</text>
+              <line x1="114" y1="42" x2="196" y2="42" stroke="#2b6848" stroke-width="2"/>
+              <text x="155" y="35" text-anchor="middle" font-size="6.4" font-weight="700" fill="#22593a">every elem ≤</text>
+              <rect x="200" y="24" width="96" height="36" rx="6" fill="#e6f0ea" stroke="#2b6848"/><text x="248" y="45" text-anchor="middle" font-size="8.2" font-weight="800" fill="#22593a">B: [2, 1]</text>
+              <text x="160" y="78" text-anchor="middle" font-size="6.7" font-weight="700" fill="#22593a">B definitely knew about A → safe to replace A with B ✓</text>
+            </svg>
+          </div>
+          <div class="cmp-card"><h3>Concurrent: <code>[2, 0]</code> ∥ <code>[1, 1]</code> (CONFLICT!)</h3>
+            <svg viewBox="0 0 320 88" aria-label="Concurrent vector clock conflict">
+              <rect x="18" y="24" width="96" height="36" rx="6" fill="#f7eedc" stroke="#a87122"/><text x="66" y="45" text-anchor="middle" font-size="8.2" font-weight="800" fill="#7a4f12">A: [2, 0]</text>
+              <text x="160" y="45" text-anchor="middle" font-size="9.5" font-weight="900" fill="#9c3838">∥</text>
+              <rect x="200" y="24" width="96" height="36" rx="6" fill="#f6e5e5" stroke="#9c3838"/><text x="248" y="45" text-anchor="middle" font-size="8.2" font-weight="800" fill="#8f2d2d">B: [1, 1]</text>
+              <text x="160" y="78" text-anchor="middle" font-size="6.7" font-weight="700" fill="#8f2d2d">2 &gt; 1 yet 0 &lt; 1 → CONCURRENT! Keep siblings &amp; merge!</text>
+            </svg>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch gossip propagate"><span class="sec-num">4</span>Watch a node failure spread via Gossip in 3 rounds</h2>
+        <div id="gsPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 clock &amp; gossip traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · VECTOR CLOCK BLOAT</span><h4>Keyed vector clocks by millions of transient <code>clientId</code>s!</h4></div>
+            <p>Each map entry grew to megabytes of historical client IDs.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Key vector clocks by the tiny bounded set of <strong>replica/server node IDs</strong> (or prune old entries with Dotted Version Vectors!).</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · WALL-CLOCK LWW</span><h4>"NTP keeps our clocks within 2 ms — surely LWW is safe!"</h4></div>
+            <p>During a leap second or VM migration, clocks jump by hundreds of milliseconds — silently erasing valid writes!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Never trust bare wall-clock LWW for critical updates — use logical/vector clocks or consensus sequencing.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · ASSUMING INSTANT GOSSIP VIEW</span><h4>Expected every node in a 500-node cluster to see a dead pod on the exact same ms!</h4></div>
+            <p>Gossip converges <em>eventually</em> — brief disagreement between peers is completely normal.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use gossip for membership/health/config hints — use <strong>Raft/etcd</strong> when every node must agree instantly on one leader!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Use <strong>monotonic clocks</strong> (<code>System.nanoTime()</code>) for measuring elapsed durations locally.</li>
+            <li>Use <strong>Vector Clocks</strong> to detect concurrent edits without trusting wall-clock NTP sync!</li>
+            <li>Use <strong>Gossip (SWIM / Serf)</strong> for large decentralized membership lists &amp; failure suspicion.</li>
+            <li>Key vector clocks by <strong>server/replica ID</strong> (small bounded set!), never unbounded client IDs.</li>
+            <li>Include explicit merge rules (CRDTs / cart union) whenever concurrent siblings arise.</li>
+            <li>Remember <strong>TrueTime</strong> (Google Spanner GPS + atomic clocks) is rare specialized hardware — standard cloud VMs have skew!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't compare <code>System.currentTimeMillis()</code> from two different servers to prove which event happened first!</li>
+            <li>Don't assume a Lamport clock proves causality in reverse (<code>L(A) &lt; L(B)</code> does NOT imply <code>A → B</code>!).</li>
+            <li>Don't use gossip when you need strict synchronous leader election (use Raft!).</li>
+            <li>Don't let vector clock maps grow unbounded forever.</li>
+            <li>Don't forget a client dropping a concurrent sibling silently loses another user's update!</li>
+            <li>Don't broadcast heartbeats all-to-all (<code>O(N²)</code>) at 1,000+ nodes — gossip keeps load <code>O(1)</code> per node!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>Physical wall clocks drift &amp; jump backward — never trust them alone to order cross-server writes!</li>
+          <li><strong>Vector Clocks</strong> compare arrays element-by-element to detect true <strong>concurrent conflicts</strong> (<code>A ∥ B</code>).</li>
+          <li><strong>Gossip Protocols</strong> converge across <code>N</code> nodes in just <strong><code>O(log N)</code> rounds</strong> with zero central bottleneck.</li>
+          <li>Key vector clocks by bounded <strong>node IDs</strong> and pair conflict detection with clean merge rules (CRDTs/union).</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Compare Vector Clock <code>X = [2, 1, 0]</code> and <code>Y = [2, 0, 1]</code>. Did <code>X</code> happen before <code>Y</code>, <code>Y</code> before <code>X</code>, or are they concurrent? What should the database do?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><strong>Concurrent conflict!</strong> In index 1, <code>X</code> is larger (<code>1 &gt; 0</code>); in index 2, <code>Y</code> is larger (<code>0 &lt; 1</code>). Neither dominates the other — the DB keeps <strong>both sibling values</strong> and merges them (e.g., cart union or app prompt) instead of silently dropping one!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://dataintensive.net/" target="_blank" rel="noopener noreferrer"><strong>Designing Data-Intensive Applications</strong><span>Chapter 5 &amp; 8 — Unreliable clocks, Lamport &amp; version vectors.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="7-4-raft-splitbrain-2pc-saga.html">← 7.4 Raft, split-brain &amp; 2PC</a><a class="btn-solid" href="7-6-distributed-ids-snowflake.html">7.6 Distributed IDs (Snowflake) →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const nEl = document.getElementById('gsN'), kEl = document.getElementById('gsK');
+      function upd() {
+        const n = +nEl.value, k = +kEl.value;
+        const rounds = Math.ceil(Math.log(n) / Math.log(k + 1)) + 1;
+        document.getElementById('vGsN').textContent = `${n.toLocaleString()} nodes`;
+        document.getElementById('vGsK').textContent = `${k} peers/round`;
+        document.getElementById('gsRounds').textContent = `~${rounds} rounds`;
+        document.getElementById('gsNote').textContent = `With fanout ${k}, each round multiplies informed nodes ~${k + 1}×! All ${n.toLocaleString()} nodes hear news in roughly ~${rounds} rounds with constant O(${k}) messages per node!`;
+      }
+      [nEl, kEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createSeqPlayer('gsPlayer', {
+        lanes: [
+          { icon: '🟦', name: 'Node A', sub: 'Spots N5 down' },
+          { icon: '🟩', name: 'Node B', sub: 'Random peer' },
+          { icon: '🟨', name: 'Node C', sub: 'Random peer' },
+          { icon: '🟪', name: 'Node D', sub: 'Random peer' },
+        ],
+        chapters: [
+          { label: 'Epidemic spread in 3 rounds', steps: [
+            { from: 0, to: 1, pill: 'Round 1: "N5 suspect!"', tone: 'warn', states: [['Knows ✓', 'warn'], ['Knows ✓', 'warn'], ['Unaware', 'neutral'], ['Unaware', 'neutral']], title: 'Round 1: Node A tells random peer Node B', body: 'No central master broadcasts to everyone — constant tiny UDP payload per node!', why: 'Avoids O(N²) all-to-all heartbeat storms.', wireTitle: 'Gossip UDP', wire: 'suspect(node=N5, incarnation=7)' },
+            { from: 0, to: 2, pill: 'Round 2: A→C, B→D!', tone: 'ok', states: [['Knows ✓', 'ok'], ['Telling D...', 'info'], ['Knows ✓', 'ok'], ['Knows ✓', 'ok']], title: 'Round 2: Informed nodes double/quadruple!', body: 'Exponential fan-out converges across 10,000+ nodes in seconds!', why: 'Zero single point of failure — survives multiple dead nodes cleanly.', wireTitle: 'Fan-out', wire: '4/4 nodes now aware in just 2 rounds!' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why can\'t you reliably compare `System.currentTimeMillis()` from Server A and Server B to decide which write happened first?', o: ['NTP jumps wall clocks backward/forward and quartz crystals drift slightly across servers!', 'Java removes milliseconds', 'TCP resets timestamps', 'Only UTC+0 works'], a: 0, ok: 'Exact! Physical clocks are never perfectly synchronized across ordinary servers.', no: 'Even tiny NTP skew silently flips the apparent order of near-simultaneous writes.' },
+        { q: 'Compare Vector Clocks `A = [2, 0]` and `B = [1, 1]`. What relationship do they show?', o: ['A happened before B', 'B happened before A', 'True **concurrent conflict** (`A ∥ B`) — neither dominates the other!', 'Both are identical'], a: 2, ok: 'Spot on! Index 0 has `2>1` while index 1 has `0<1` — keep both siblings & merge!', no: 'A dominates B only if every entry in A is `>=` B (with at least one strictly greater).' },
+        { q: 'Why is `L(A) < L(B)` with a single-number Lamport clock NOT enough to prove A caused B?', o: ['Lamport clocks can only go down', 'Because two completely unrelated concurrent events can also produce `L(A)=5` and `L(B)=6`!', 'Lamport uses floats', 'They require GPS hardware'], a: 1, ok: 'Yes! Vector Clocks are needed when you must detect *concurrent* conflicts.', no: 'Lamport implication goes one way only: `A → B ⇒ L(A) < L(B)`.' },
+        { q: 'How fast does a Gossip Protocol spread cluster membership news across `N` servers?', o: ['`O(N²)` rounds', '`O(N)` rounds', '`O(log N)` rounds (exponential fan-out with zero SPOF!)', 'Instant atomic ms'], a: 2, ok: 'Exact! Even 100,000 nodes converge in ~10 rounds.', no: 'Each round multiplies the number of informed nodes!' },
+        { q: 'Why should Vector Clocks be keyed by **replica/node ID** instead of transient client user IDs?', o: ['Numbers sort faster', 'Node counts stay tiny & bounded, preventing megabyte clock bloat!', 'Clients lack IDs', 'Required by HTTP'], a: 1, ok: 'Spot on! Millions of client IDs explode per-record metadata size.', no: 'Always bound vector-clock dimensions.' },
+        { q: 'When is Raft preferred over a Gossip Protocol?', o: ['Never', 'For huge 5,000-node health hints', 'When every node must strictly agree on one single leader or linearizable config state!', 'For static CSS caching'], a: 2, ok: 'Yes! Gossip is eventually consistent; Raft gives strong CP consensus.', no: 'Use gossip for scalable eventual membership, Raft for strict agreement.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

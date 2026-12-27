@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 10.3: UML Sequence Diagrams &amp; Reading Time Flows | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="103">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>10.3 UML Sequence Diagrams</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 10: Reading Designs &amp; UML</a><span>/</span><span>Lesson 10.3</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 10.3 · Bonus Phase 10 Reading Designs, UML &amp; 2-Way Flows</div>
+          <h1>UML sequence diagrams &amp; time flows</h1>
+          <p class="hero-lead">Class diagrams show <em>who exists</em> (static structure). <strong>Sequence diagrams show <em>what happens over time!</em></strong> Read them top-to-bottom like a sheet of music — and once you know the <strong>4 control frames (<code>alt</code>, <code>opt</code>, <code>loop</code>, <code>par</code>)</strong> plus arrow heads, you can trace any distributed login, checkout, or webhook instantly.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">Used throughout Phases 0–9</span>
+            <span class="meta-pill">alt · opt · loop · par</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Read <strong>lifelines, activation bars, sync filled arrows, async open arrows &amp; dashed returns</strong> cleanly.</li>
+            <li>Translate <strong><code>alt</code> (if/else), <code>opt</code> (if), <code>loop</code> (retry/for), and <code>par</code> (parallel!)</strong> into Java flow.</li>
+            <li>Spot <strong>missing error branches</strong> inside happy-path-only sequence diagrams!</li>
+            <li>Write a crisp 10-line sequence diagram in Markdown/Mermaid right inside a PR!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Analogy &amp; words you'll need</h2>
+        <div class="callout teal" style="margin-bottom:0.85rem;"><strong class="cl">Real-life analogy — a musical score</strong>Each actor across the top is an instrument (Browser, API, DB). Time flows strictly <strong>top to bottom</strong> — messages on the same vertical level fire together; lower arrows happen later!</div>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Lifeline</strong><p>Vertical dashed line hanging below each participant box representing its existence over time.</p></div>
+          <div class="vocab-card"><strong>Activation Bar</strong><p>Thin vertical rectangle on a lifeline showing the exact duration that service is busy handling a call.</p></div>
+          <div class="vocab-card"><strong>Filled vs. Open Arrow</strong><p><strong>Filled <code>▶</code> (solid):</strong> sync blocking call. <strong>Open <code>&gt;</code> (solid):</strong> async fire-and-forget. <strong>Dashed <code>┄&gt;</code>:</strong> return reply.</p></div>
+          <div class="vocab-card"><strong>Self-Call Loop</strong><p>Arrow curling from a lifeline back onto itself — local work like <em>"Parse URL"</em> or <em>"Verify HMAC"</em>.</p></div>
+        </div>
+      </section>
+
+      <section class="sec" id="frames">
+        <h2 class="sec-h" data-toc="The 4 combined fragments"><span class="sec-num">2</span>Interactive: click the 4 sequence frames (<code>alt</code>, <code>opt</code>, <code>loop</code>, <code>par</code>)</h2>
+        <div id="frameExplorer"></div>
+      </section>
+
+      <section class="sec" id="visual">
+        <h2 class="sec-h" data-toc="Annotated checkout SVG"><span class="sec-num">3</span>Read one real Checkout sequence diagram (with <code>alt</code> &amp; <code>par</code>!)</h2>
+        <div class="cmp-card" style="margin-bottom:0.9rem;">
+          <svg viewBox="0 0 640 166" aria-label="Annotated UML sequence diagram with alt and par frames">
+            <rect x="30" y="8" width="90" height="24" rx="5" fill="#e6eff1" stroke="#245d6d"/><text x="75" y="23" text-anchor="middle" font-size="6.8" font-weight="800" fill="#1a4c59">Client</text>
+            <rect x="196" y="8" width="94" height="24" rx="5" fill="#161d26"/><text x="243" y="23" text-anchor="middle" font-size="6.8" font-weight="800" fill="#eef2f6">Order API</text>
+            <rect x="366" y="8" width="90" height="24" rx="5" fill="#f7eedc" stroke="#a87122"/><text x="411" y="23" text-anchor="middle" font-size="6.8" font-weight="800" fill="#7a4f12">Payment</text>
+            <rect x="526" y="8" width="84" height="24" rx="5" fill="#e6f0ea" stroke="#2b6848"/><text x="568" y="23" text-anchor="middle" font-size="6.8" font-weight="800" fill="#22593a">Kafka</text>
+
+            <line x1="75" y1="32" x2="75" y2="158" stroke="#9aa3ad" stroke-dasharray="3 3"/>
+            <line x1="243" y1="32" x2="243" y2="158" stroke="#9aa3ad" stroke-dasharray="3 3"/>
+            <line x1="411" y1="32" x2="411" y2="158" stroke="#9aa3ad" stroke-dasharray="3 3"/>
+            <line x1="568" y1="32" x2="568" y2="158" stroke="#9aa3ad" stroke-dasharray="3 3"/>
+
+            <!-- Activation bar -->
+            <rect x="239" y="46" width="8" height="100" rx="2" fill="#245d6d" opacity="0.35"/>
+
+            <!-- Sync call -->
+            <line x1="75" y1="48" x2="233" y2="48" stroke="#161d26" stroke-width="1.5"/>
+            <polygon points="239,48 231,44 231,52" fill="#161d26"/>
+            <text x="155" y="43" text-anchor="middle" font-size="6.0" font-weight="700" fill="#161d26">1. POST /orders (sync ▶)</text>
+
+            <!-- ALT frame -->
+            <rect x="44" y="60" width="560" height="90" rx="5" fill="none" stroke="#464878" stroke-width="1.4"/>
+            <rect x="44" y="60" width="32" height="13" fill="#464878"/><text x="60" y="69" text-anchor="middle" font-size="6.0" font-weight="800" fill="#fff">alt</text>
+            <text x="86" y="71" font-size="5.8" font-weight="700" fill="#22593a">[payment approved]</text>
+            <line x1="247" y1="80" x2="405" y2="80" stroke="#161d26" stroke-width="1.4"/>
+            <polygon points="411,80 403,76 403,84" fill="#161d26"/>
+            <text x="328" y="76" text-anchor="middle" font-size="5.7" fill="#161d26">2. charge(₹499, key=K91)</text>
+            <!-- Async open arrow -->
+            <line x1="247" y1="98" x2="564" y2="98" stroke="#2b6848" stroke-width="1.4"/>
+            <polyline points="558,94 566,98 558,102" fill="none" stroke="#2b6848" stroke-width="1.4"/>
+            <text x="410" y="94" text-anchor="middle" font-size="5.7" font-weight="700" fill="#22593a">3. emit OrderPlaced (async open &gt;)</text>
+            <!-- Dashed return -->
+            <line x1="239" y1="112" x2="81" y2="112" stroke="#245d6d" stroke-width="1.3" stroke-dasharray="4 3"/>
+            <polyline points="86,108 77,112 86,116" fill="none" stroke="#245d6d" stroke-width="1.3"/>
+            <text x="158" y="108" text-anchor="middle" font-size="5.6" fill="#245d6d">4. 201 Created (dashed return)</text>
+
+            <!-- ELSE divider -->
+            <line x1="44" y1="122" x2="604" y2="122" stroke="#464878" stroke-dasharray="4 3"/>
+            <text x="54" y="133" font-size="5.8" font-weight="700" fill="#9c3838">[declined / timeout]</text>
+            <line x1="239" y1="141" x2="81" y2="141" stroke="#9c3838" stroke-width="1.3" stroke-dasharray="4 3"/>
+            <polyline points="86,137 77,141 86,145" fill="none" stroke="#9c3838" stroke-width="1.3"/>
+            <text x="158" y="137" text-anchor="middle" font-size="5.6" fill="#9c3838">402 / 503 (never silent!)</text>
+          </svg>
+        </div>
+        <div class="code-cmp">
+          <div class="code-box good">
+            <div class="code-box-head"><span>Keep sequence diagrams in Git via Mermaid!</span><span>checkout.mmd</span></div>
+            <pre>sequenceDiagram
+  Client-&gt;&gt;OrderAPI: POST /orders (Idem-Key)
+  alt approved
+    OrderAPI-)Kafka: OrderPlaced (async)
+    OrderAPI--&gt;&gt;Client: 201 Created
+  else declined
+    OrderAPI--&gt;&gt;Client: 402 Payment Required
+  end</pre>
+          </div>
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Missing failure branch hides bugs!</span><span>bad_seq.txt</span></div>
+            <pre>Client -&gt; API -&gt; Bank -&gt; DB -&gt; Email -&gt; 200 OK!
+// No alt [timeout]! No opt [coupon]! No async marker!
+// Reader cannot tell which hops block or fail safely.</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Play alt vs. opt branches"><span class="sec-num">4</span>Watch both <code>alt</code> branches play live (Approved vs. Declined!)</h2>
+        <div id="seqPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 sequence-diagram traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · HAPPY-PATH ONLY</span><h4>Design omitted the <code>else [timeout]</code> branch for card charging!</h4></div>
+            <p>Developers guessed different HTTP codes and forgot to release reserved stock!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Every external call over the network needs an <strong><code>alt [ok] / [error or timeout]</code></strong> branch showing exact cleanup.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · MISREADING SYNC AS ASYNC</span><h4>Used a solid filled arrow <code>▶</code> toward Kafka + Email worker!</h4></div>
+            <p>Reviewers assumed Checkout waited 4 seconds for SMTP delivery before returning 201.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use open arrowhead <code>-)</code> / label <em>"async"</em> for fire-and-forget queue publishes.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · TOO MANY PARTICIPANTS</span><h4>Squeezed 16 microservices onto one microscopic landscape page!</h4></div>
+            <p>Nobody can follow criss-crossing arrows horizontally across 16 lifelines.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Cap sequence diagrams at <strong>4–7 lifelines</strong>; split big flows into clear sub-diagrams (Checkout, Refund, Notification).</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Put the <strong>caller/user on the far left</strong> and slow external systems on the right.</li>
+            <li>Number messages (<code>1, 2, 3…</code>) so teammates can say <em>"Look at step 4!"</em> in calls.</li>
+            <li>Always show <strong><code>alt</code> failure/timeout branches</strong> for money &amp; auth flows.</li>
+            <li>Use <strong><code>par</code></strong> when firing independent reads (Profile + Cart + Coupon!) simultaneously.</li>
+            <li>Store Mermaid text diagrams in Git so every PR diff stays reviewable!</li>
+            <li>Keep lifelines to <strong>4–7 participants</strong> per diagram.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't draw unlabeled arrows leaving readers guessing sync vs. async!</li>
+            <li>Don't omit activation bars or dashed returns when callers wait on answers.</li>
+            <li>Don't draw 30 steps in one vertical scroll — break into chapters or sub-flows!</li>
+            <li>Don't hide database writes inside invisible self-calls!</li>
+            <li>Don't leave Mermaid errors untested before merging docs.</li>
+            <li>Don't assume two parallel <code>par</code> calls always finish in left-to-right order!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>Time flows <strong>top to bottom</strong> along vertical dashed lifelines.</li>
+          <li><strong><code>alt</code></strong> = if/else, <strong><code>opt</code></strong> = optional if, <strong><code>loop</code></strong> = repeat, <strong><code>par</code></strong> = run concurrently!</li>
+          <li>Distinguish <strong>sync filled (<code>▶</code>)</strong>, <strong>async open (<code>&gt;</code>)</strong>, and <strong>dashed return (<code>┄&gt;</code>)</strong>.</li>
+          <li>Number steps and cap lifelines at 4–7 participants for instant readability.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A login flow checks Redis cache (optional miss → Postgres), retries an SMS OTP send up to 3 times, and returns <code>200</code> or <code>401</code>. Match each step to the right UML fragment: <strong><code>opt</code>, <code>loop</code>, or <code>alt</code></strong>!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Cache miss querying Postgres → <strong><code>opt [cache miss]</code></strong> (optional single branch). Retrying SMS OTP up to 3 times → <strong><code>loop [max 3 tries]</code></strong>. Returning <code>200 OK</code> vs. <code>401 Unauthorized</code> → <strong><code>alt [valid OTP] / [invalid]</code></strong> (mutually exclusive if/else).</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://mermaid.js.org/intro/" target="_blank" rel="noopener noreferrer"><strong>Mermaid.js — Diagrams as Code</strong><span>Keep sequence &amp; flow diagrams versioned right inside Git PRs.</span></a>
+          <a class="ref-card" href="https://c4model.com/" target="_blank" rel="noopener noreferrer"><strong>C4 Model — Dynamic Diagrams</strong><span>When sequence/dynamic views complement static container maps.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="10-2-uml-class-diagrams-java.html">← 10.2 UML Class Diagrams</a><a class="btn-solid" href="10-4-two-way-communication-flows.html">10.4 All 5 Two-Way Flows →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createExplorer('frameExplorer', [
+        { label: 'alt (if/else)', title: 'alt — Mutually Exclusive Branches', def: 'Like Java `if / else if / else`. Separated by a dashed horizontal divider with `[guard]` labels!', plain: 'Mandatory for showing success vs. timeout/declined paths.', everyday: ['Either the card succeeds OR it declines — never both.'], technical: ['Prevents hidden error-handling gaps in design reviews.'], breaks: ['Forgetting `[timeout]` leaves cleanup unowned!'], fix: ['Always list at least `[ok]` and `[failed/timeout]`.'] },
+        { label: 'opt (if only)', title: 'opt — Single Optional Branch', def: 'Like Java `if (condition) { ... }` with no `else`.', plain: 'Runs only when a condition is true — e.g., `[cache miss]` or `[coupon applied]`.', everyday: ['Show ID card only *if* buying restricted items.'], technical: ['Keeps common fast-path visually clean!'], breaks: ['Using `opt` when there IS an error alternative (`alt` fits better).'], fix: ['Use `alt` whenever both branches take distinct actions.'] },
+        { label: 'loop (for/retry)', title: 'loop — Repeated Messages', def: 'Like Java `for / while` — e.g., `loop [retry up to 3x w/ jitter]` or `loop [each cart item]`.', plain: 'Avoids copy-pasting the same arrow 3 times down the page!', everyday: ['Knocking up to 3 times if nobody answers immediately.'], technical: ['Always specify the max bound inside `[brackets]`!'], breaks: ['Unbounded `loop [until ok]` implies infinite retry loops!'], fix: ['Write `loop [max 3 attempts]` + DLQ exit!'] },
+        { label: 'par (parallel)', title: 'par — Concurrent Independent Calls', def: 'Like Java `CompletableFuture.allOf(...)` — stacked sections fire **at the same time**!', plain: 'Total wait equals the **slowest** branch, not the sum of all branches!', everyday: ['Boiling pasta while chopping veggies simultaneously!'], technical: ['Great for loading User + Cart + Recommendations in parallel.'], breaks: ['Putting dependent calls inside `par` (e.g., charge before verify!).'], fix: ['Verify each `par` lane needs zero output from sibling lanes.'] },
+      ], (items, active) => {
+        const cols = ['#464878', '#245d6d', '#a87122', '#2b6848'];
+        return `<svg viewBox="0 0 320 88" aria-label="4 UML sequence fragments">
+          ${items.map((it, i) => {
+            const x = 10 + i * 77, sel = i === active;
+            return `<g data-exp="${i}" style="cursor:pointer">
+              <rect x="${x}" y="14" width="69" height="60" rx="7" fill="${sel ? '#ffffff' : '#faf9f5'}" stroke="${sel ? cols[i] : '#d8d2c6'}" stroke-width="${sel ? 2.4 : 1.2}"/>
+              <rect x="${x}" y="14" width="32" height="14" rx="3" fill="${cols[i]}"/><text x="${x + 16}" y="24" text-anchor="middle" font-size="6.4" font-weight="800" fill="#fff">${it.label.split(' ')[0]}</text>
+              <text x="${x + 34.5}" y="52" text-anchor="middle" font-size="6.0" font-weight="700" fill="#4a525d">${it.label.split(' ').slice(1).join(' ')}</text>
+            </g>`;
+          }).join('')}
+        </svg>`;
+      });
+
+      SDEngine.createSeqPlayer('seqPlayer', {
+        lanes: [
+          { icon: '📱', name: 'Client', sub: 'Priya' },
+          { icon: '☕', name: 'Order API', sub: 'Activation bar' },
+          { icon: '💳', name: 'Payment', sub: 'Stripe/UPI' },
+          { icon: '📨', name: 'Kafka', sub: 'Async open >' },
+        ],
+        chapters: [
+          { label: 'alt: [approved] + opt: [coupon]', steps: [
+            { from: 0, to: 1, pill: 'POST /orders + K91 (sync ▶)', tone: 'info', states: [['Waiting', 'info'], ['Busy', 'info'], ['Idle', 'neutral'], ['Idle', 'neutral']], title: 'Step 1: Solid filled arrow = caller blocks waiting', body: 'Order API validates cart and applies optional coupon inside `opt [hasCoupon]`.', why: 'Top-most arrow runs first in time.', wireTitle: 'Sync', wire: 'POST /orders {coupon:"SAVE50"} · Idempotency-Key: K91' },
+            { from: 1, to: 2, pill: 'charge(₹449) → OK', tone: 'ok', states: [['Waiting', 'neutral'], ['Busy', 'info'], ['Charged ✓', 'ok'], ['Idle', 'neutral']], title: 'Step 2: Payment succeeds inside [approved] branch', body: 'Activation bar stays open while Order API awaits the gateway reply.', why: 'Clearly distinguishes remote blocking latency.', wireTitle: 'Charge', wire: '200 OK · txn_id="pi_881"' },
+            { from: 1, to: 3, pill: 'OrderPlaced (async open >)', tone: 'ok', states: [['201 Created ✓', 'ok'], ['Done', 'ok'], ['OK', 'ok'], ['Queued ✓', 'ok']], title: 'Step 3: Async open arrow queues email — reply returns fast!', body: 'Client gets `201 Created` dashed return without waiting on SMTP.', why: 'Shows non-blocking decoupling visually.', wireTitle: 'Async', wire: 'topic: orders.v1 · event=OrderPlaced' },
+          ]},
+          { label: 'alt: [declined / timeout]', steps: [
+            { from: 1, to: 2, pill: 'charge(₹449) → DECLINED!', tone: 'bad', states: [['Waiting', 'info'], ['Handling error', 'warn'], ['402 Declined', 'bad'], ['0 events ✓', 'ok']], title: 'Step 1: Alternate branch triggers on bank decline', body: 'Zero `OrderPlaced` event emitted onto Kafka — inventory hold released!', why: 'Explicit error branch prevents phantom orders.', wireTitle: 'Else', wire: '402 Card Declined · stock_lock released' },
+            { from: 1, to: 0, pill: '402 Payment Required (dashed)', tone: 'warn', dashed: true, states: [['Shows retry UX', 'warn'], ['Clean exit', 'ok'], ['Idle', 'neutral'], ['Idle', 'ok']], title: 'Step 2: Honest dashed reply tells Priya to pick UPI', body: 'Clean rollback and clear message instead of a spinning 500 timeout.', why: 'Every `alt` error path makes production safer.', wireTitle: 'Return', wire: 'HTTP/2 402 · {"msg":"Try another card or UPI"}' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'In a UML Sequence diagram, how does time flow?', o: ['Left to right across each participant box header', 'Top to bottom along vertical dashed lifelines', 'Clockwise around the outer border frame lines', 'From bottom-right corner back up to the caller'], a: 1, ok: 'Exact! Lower messages always occur later in time.', no: 'Read vertical lifelines strictly downward like sheet music.' },
+        { q: 'Which fragment models **fetching User, Cart, and Offers concurrently** so total wait equals the slowest one?', o: ['`opt` single optional branch fragment', '`loop` repeated retry attempt fragment', '`par` parallel execution fragment', '`alt` mutually exclusive choice fragment'], a: 2, ok: 'Spot on! `par` represents concurrent non-dependent calls.', no: '`alt` picks one branch; `par` executes sibling lanes together.' },
+        { q: 'Which arrow style normally shows a **return reply** back to a waiting caller?', o: ['Solid line with filled triangle arrowhead', 'Dashed line returning back to the caller', 'Thick curved self-loop touching one box', 'Double solid vertical line beside the box'], a: 1, ok: 'Yes! Dashed returns close synchronous calls clearly.', no: 'Solid filled calls block; dashed arrows return replies.' },
+        { q: 'Why must every `loop` retry frame specify a bracket condition like `[max 3 tries]`?', o: ['Unbounded retries imply infinite retry storms', 'Mermaid refuses to compile any loop without text', 'Databases reject loops running fewer than 3 times', 'Loop labels automatically add exponential jitter'], a: 0, ok: 'Exact! Explicit bounds prevent runaway outages.', no: 'Always cap retry counts and show the DLQ/fallback exit.' },
+        { q: 'What does a thin **vertical activation bar** resting on a lifeline indicate?', o: ['The exact duration that actor is busy processing', 'That the server crashed during that time window', 'An encrypted TLS tunnel spanning two gateways', 'A permanent database table created by that call'], a: 0, ok: 'Spot on! Makes blocking duration easy to spot visually.', no: 'Tall activation bars highlight slow synchronous waits.' },
+        { q: 'Why cap a single Sequence diagram at roughly **4–7 lifelines**?', o: ['HTTP/2 limits requests to 7 microservices total', 'Prevents unreadable tangled criss-cross arrows', 'UML strictly forbids drawing an 8th actor box', 'Git repositories reject SVG files wider than 700px'], a: 1, ok: 'Yes! Split big end-to-end journeys into clean sub-diagrams.', no: 'Readability beats cramming an entire platform onto 1 chart.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

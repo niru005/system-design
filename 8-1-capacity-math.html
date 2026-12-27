@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 8.1: Back-of-the-Envelope Capacity Math | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="81">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>8.1 Capacity math</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 8: Observability &amp; SRE</a><span>/</span><span>Lesson 8.1</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 8.1 · Phase 8 Observability, Capacity Math &amp; SRE</div>
+          <h1>Back-of-the-envelope capacity math</h1>
+          <p class="hero-lead">Before you buy 20 servers — or propose Kafka + 16 Postgres shards in an interview — spend <strong>60 seconds on napkin math</strong>! You'll often discover that "100,000 daily users" is barely <strong>1–2 requests per second on average</strong>, fitting easily on one modest database. Quick estimation tells you <em>where the real bottleneck actually lives!</em></p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">Builds on Phase 0.7 &amp; 3.1</span>
+            <span class="meta-pill">Google SRE Book · HPBN</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Convert <strong>DAU → average QPS → peak QPS</strong> in your head using <code>86,400 s/day ≈ 10⁵</code>!</li>
+            <li>Estimate <strong>5-year storage (TB)</strong> and <strong>egress bandwidth (Mbps/Gbps)</strong> quickly and cleanly.</li>
+            <li>Use <strong>latency order-of-magnitude anchors</strong> (RAM ~100 ns vs. SSD ~100 µs vs. cross-region ~100 ms!).</li>
+            <li>Spot over-engineering immediately (never shard a 20 GB database!).</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="calc">
+        <h2 class="sec-h" data-toc="Live capacity estimator"><span class="sec-num">1</span>Interactive: back-of-the-envelope capacity estimator</h2>
+        <div class="calc-card" aria-label="Interactive QPS storage bandwidth estimator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="cmDau">Daily Active Users (DAU)</label><span id="vCmDau">1,000,000</span></div>
+              <select id="cmDau">
+                <option value="100000">100,000 DAU (growing startup)</option>
+                <option value="1000000" selected>1,000,000 DAU (popular app!)</option>
+                <option value="10000000">10,000,000 DAU (major platform)</option>
+                <option value="100000000">100,000,000 DAU (mega scale!)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="cmReq">Requests per user per day</label><span id="vCmReq">20 req/day</span></div>
+              <input type="range" id="cmReq" min="5" max="100" step="5" value="20">
+            </div>
+            <div><div class="calc-row-top"><label for="cmPeak">Peak-to-average burst multiplier</label><span id="vCmPk">5× peak</span></div>
+              <select id="cmPeak">
+                <option value="2">2× (smooth steady global traffic)</option>
+                <option value="5" selected>5× (typical daytime peak)</option>
+                <option value="10">10× (lunch/evening/flash spike!)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="cmKb">Avg response / write payload size</label><span id="vCmKb">4 KB</span></div>
+              <select id="cmKb">
+                <option value="1">1 KB (compact JSON API)</option>
+                <option value="4" selected>4 KB (typical API + metadata)</option>
+                <option value="50">50 KB (rich feed / small thumbnail)</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="cmPeakQps">1,157 QPS</div><div class="calc-big-lbl">Estimated peak requests/sec!</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="cmAvgQps">231 QPS</strong><span>24h average QPS</span></div>
+              <div class="calc-sub"><strong id="cmBw">37 Mbps</strong><span>Peak bandwidth</span></div>
+              <div class="calc-sub"><strong id="cmDayGb">80 GB/day</strong><span>Daily raw volume</span></div>
+              <div class="calc-sub"><strong id="cm5Yr">146 TB</strong><span>5-yr raw (no compress)</span></div>
+            </div>
+            <div class="calc-note" id="cmNote">Remember the golden shortcut: 1 million/day ≈ 11.6/sec! Always round cleanly and label assumptions aloud in reviews.</div>
+            <p class="calc-disclaimer">Rough napkin math assuming 86,400 s/day and decimal GB/TB (10⁹/10¹²). Compression, indexes &amp; replicas shift real storage ~2–4×.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>4 napkin-math anchors worth memorizing</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong><code>86,400 s/day ≈ 10⁵</code></strong><p>Divide daily requests by ~100,000 for instant mental QPS! (Exact: 86,400, so 100K adds a tiny conservative cushion.)</p><div class="v-ex">10M req/day ÷ 10⁵ ≈ 100–116 QPS average!</div></div>
+          <div class="vocab-card"><strong>Read : Write ratio</strong><p>Most consumer apps read far more than they write (often <strong>10:1</strong> or <strong>100:1</strong>) — shaping caching vs. sharding needs!</p><div class="v-ex">100:1 read-heavy → Redis/CDN beats DB sharding!</div></div>
+          <div class="vocab-card"><strong>Latency ladder</strong><p>RAM read: <strong>~100 ns</strong> · Local SSD read: <strong>~100 µs</strong> (1,000× slower!) · Same-AZ RPC: <strong>~0.5–1 ms</strong> · Cross-region: <strong>~100–200 ms</strong>.</p><div class="v-ex">Always keep hot reads in RAM/local cache!</div></div>
+          <div class="vocab-card"><strong>Bytes → Bits (×8)</strong><p>Storage is measured in <strong>Bytes (GB/TB)</strong>; network bandwidth is sold in <strong>bits/sec (Mbps/Gbps)</strong> — never forget <code>× 8</code>!</p><div class="v-ex">100 MB/s = 800 Mbps!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Average vs. peak traffic"><span class="sec-num">3</span>Sizing for average QPS is NOT sizing for peak spikes</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>✕ Sizing for sleepy 24h average</h3>
+            <svg viewBox="0 0 320 92" aria-label="Traffic spike exceeding average capacity">
+              <line x1="16" y1="74" x2="304" y2="74" stroke="#cfc9bc" stroke-width="1.4"/>
+              <path d="M16 70 Q80 68 120 62 Q155 12 175 12 Q200 62 240 66 Q275 68 304 70" fill="none" stroke="#9c3838" stroke-width="2.2"/>
+              <line x1="16" y1="54" x2="304" y2="54" stroke="#a87122" stroke-width="1.4" stroke-dasharray="4 3"/>
+              <text x="298" y="50" text-anchor="end" font-size="6.4" font-weight="700" fill="#8a5b14">24h avg capacity</text>
+              <text x="160" y="86" text-anchor="middle" font-size="6.6" font-weight="700" fill="#8f2d2d">Evening spike blows past capacity → outages daily!</text>
+            </svg>
+          </div>
+          <div class="cmp-card"><h3>✓ Sizing for peak + headroom (30–50%)</h3>
+            <svg viewBox="0 0 320 92" aria-label="Headroom covering viral peak">
+              <line x1="16" y1="74" x2="304" y2="74" stroke="#cfc9bc" stroke-width="1.4"/>
+              <path d="M16 70 Q80 68 120 62 Q155 24 175 24 Q200 62 240 66 Q275 68 304 70" fill="none" stroke="#2b6848" stroke-width="2.2"/>
+              <line x1="16" y1="14" x2="304" y2="14" stroke="#245d6d" stroke-width="1.5" stroke-dasharray="4 3"/>
+              <text x="298" y="10" text-anchor="end" font-size="6.4" font-weight="700" fill="#1a4c59">Peak + N+1 headroom ✓</text>
+              <text x="160" y="86" text-anchor="middle" font-size="6.6" font-weight="700" fill="#22593a">Smooth ride even during peak rush or 1 dead pod!</text>
+            </svg>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Walk through a 60s estimate"><span class="sec-num">4</span>Trace a real 4-step estimate for a URL shortener</h2>
+        <div id="cmPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 capacity-math blunders</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · FORGETTING REPLICATION &amp; INDEXES</span><h4>Calculated 1 TB raw rows → provisioned a 1 TB disk → full in 4 months!</h4></div>
+            <p>Forgot B-Tree indexes (~30–50%), WAL/bloat overhead, and replication copies (3× storage!).</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Multiply raw data by ~<strong>1.5–2×</strong> per node for indexes/bloat, then × replication factor (plus auto-expand disk alerts at 75%!). </p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · BYTES VS. BITS CONFUSION</span><h4>100 MB/s video stream budgeted on a 100 Mbps NIC!</h4></div>
+            <p>Missed the factor of <strong>8</strong> — saturated network link 8× faster than expected!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always write units explicitly: <code>100 MB/s × 8 = 800 Mbps</code> (≈ 0.8 Gbps)!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · FALSE PRECISION</span><h4>Wasted 15 minutes arguing "114.2 vs 115.7 QPS" in a design review!</h4></div>
+            <p>Napkin math aims for the right <strong>order of magnitude</strong> (100 vs. 10,000 QPS), not 4 decimal places!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Round cleanly (<code>86,400 ≈ 10⁵</code>), state assumptions clearly, then validate with real load tests before launch!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Always derive <strong>peak QPS</strong> (3×–10× average), not just sleepy 24h average!</li>
+            <li>Write units explicitly (<code>B</code> vs. <code>b</code>, <code>/day</code> vs. <code>/sec</code>) on every line.</li>
+            <li>Include <strong>read:write ratio</strong> — 100:1 reads scream cache/CDN, not DB sharding!</li>
+            <li>Account for <strong>indexes + replication factor</strong> when sizing real disk capacity.</li>
+            <li>Know the latency ladder (RAM vs. SSD vs. same-AZ vs. cross-region).</li>
+            <li>Confirm guesses with real <strong>load tests</strong> before big launches (Diwali, IPL, Black Friday!).</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't forget <code>1 Byte = 8 bits</code> when converting storage flow to network bandwidth!</li>
+            <li>Don't chase 4 decimal digits — order of magnitude (10× accuracy) wins every design meeting.</li>
+            <li>Don't design complex sharding/Kafka without checking if QPS even exceeds 1 Postgres Primary!</li>
+            <li>Don't ignore N+1 headroom (losing 1 of 2 pods doubles load onto the survivor!).</li>
+            <li>Don't calculate 1-day storage and forget 5-year retention growth!</li>
+            <li>Don't skip checking hot-key skew (1 viral post ≠ uniform traffic!).</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><code>86,400 s/day ≈ 10⁵</code> → divide daily requests by ~100K for instant mental average QPS!</li>
+          <li>Always size for <strong>peak bursts (5×–10×) + N+1 headroom</strong>, never sleepy averages.</li>
+          <li>Convert Bytes/sec to bits/sec by multiplying by <strong>8</strong>, and multiply raw storage for indexes + replicas.</li>
+          <li>Napkin math picks the right architecture tier; real <strong>load testing</strong> locks final pod counts!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A chat app gets <strong>50 million messages/day</strong> (average <strong>200 bytes</strong> each). Estimate (a) average write QPS, (b) peak write QPS (5×), and (c) raw 1-year storage!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>(a) <code>50M / 86,400 ≈ 579 writes/sec</code> (napkin: ~500–600/s). (b) Peak (5×) ≈ <strong>~2,900 writes/sec</strong>. (c) Daily raw = <code>50M × 200 B = 10 GB/day</code> → 1 year ≈ <strong>3.65 TB raw</strong> (~11 TB with 3× replication before compression/indexes)!</p></details>
+        <div class="tbl-wrap" style="margin-top:0.9rem;"><table class="ed-tbl">
+          <thead><tr><th>Operation</th><th>Typical order-of-magnitude</th><th>Plain-English anchor</th></tr></thead>
+          <tbody>
+            <tr><td><strong>L1 CPU cache / RAM read</strong></td><td><code>~1 ns</code> / <code>~100 ns</code></td><td>Grabbing a pen off your own desk</td></tr>
+            <tr><td><strong>Local NVMe SSD random read</strong></td><td><code>~100 µs</code></td><td>Walking to the hallway cabinet (1,000× RAM!)</td></tr>
+            <tr><td><strong>Same-AZ network RPC / Redis</strong></td><td><code>~0.5–1 ms</code></td><td>Calling a colleague in the same office</td></tr>
+            <tr><td><strong>Cross-region HTTPS round trip</strong></td><td><code>~100–200 ms</code></td><td>Mailing across continents (speed of light!)</td></tr>
+          </tbody>
+        </table></div>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://sre.google/sre-book/table-of-contents/" target="_blank" rel="noopener noreferrer"><strong>Google SRE Book</strong><span>Production capacity planning &amp; overload handling.</span></a>
+          <a class="ref-card" href="https://hpbn.co/" target="_blank" rel="noopener noreferrer"><strong>High Performance Browser Networking</strong><span>Bandwidth vs. latency &amp; real-world network numbers.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="7-mp-id-lease-service.html">← Phase 7: ID &amp; Lease Service</a><a class="btn-solid" href="8-2-latency-percentiles-tail.html">8.2 Latency percentiles &amp; tail →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const dEl = document.getElementById('cmDau'), rEl = document.getElementById('cmReq'), pEl = document.getElementById('cmPeak'), kEl = document.getElementById('cmKb');
+      function upd() {
+        const dau = +dEl.value, req = +rEl.value, pk = +pEl.value, kb = +kEl.value;
+        document.getElementById('vCmDau').textContent = dau.toLocaleString();
+        document.getElementById('vCmReq').textContent = `${req} req/day`;
+        document.getElementById('vCmPk').textContent = `${pk}× peak`;
+        document.getElementById('vCmKb').textContent = `${kb} KB`;
+        const totalDay = dau * req;
+        const avgQps = totalDay / 86400;
+        const peakQps = avgQps * pk;
+        const dayGb = (totalDay * kb) / 1e6; // KB -> GB decimal
+        const fiveYrTb = (dayGb * 365 * 5) / 1000;
+        const peakMbps = (peakQps * kb * 8) / 1000;
+        document.getElementById('cmAvgQps').textContent = avgQps < 10 ? `${avgQps.toFixed(1)} QPS` : `${Math.round(avgQps).toLocaleString()} QPS`;
+        document.getElementById('cmPeakQps').textContent = `${Math.round(peakQps).toLocaleString()} QPS`;
+        document.getElementById('cmBw').textContent = peakMbps >= 1000 ? `${(peakMbps / 1000).toFixed(2)} Gbps` : `${peakMbps.toFixed(1)} Mbps`;
+        document.getElementById('cmDayGb').textContent = dayGb >= 1000 ? `${(dayGb / 1000).toFixed(2)} TB/day` : `${dayGb.toFixed(1)} GB/day`;
+        document.getElementById('cm5Yr').textContent = fiveYrTb >= 1000 ? `${(fiveYrTb / 1000).toFixed(2)} PB` : `${fiveYrTb.toFixed(1)} TB`;
+        document.getElementById('cmNote').textContent = peakQps < 500
+          ? `Peak ~${Math.round(peakQps)} QPS fits comfortably on 2–3 modest stateless pods + 1 PostgreSQL Primary + Redis!`
+          : peakQps < 10000
+            ? `Peak ~${Math.round(peakQps).toLocaleString()} QPS: cache hot reads aggressively (Redis/CDN) + read replicas before considering DB sharding!`
+            : `Mega scale (~${Math.round(peakQps).toLocaleString()} peak QPS, ${peakMbps >= 1000 ? (peakMbps/1000).toFixed(1)+' Gbps' : Math.round(peakMbps)+' Mbps'})! Plan CDN offload, partitioning, and multi-AZ capacity!`;
+      }
+      [dEl, rEl, pEl, kEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createSeqPlayer('cmPlayer', {
+        lanes: [
+          { icon: '✍️', name: 'Inputs', sub: '100M writes/mo' },
+          { icon: '⚡', name: 'QPS Math', sub: '÷ 86,400 s' },
+          { icon: '💾', name: 'Storage', sub: '5 yr + 3× rep' },
+        ],
+        chapters: [
+          { label: 'URL Shortener in 60 seconds', steps: [
+            { from: 0, to: 1, pill: '100M / 2.6M s ≈ 40 W/s', tone: 'info', states: [['100:1 R:W!', 'info'], ['40 W/s · 4K R/s', 'ok'], ['Idle', 'neutral']], title: 'Step 1: Compute write & read QPS', body: '100M creates/mo ≈ 40 writes/s; at 100:1 read ratio = ~4,000 redirects/s!', why: 'Immediately screams: cache redirects in Redis!', wireTitle: 'QPS', wire: 'Write: ~40/s (peak ~200/s) | Read: ~4,000/s (peak ~20K/s)' },
+            { from: 1, to: 2, pill: '6B rows × 500 B ≈ 3 TB', tone: 'ok', states: [['Done', 'ok'], ['Cache 80%!', 'ok'], ['~3 TB raw (~9 TB 3×)', 'ok']], title: 'Step 2: Multiply 5-year storage + replication', body: '100M/mo × 60 mo = 6B short links × 500 B = 3 TB raw (~9 TB replicated)!', why: 'Fits easily in a partitioned PostgreSQL/Dynamo cluster!', wireTitle: 'Storage', wire: 'Raw 5yr: 3 TB | With 3× replicas + indexes: ~9–12 TB' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'An app gets 10 million requests/day. Roughly what is its 24-hour average QPS?', o: ['1,000 QPS', '~100–116 QPS (`10M / 86,400`)!', '10 QPS', '10,000 QPS'], a: 1, ok: 'Exact! Dividing by ~10⁵ (`86,400`) makes mental QPS effortless.', no: 'There are 86,400 seconds in a day (`24 × 3600`).' },
+        { q: 'Why do you multiply raw MB/sec by **8** to compute network link Mbps?', o: ['TLS overhead', 'Because storage uses **Bytes** while network bandwidth uses **bits** (`1 Byte = 8 bits`)!', 'TCP headers', 'Replication factor'], a: 1, ok: 'Spot on! Classic unit-slip trap in capacity interviews.', no: '100 MB/s requires 800 Mbps of network bandwidth!' },
+        { q: 'Which architectural clue immediately tells you to invest in Redis/CDN before sharding PostgreSQL?', o: ['Write-heavy 1:100 ratio', 'Read-heavy 100:1 ratio with small hot working set!', 'Huge 50 MB blobs', 'Zero read traffic'], a: 1, ok: 'Yes! Caching absorbs read-heavy spikes cleanly at tiny cost.', no: 'Sharding solves write/storage ceilings, whereas caching crushes read QPS.' },
+        { q: 'Raw table rows are estimated at 2 TB over 5 years. Why should you budget far more than a 2 TB disk?', o: ['B-Tree indexes, WAL/vacuum bloat, safety margin & replication copies multiply disk demand ~3×–5×!', 'SSDs lose 80% instantly', 'SQL forbids 2 TB', 'JSON doubles ints'], a: 0, ok: 'Exact! Never provision disk right at raw data size.', no: 'Always factor in indexes, replicas, and free headroom for compaction/vacuum.' },
+        { q: 'Roughly how much slower is reading from a local NVMe SSD (~100 µs) than reading from RAM (~100 ns)?', o: ['Same speed', '10× slower', '~1,000× slower!', '1,000,000× slower'], a: 2, ok: 'Spot on! Knowing powers-of-10 latency anchors prevents bad designs instantly.', no: '`100 µs / 100 ns = 1,000×` difference!' },
+        { q: 'After finishing napkin math, what should you ALWAYS do before a major peak launch (like Diwali sale)?', o: ['Guess +5% extra', 'Validate bottlenecks with real load testing & staging soak tests!', 'Disable rate limits', 'Turn off monitoring'], a: 1, ok: 'Yes! Estimations pick the architecture; load tests verify real numbers.', no: 'Real traffic uncovers lock contention, GC pauses & pool limits napkin math misses.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>The Whole System: 10 Stages From 10 Req/s to 200K Req/s | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+  <style>
+    .stage-pills { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0.7rem 0 0.85rem; }
+    .st-btn { border: 1px solid var(--border); background: #fff; color: var(--text-soft); border-radius: 999px; padding: 0.28rem 0.62rem; font-size: 0.74rem; font-weight: 700; cursor: pointer; transition: all 0.14s ease; }
+    .st-btn:hover { border-color: var(--teal); color: var(--teal); }
+    .st-btn.active { background: var(--surface-dark); border-color: var(--surface-dark); color: #eef2f6; }
+    .ws-controls { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; justify-content: space-between; margin: 0.6rem 0; }
+    .ws-faults { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+    .fault-pill { display: inline-flex; align-items: center; gap: 0.32rem; border: 1px solid var(--border); background: #faf9f5; padding: 0.28rem 0.6rem; border-radius: 999px; font-size: 0.75rem; font-weight: 700; cursor: pointer; color: var(--text-soft); }
+    .fault-pill input { accent-color: var(--brick); }
+    .fault-pill.on { border-color: var(--brick); background: #f6e5e5; color: #8f2d2d; }
+    .ws-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 0.55rem; margin: 0.75rem 0; }
+    .ws-m { background: var(--surface-dark); color: #eef2f6; border-radius: var(--r-md); padding: 0.65rem 0.8rem; }
+    .ws-m strong { display: block; font-size: 1.08rem; font-weight: 800; color: #96d1b0; }
+    .ws-m.warn strong { color: #e2bd78; }
+    .ws-m.bad strong { color: #f2a2a2; }
+    .ws-m span { font-size: 0.68rem; color: #b7c4d1; }
+    .ws-svg-wrap { background: var(--surface-pure); border: 1px solid var(--border); border-radius: var(--r-md); padding: 0.7rem; box-shadow: var(--shadow-sm); }
+    .ws-story { margin-top: 0.8rem; background: #faf9f5; border: 1px solid var(--border); border-radius: var(--r-md); padding: 0.9rem 1.05rem; }
+    .ws-story h3 { margin: 0 0 0.35rem; font-size: 1rem; color: var(--teal); }
+    .ws-story p { margin: 0.3rem 0; font-size: 0.88rem; }
+    .ws-links { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-top: 0.65rem; }
+    .ws-link { font-size: 0.74rem; font-weight: 700; text-decoration: none; border: 1px solid var(--teal); color: var(--teal); padding: 0.22rem 0.55rem; border-radius: 6px; background: #fff; }
+    .ws-link:hover { background: var(--teal); color: #fff; }
+  </style>
+</head>
+<body data-lesson="whole">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>Whole System (10 Stages)</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><span>The Whole System (10 Stages)</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Big Picture Synthesis · Phases 0 → 10 Connected Together</div>
+          <h1>One app growing from 10 req/s to 200K req/s</h1>
+          <p class="hero-lead">You never build all 15 boxes on Day 1! Watch <strong>one single application</strong> evolve across <strong>10 calm stages</strong> — adding each building block <em>only</em> when the previous architecture hits a real bottleneck. Toggle live faults to see how each layer earns its place!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">10 interactive stages</span>
+            <span class="meta-pill">3 live fault injections</span>
+            <span class="meta-pill">Simplified simulation</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>How to explore this map</h3>
+          <ul class="goals-list">
+            <li>Step through <strong>Stage 1 → Stage 10</strong> to see <em>why</em> every box enters the picture.</li>
+            <li>Toggle <strong>10× Viral Spike</strong>, <strong>Primary DB Fail</strong>, or <strong>Worker Crash</strong> at any stage!</li>
+            <li>Jump straight from any stage to its deep-dive lesson inside Phases 0–10.</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="map">
+        <h2 class="sec-h" data-toc="Interactive 10-stage map"><span class="sec-num">1</span>Interactive 10-stage growth &amp; fault-injection map</h2>
+        <div class="stage-pills" id="stagePills"></div>
+
+        <div class="ws-controls">
+          <div style="display:flex;gap:0.4rem;align-items:center;">
+            <button type="button" class="btn-out" id="btnPrevSt">← Prev</button>
+            <button type="button" class="btn-solid" id="btnPlaySt">▶ Auto-grow</button>
+            <button type="button" class="btn-out" id="btnNextSt">Next →</button>
+          </div>
+          <div class="ws-faults">
+            <label class="fault-pill" id="lblSpike"><input type="checkbox" id="fltSpike"> ⚡ 10× Viral Spike</label>
+            <label class="fault-pill" id="lblDb"><input type="checkbox" id="fltDb"> 💥 Primary DB Fail</label>
+            <label class="fault-pill" id="lblWrk"><input type="checkbox" id="fltWrk"> 🛑 Worker Crash</label>
+          </div>
+        </div>
+
+        <div class="ws-svg-wrap">
+          <svg viewBox="0 0 680 232" id="wsSvg" aria-label="Dynamic 10-stage system design architecture diagram"></svg>
+        </div>
+
+        <div class="ws-metrics">
+          <div class="ws-m" id="mQpsBox"><strong id="mQps">10 req/s</strong><span>Target capacity</span></div>
+          <div class="ws-m" id="mLatBox"><strong id="mLat">42 ms</strong><span>Est. p99 latency*</span></div>
+          <div class="ws-m" id="mErrBox"><strong id="mErr">0.01%</strong><span>Est. error rate*</span></div>
+          <div class="ws-m" id="mHitBox"><strong id="mHit">0%</strong><span>Cache / CDN offload*</span></div>
+          <div class="ws-m" id="mDbBox"><strong id="mDb">12%</strong><span>DB load*</span></div>
+        </div>
+        <p style="font-size:0.72rem;color:var(--text-soft);margin-top:-0.3rem;">*Simplified educational simulation illustrating qualitative behavior when scaling layers or injecting faults.</p>
+
+        <div class="ws-story" id="wsStory"></div>
+      </section>
+
+      <section class="sec" id="roadmap">
+        <h2 class="sec-h" data-toc="10 stages quick table"><span class="sec-num">2</span>All 10 stages at a glance — bottleneck → fix → lesson</h2>
+        <div class="tbl-wrap"><table class="ed-tbl">
+          <thead><tr><th>Stage</th><th>What Gets Added</th><th>Bottleneck Solved</th><th>Target Scale</th></tr></thead>
+          <tbody>
+            <tr><td><strong>1</strong></td><td>Client → App Server → DB</td><td>Working MVP (keep Day 1 simple!)</td><td>10 req/s</td></tr>
+            <tr><td><strong>2</strong></td><td>Load Balancer + Stateless Pods</td><td>1 app CPU/RAM box fails or saturates</td><td>500 req/s</td></tr>
+            <tr><td><strong>3</strong></td><td>B-Tree / Composite DB Indexes</td><td>Full-table scans burn disk &amp; CPU</td><td>1,500 req/s</td></tr>
+            <tr><td><strong>4</strong></td><td>In-Memory Redis Cache</td><td>Hot repeated reads hit DB unnecessarily</td><td>10,000 req/s</td></tr>
+            <tr><td><strong>5</strong></td><td>Primary + Read Replicas</td><td>Read QPS overwhelms single DB node</td><td>25,000 req/s</td></tr>
+            <tr><td><strong>6</strong></td><td>Horizontal DB Sharding</td><td>Single Primary write throughput/disk ceiling</td><td>50,000 req/s</td></tr>
+            <tr><td><strong>7</strong></td><td>Object Storage (S3) + CDN Edge</td><td>Media bytes clog app pods &amp; origin egress</td><td>100,000 req/s</td></tr>
+            <tr><td><strong>8</strong></td><td>Message Queues (Kafka) + Workers</td><td>Slow emails/videos block user HTTP responses</td><td>120,000 req/s</td></tr>
+            <tr><td><strong>9</strong></td><td>Idempotency Keys + Rate Limiter</td><td>Retries double-charge; bursts overwhelm APIs</td><td>150,000 req/s</td></tr>
+            <tr><td><strong>10</strong></td><td>Resilience + Observability (OTel)</td><td>Silent partial failures &amp; blind 3 AM outages</td><td>200,000 req/s</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section class="sec" id="refs">
+        <h2 class="sec-h" data-toc="Further learning"><span class="sec-num">3</span>Where to go next</h2>
+        <div class="takeaways"><h3>Golden rule of system design</h3><ul>
+          <li>Start at <strong>Stage 1</strong> — never deploy sharding, Kafka, and 12 microservices for 50 users!</li>
+          <li>Measure bottlenecks with real metrics (p99, DB CPU, queue lag) before adding the next stage.</li>
+          <li>Every new box trades simplicity for scale, availability, or latency — record the <em>why</em> in an <strong>ADR</strong>!</li>
+        </ul></div>
+        <div class="ref-grid">
+          <a class="ref-card" href="index.html"><strong>Course Map (Phases 0–10)</strong><span>Explore all 98 lessons &amp; capstones across every phase.</span></a>
+          <a class="ref-card" href="https://www.youtube.com/watch?v=AhPWujejHCs" target="_blank" rel="noopener noreferrer"><strong>System Design Visual Overview (YouTube)</strong><span>Video companion covering the core building blocks together.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="10-mp-legacy-reverse-workshop.html">← Phase 10 Workshop</a><a class="btn-solid" href="index.html">Back to Course Map →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const STAGES = [
+        { num: 1, short: '1. MVP', qps: 10, lat: 42, err: 0.01, hit: 0, db: 12,
+          title: 'Stage 1 — One Request: Client, Server & Database',
+          why: 'Start simple! One browser, one stateless Java app, one PostgreSQL database. Ships fast, easy to debug, zero distributed failure modes.',
+          break: 'A single app crash or 10× traffic spike takes everything down immediately.',
+          links: [['0-1-client-server.html', '0.1 Client & Server'], ['1-1-inside-a-server.html', '1.1 Inside a Server'], ['1-5-databases-101.html', '1.5 Databases 101']] },
+        { num: 2, short: '2. LB + Pods', qps: 500, lat: 55, err: 0.02, hit: 0, db: 38,
+          title: 'Stage 2 — Scaling Out: Load Balancer & Stateless Servers',
+          why: 'Add an L7 Load Balancer routing traffic evenly across 3+ stateless app pods (sessions live outside JVM RAM!). Now deploying or losing 1 pod stays invisible.',
+          break: 'All 3 pods still hammer the exact same single Database with unindexed queries!',
+          links: [['3-1-horizontal-vs-vertical.html', '3.1 Horizontal Scaling'], ['3-2-load-balancers.html', '3.2 Load Balancers'], ['3-3-stateless-vs-stateful.html', '3.3 Stateless Apps']] },
+        { num: 3, short: '3. Indexes', qps: 1500, lat: 38, err: 0.02, hit: 0, db: 26,
+          title: 'Stage 3 — Database Indexes (Stop Full Table Scans!)',
+          why: 'Adding B-Tree / composite indexes drops 400 ms table scans down to 2 ms pointer lookups — cheapest massive win in all of backend engineering!',
+          break: 'Popular viral rows (home page, product catalog) still hit DB CPU repeatedly.',
+          links: [['4-1-btrees-lsm-indexes.html', '4.1 B-Trees & Indexes'], ['4-2-transactions-isolation.html', '4.2 Transactions']] },
+        { num: 4, short: '4. Redis', qps: 10000, lat: 18, err: 0.03, hit: 78, db: 22,
+          title: 'Stage 4 — In-Memory Caching (Redis) for Hot Reads',
+          why: 'Sub-millisecond Redis caches absorb ~78–90% of repeated reads! Pair with jittered TTLs & Singleflight to prevent stampedes.',
+          break: 'Cache misses and analytical queries still compete with writes on 1 DB node.',
+          links: [['3-4-caching-fundamentals.html', '3.4 Caching 101'], ['3-5-cache-eviction-stampedes.html', '3.5 Eviction & Stampedes']] },
+        { num: 5, short: '5. Replicas', qps: 25000, lat: 21, err: 0.02, hit: 82, db: 30,
+          title: 'Stage 5 — Database Read Replicas (Read/Write Split)',
+          why: 'Route writes to the Primary and heavy reads/reports to Read Replicas — and add HA failover if Primary dies! Watch out for replication lag (read-your-writes!).',
+          break: 'A single Primary still limits total write QPS and single-disk size.',
+          links: [['4-3-replicas-lag-pools.html', '4.3 Replicas & Lag']] },
+        { num: 6, short: '6. Sharding', qps: 50000, lat: 28, err: 0.02, hit: 84, db: 28,
+          title: 'Stage 6 — Database Sharding (Horizontal Data Split)',
+          why: 'Split data cleanly across multiple DB shards via consistent hashing so write throughput & storage scale linearly — avoid cross-shard JOINs on the hot path!',
+          break: 'Serving 20 MB photos & videos through Java pods clogs network & RAM!',
+          links: [['4-4-partitioning-sharding.html', '4.4 Sharding'], ['4-5-consistent-hashing.html', '4.5 Consistent Hashing']] },
+        { num: 7, short: '7. S3 + CDN', qps: 100000, lat: 22, err: 0.01, hit: 91, db: 24,
+          title: 'Stage 7 — Object Storage (S3) & CDN Edge Delivery',
+          why: 'Move static assets, dish photos & video chunks to S3 behind global CDN PoPs via pre-signed URLs! Zero media bytes touch Java servers.',
+          break: 'Slow emails, PDF invoices & video transcodes still block checkout responses!',
+          links: [['3-6-cdns-edge-caching.html', '3.6 CDNs & Edge'], ['4-7-object-storage.html', '4.7 Object Storage']] },
+        { num: 8, short: '8. Queues', qps: 120000, lat: 20, err: 0.01, hit: 92, db: 25,
+          title: 'Stage 8 — Message Queues (Kafka) & Background Workers',
+          why: 'Decouple slow work asynchronously using Transactional Outbox + Kafka + DLQ! APIs reply fast in 20 ms while workers drain spikes smoothly.',
+          break: 'Network retries risk double charges; abusive bots can still flood gateways!',
+          links: [['5-1-queues-workers.html', '5.1 Queues & Workers'], ['5-2-kafka-pubsub.html', '5.2 Kafka'], ['5-5-transactional-outbox.html', '5.5 Outbox']] },
+        { num: 9, short: '9. Safety', qps: 150000, lat: 19, err: 0.01, hit: 93, db: 23,
+          title: 'Stage 9 — Idempotency Keys & Rate Limiting',
+          why: 'Atomic Redis Lua rate limiters return `429 + Retry-After` against abuse; 3-state Idempotency Keys make retries 100% double-charge-proof!',
+          break: 'Without traces, circuit breakers & SLOs, partial outages stay invisible!',
+          links: [['3-7-rate-limiting.html', '3.7 Rate Limiting'], ['5-4-idempotency-keys.html', '5.4 Idempotency Keys'], ['9-8-distributed-limiter-collab-docs.html', '9.8 Lua Limiter']] },
+        { num: 10, short: '10. Whole System', qps: 200000, lat: 16, err: 0.01, hit: 94, db: 21,
+          title: 'Stage 10 — Resilience, Observability & The Whole System!',
+          why: 'Bulkheads, Circuit Breakers, Canary deploys, W3C `trace_id`, SLO burn-rate alerts & verified DR restore drills let 200K req/s run calmly — even during faults!',
+          break: 'No architecture is "finished" — measure, simplify, and document every change via ADRs!',
+          links: [['5-7-circuit-breakers-bulkheads.html', '5.7 Breakers'], ['8-3-logs-metrics-traces.html', '8.3 OTel Traces'], ['8-mp-launch-readiness.html', '8-mp PRR'], ['9-mp-food-delivery-capstone.html', '9-mp Food Delivery']] },
+      ];
+
+      let cur = 1, timer = null;
+      const pillsEl = document.getElementById('stagePills');
+      STAGES.forEach(s => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'st-btn'; b.textContent = s.short;
+        b.addEventListener('click', () => { stopPlay(); cur = s.num; render(); });
+        pillsEl.appendChild(b);
+      });
+
+      const box = (x, y, w, h, title, sub, active, state='normal') => {
+        if (!active) return `<g opacity="0.24"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="7" fill="#faf9f5" stroke="#c8c2b6" stroke-dasharray="3 2"/><text x="${x+w/2}" y="${y+h/2-2}" text-anchor="middle" font-size="6.4" font-weight="700" fill="#7a808a">${title}</text><text x="${x+w/2}" y="${y+h/2+9}" text-anchor="middle" font-size="5.2" fill="#8b919c">locked</text></g>`;
+        const styles = {
+          normal: ['#e6f0ea', '#2b6848', '#22593a'],
+          teal:   ['#e6eff1', '#245d6d', '#1a4c59'],
+          dark:   ['#161d26', '#161d26', '#eef2f6'],
+          amber:  ['#f7eedc', '#a87122', '#7a4f12'],
+          indigo: ['#eaebf3', '#464878', '#35375c'],
+          warn:   ['#f7eedc', '#a87122', '#7a4f12'],
+          bad:    ['#f6e5e5', '#9c3838', '#8f2d2d'],
+        }[state] || ['#e6f0ea', '#2b6848', '#22593a'];
+        const subFill = state === 'dark' ? '#96d1b0' : styles[2];
+        return `<g><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="7" fill="${styles[0]}" stroke="${styles[1]}" stroke-width="1.6"/>
+          <text x="${x+w/2}" y="${y+h/2-2}" text-anchor="middle" font-size="6.6" font-weight="800" fill="${styles[2]}">${title}</text>
+          <text x="${x+w/2}" y="${y+h/2+9}" text-anchor="middle" font-size="5.3" fill="${subFill}">${sub}</text></g>`;
+      };
+
+      const edge = (x1, y1, x2, y2, on, color='#245d6d', dash='') =>
+        `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${on ? color : '#ddd7cb'}" stroke-width="${on ? 1.5 : 1}" ${dash ? `stroke-dasharray="${dash}"` : ''} opacity="${on ? 1 : 0.35}"/>`;
+
+      function render() {
+        const s = STAGES[cur - 1];
+        const spike = document.getElementById('fltSpike').checked;
+        const dbFail = document.getElementById('fltDb').checked;
+        const wrkFail = document.getElementById('fltWrk').checked;
+        document.getElementById('lblSpike').classList.toggle('on', spike);
+        document.getElementById('lblDb').classList.toggle('on', dbFail);
+        document.getElementById('lblWrk').classList.toggle('on', wrkFail);
+
+        [...pillsEl.children].forEach((b, i) => b.classList.toggle('active', i + 1 === cur));
+
+        let qps = s.qps, lat = s.lat, err = s.err, hit = s.hit, db = s.db;
+        const faultNotes = [];
+        if (spike) {
+          qps = qps * 10;
+          if (cur < 4) { lat = 4800; err = 42; db = 100; faultNotes.push('10× Spike melts uncached MVP — add LB, Indexes & Redis!'); }
+          else if (cur < 9) { lat = Math.round(lat * 4.5); err = 6.2; db = Math.min(98, db + 48); faultNotes.push('10× Spike heavily strains app & DB — add Rate Limiter & Resilience!'); }
+          else { lat = Math.round(lat * 1.8); err = 0.25; db = Math.min(68, db + 20); faultNotes.push('10× Spike absorbed cleanly via CDN + Redis + Rate Limit (429) + Circuit Breakers! ✓'); }
+        }
+        if (dbFail) {
+          if (cur < 5) { lat = 0; err = 100; db = 0; faultNotes.push('Primary DB Fail = 100% TOTAL OUTAGE (no Read Replica failover yet)!'); }
+          else { lat = Math.round(lat * 2.1 + 40); err = Math.max(err, cur >= 10 ? 0.8 : 3.5); db = 62; faultNotes.push('Replica promoted cleanly — brief blip only while caches serve warm reads! ✓'); }
+        }
+        if (wrkFail) {
+          if (cur >= 8) {
+            err = Math.max(err, 0.15);
+            faultNotes.push('Worker crashed, yet Kafka/DLQ holds events safely — zero lost orders, checkout keeps humming! ✓');
+          } else {
+            lat = Math.round(lat * 2.5 + 300);
+            err = Math.max(err, 8.5);
+            faultNotes.push(`No async Workers yet at Stage ${cur} — slow email/job crashes block checkout directly! (Add Queue @ Stage 8!)`);
+          }
+        }
+
+        const setM = (id, boxId, val, cls) => {
+          document.getElementById(id).textContent = val;
+          document.getElementById(boxId).className = `ws-m${cls ? ' ' + cls : ''}`;
+        };
+        setM('mQps', 'mQpsBox', `${qps.toLocaleString()} req/s`, '');
+        setM('mLat', 'mLatBox', lat === 0 ? 'DOWN' : `${lat.toLocaleString()} ms`, lat === 0 || lat > 500 ? 'bad' : lat > 80 ? 'warn' : '');
+        setM('mErr', 'mErrBox', `${err.toFixed(err < 1 ? 2 : 1)}%`, err > 5 ? 'bad' : err > 0.5 ? 'warn' : '');
+        setM('mHit', 'mHitBox', `${hit}%`, '');
+        setM('mDb', 'mDbBox', db === 0 ? 'OFFLINE' : `${db}%`, db === 0 || db > 85 ? 'bad' : db > 60 ? 'warn' : '');
+
+        const appState = spike && cur < 4 ? 'bad' : (cur >= 9 && spike ? 'warn' : 'dark');
+        const dbState = dbFail ? 'bad' : (spike && cur < 5 ? 'bad' : 'normal');
+        const wrkState = wrkFail && cur >= 8 ? 'bad' : 'indigo';
+        document.getElementById('wsSvg').innerHTML = `
+          ${edge(94, 80, 126, 80, true)}
+          ${edge(222, 80, 258, 80, true)}
+          ${edge(358, 60, 412, 38, cur >= 4, '#a87122')}
+          ${edge(358, 80, 412, 86, true, '#2b6848')}
+          ${edge(358, 102, 412, 146, cur >= 8, '#464878', '3 2')}
+          ${edge(528, 86, 560, 86, cur >= 5, '#2b6848')}
+          ${edge(174, 108, 174, 144, cur >= 7, '#245d6d', '3 2')}
+          ${edge(528, 146, 560, 146, cur >= 8, '#464878')}
+          ${edge(308, 108, 308, 190, cur >= 10, '#245d6d', '3 2')}
+
+          ${box(10, 56, 84, 48, 'Clients', 'Web & Mobile', true, 'teal')}
+          ${box(126, 52, 96, 56, cur >= 9 ? 'Edge / Limit' : (cur >= 2 ? 'Load Balancer' : 'Direct HTTP'), cur >= 9 ? '429 + Idem Key' : (cur >= 2 ? 'L7 routing' : 'No LB yet'), cur >= 2, cur >= 9 ? 'dark' : 'teal')}
+          ${box(258, 52, 100, 56, cur >= 2 ? 'App Pods (3+)' : '1 App Server', cur >= 10 ? 'Circuit Breaker' : (cur >= 2 ? 'Stateless JVM' : 'Single SPOF'), true, appState)}
+          ${box(412, 14, 116, 42, 'Redis Cache', cur >= 4 ? 'Sub-ms hot hits' : 'Add @ Stage 4', cur >= 4, 'amber')}
+          ${box(412, 66, 116, 46, cur >= 6 ? 'DB Shards' : (cur >= 3 ? 'PG + Indexes' : 'Primary DB'), cur >= 6 ? 'Consistent Hash' : (cur >= 3 ? 'B-Tree fast' : 'Full scans'), true, dbState)}
+          ${box(560, 66, 110, 46, 'Read Replicas', dbFail && cur >= 5 ? 'PROMOTED ✓' : 'Read offload', cur >= 5, dbFail && cur >= 5 ? 'amber' : 'normal')}
+          ${box(126, 144, 116, 42, 'S3 + CDN Edge', 'Photos & HLS', cur >= 7, 'teal')}
+          ${box(412, 126, 116, 42, 'Kafka + Outbox', wrkFail && cur >= 8 ? 'Buffering safe!' : 'Async + DLQ', cur >= 8, wrkFail && cur >= 8 ? 'amber' : 'indigo')}
+          ${box(560, 126, 110, 42, 'Workers', wrkFail && cur >= 8 ? 'CRASHED (retry)' : 'Email / Video', cur >= 8, wrkState)}
+          ${box(212, 186, 200, 34, 'Observability + SRE (OTel)', 'trace_id · p99 SLO · Canary · DR', cur >= 10, 'dark')}
+        `;
+
+        document.getElementById('wsStory').innerHTML = `
+          <h3>${s.title}</h3>
+          <p><strong>Why this stage exists:</strong> ${s.why}</p>
+          <p><strong>What breaks next:</strong> ${s.break}</p>
+          ${faultNotes.length ? `<p style="color:var(--brick);font-weight:700;">Live fault impact: ${faultNotes.join(' · ')}</p>` : ''}
+          <div class="ws-links">${s.links.map(([h, lbl]) => `<a class="ws-link" href="${h}">Dive deeper: ${lbl} →</a>`).join('')}</div>
+        `;
+      }
+
+      const stopPlay = () => { if (timer) { clearInterval(timer); timer = null; document.getElementById('btnPlaySt').textContent = '▶ Auto-grow'; } };
+      document.getElementById('btnPrevSt').addEventListener('click', () => { stopPlay(); cur = Math.max(1, cur - 1); render(); });
+      document.getElementById('btnNextSt').addEventListener('click', () => { stopPlay(); cur = Math.min(10, cur + 1); render(); });
+      document.getElementById('btnPlaySt').addEventListener('click', () => {
+        if (timer) { stopPlay(); return; }
+        document.getElementById('btnPlaySt').textContent = '⏸ Pause';
+        timer = setInterval(() => {
+          cur = cur >= 10 ? 1 : cur + 1;
+          render();
+          if (cur === 10) stopPlay();
+        }, 1600);
+      });
+      ['fltSpike', 'fltDb', 'fltWrk'].forEach(id => document.getElementById(id).addEventListener('change', render));
+      render();
+    })();
+  </script>
+</body>
+</html>

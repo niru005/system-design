@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 3.1: Horizontal vs. Vertical Scaling | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="31">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>3.1 Horizontal vs. vertical</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 3: Horizontal Scaling</a><span>/</span><span>Lesson 3.1</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 3.1 · Phase 3 Horizontal Scaling &amp; Cache</div>
+          <h1>Horizontal vs. vertical scaling, step by step</h1>
+          <p class="hero-lead">Phase 1 kept one server running smoothly. Now Priya's grocery app hits a Friday-evening rush: traffic jumps 10× overnight, and a single OS reboot can no longer knock every shopper offline. Learn exactly when to buy a <strong>bigger box</strong>, when to build a <strong>replaceable fleet</strong>, and why adding Pod #2 changes every assumption inside your app.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 28 minutes</span>
+            <span class="meta-pill">Builds on Phase 1.6</span>
+            <span class="meta-pill">Google SRE · Redundancy &amp; Zones</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Explain why <strong>N+1 headroom</strong> keeps a fleet alive during crashes and rolling deploys.</li>
+            <li>Spot the <strong>4 hidden problems</strong> horizontal scaling creates (unshared RAM, DB connection storms, single-AZ risk, slow warm-up).</li>
+            <li>Trace a full <strong>zero-downtime rolling deploy</strong> versus a cascading domino outage step by step.</li>
+            <li>Calculate exact pod counts and PostgreSQL connection budgets before going live.</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="why">
+        <h2 class="sec-h" data-toc="Why scaling out exists"><span class="sec-num">1</span>Why one box eventually isn't enough</h2>
+        <p>When <strong>Priya's</strong> grocery app launched, one medium cloud server (4 vCPU, 16 GB RAM, ~$120/mo) handled every customer easily. Upgrading once to 8 vCPU took five minutes and required zero code changes. Yet by Month 10, two hard walls appeared at the exact same time: peak dinner traffic reached <code>600 req/s</code>, and the business promised customers <strong>99.9% uptime</strong> (less than 44 minutes of downtime per month).</p>
+        <p>No matter how much money Priya pays for one giant machine, a single server still goes dark during every Linux kernel patch, hardware failure, or JVM crash. Moving to <strong>horizontal scaling (a fleet of identical pods)</strong> solves both ceilings — yet only if you leave enough spare capacity (<strong>N+1 headroom</strong>) so losing one pod never tips the survivors past 100%!</p>
+        <div class="calc-card" aria-label="Horizontal fleet capacity simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="hsRps">Current peak traffic (req/s)</label><span id="vRps">600 req/s</span></div>
+              <input type="range" id="hsRps" min="100" max="2000" step="50" value="600">
+            </div>
+            <div><div class="calc-row-top"><label for="hsPods">Healthy Java pods running</label><span id="vPods">3 pods</span></div>
+              <input type="range" id="hsPods" min="1" max="10" step="1" value="3">
+            </div>
+            <div><div class="calc-row-top"><label for="hsCap">Safe capacity per pod</label><span id="vCap">250 req/s</span></div>
+              <input type="range" id="hsCap" min="100" max="500" step="50" value="250">
+            </div>
+            <div><div class="calc-row-top"><label for="hsPool">DB pool connections per pod</label><span id="vPool">20 conns</span></div>
+              <input type="range" id="hsPool" min="5" max="50" step="5" value="20">
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="hsNorm">80%</div><div class="calc-big-lbl">per-pod load (all pods healthy)</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="hsFail">120% ✕</strong><span>load if 1 pod dies (N−1)</span></div>
+              <div class="calc-sub"><strong id="hsDbConn">60 conns</strong><span>total DB connections opened</span></div>
+            </div>
+            <div class="calc-note" id="hsNote">3 pods look healthy normally, yet losing just 1 pod pushes survivors to 120% — cascading outage! Add a 4th pod for N+1 safety.</div>
+            <p class="calc-disclaimer">Simplified uniform-load assumptions to illustrate N+1 math and connection multiplication — not benchmark guarantees.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Vertical scaling (Scale UP)</strong><p>Making one machine bigger (more vCPU, RAM, faster NVMe disk).</p><div class="v-ex">Fast early win; still stays a single point of failure!</div></div>
+          <div class="vocab-card"><strong>Horizontal scaling (Scale OUT)</strong><p>Adding multiple identical replaceable machines behind a load balancer.</p><div class="v-ex">Enables crash survival &amp; zero-downtime rolling deploys!</div></div>
+          <div class="vocab-card"><strong>N+1 redundancy</strong><p>Running at least 1 extra healthy pod beyond peak need so losing any single node never overloads survivors.</p><div class="v-ex">Need 3 pods for peak? Deploy <strong>4 pods</strong> across zones!</div></div>
+          <div class="vocab-card"><strong>Availability Zone (AZ)</strong><p>An isolated datacenter with its own power, cooling, and network inside one cloud region.</p><div class="v-ex">Spreading pods across 2–3 AZs survives a whole building outage!</div></div>
+          <div class="vocab-card"><strong>Cascading failure</strong><p>One pod crashes → its traffic floods neighbors → survivors hit 150% → every pod falls like dominoes!</p><div class="v-ex">Prevented by N+1 headroom, timeouts &amp; load shedding.</div></div>
+          <div class="vocab-card"><strong>Connection storm</strong><p>Multiplying <code>pods × pool_size</code> during autoscaling until PostgreSQL refuses new connections!</p><div class="v-ex">20 pods × 30 HikariCP conns = <strong>600 DB conns!</strong></div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Scale up is not scale out"><span class="sec-num">3</span>Scale up is not scale out</h2>
+        <p>The two strategies solve different problems and fail in completely different ways. Beginners often treat horizontal scaling as "always better" — in reality, horizontal scaling <em>trades</em> hardware ceilings for coordination complexity.</p>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>Vertical (Scale UP — 1 big box)</h3>
+            <svg viewBox="0 0 320 92" aria-label="Single vertical server">
+              <rect x="104" y="10" width="112" height="72" rx="10" fill="#f7eedc" stroke="#a87122" stroke-width="1.8"/>
+              <text x="160" y="37" text-anchor="middle" font-size="9.5" font-weight="800" fill="#1c2128">64 vCPU</text>
+              <text x="160" y="51" text-anchor="middle" font-size="7.8" fill="#7a4f12">256 GB RAM</text>
+              <text x="160" y="67" text-anchor="middle" font-size="6.9" font-weight="700" fill="#9c3838">1 reboot = 100% down!</text>
+            </svg>
+            <p>Zero code changes, zero network hops between app nodes, fast local caching — yet hard cost/hardware ceilings and a single point of failure.</p>
+          </div>
+          <div class="cmp-card"><h3>Horizontal (Scale OUT — multi-AZ fleet)</h3>
+            <svg viewBox="0 0 320 92" aria-label="Multi-AZ horizontal fleet">
+              <rect x="10" y="30" width="58" height="32" rx="7" fill="#e6eff1" stroke="#245d6d" stroke-width="1.5"/><text x="39" y="49" text-anchor="middle" font-size="8.4" font-weight="800" fill="#1c2128">L7 LB</text>
+              <line x1="68" y1="40" x2="128" y2="20" stroke="#2b6848" stroke-width="1.6"/>
+              <line x1="68" y1="46" x2="128" y2="46" stroke="#2b6848" stroke-width="1.6"/>
+              <line x1="68" y1="52" x2="128" y2="72" stroke="#2b6848" stroke-width="1.6"/>
+              <rect x="128" y="8" width="180" height="22" rx="5" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.3"/><text x="218" y="22" text-anchor="middle" font-size="7.6" font-weight="700" fill="#1c2128">Pod #1 · AZ-a (healthy ✓)</text>
+              <rect x="128" y="35" width="180" height="22" rx="5" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.3"/><text x="218" y="49" text-anchor="middle" font-size="7.6" font-weight="700" fill="#1c2128">Pod #2 · AZ-b (healthy ✓)</text>
+              <rect x="128" y="62" width="180" height="22" rx="5" fill="#f6e7e7" stroke="#9c3838" stroke-width="1.3" stroke-dasharray="3 2"/><text x="218" y="76" text-anchor="middle" font-size="7.6" font-weight="700" fill="#8f2d2d">Pod #3 · AZ-c (deploying...)</text>
+            </svg>
+            <p>Survives pod and building crashes cleanly — yet requires stateless apps, health checks, load balancing, and DB pool discipline!</p>
+          </div>
+        </div>
+        <div class="tbl-wrap"><table class="ed-tbl">
+          <thead><tr><th>Dimension</th><th>Vertical (Scale UP)</th><th>Horizontal (Scale OUT)</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Code complexity</strong></td><td>Tiny — normal single app</td><td>Must externalize sessions, files &amp; locks!</td></tr>
+            <tr><td><strong>Zero-downtime deploys</strong></td><td>Hard (reboot drops traffic)</td><td><strong>Natural!</strong> Drain 1 pod at a time</td></tr>
+            <tr><td><strong>Failure blast radius</strong></td><td>100% of users down together</td><td>Partial / 0% with N+1 headroom</td></tr>
+            <tr><td><strong>Cost curve</strong></td><td>Steep premium for giant VMs</td><td>Smooth linear pay-as-you-grow</td></tr>
+            <tr><td><strong>Best real-world use</strong></td><td>Early MVP &amp; primary SQL DB</td><td>Stateless APIs, workers &amp; caches</td></tr>
+          </tbody>
+        </table></div>
+        <div class="callout"><strong class="cl">Real-world shortcut · How mature companies actually scale</strong>Almost nobody runs "pure vertical" or "200 tiny 128 MB pods." Teams pick a <strong>sweet-spot medium pod</strong> (say 4 vCPU / 8–16 GB RAM) and scale <em>horizontally</em> across 3 Availability Zones — giving both low per-box overhead and instant crash survival!</div>
+      </section>
+
+      <section class="sec" id="mindset">
+        <h2 class="sec-h" data-toc="Think like an operator"><span class="sec-num">4</span>The scaling mindset: ask what breaks at Pod #2</h2>
+        <p>Before pressing "Deploy 4 replicas", pause and look at your existing single-server Java app like a skeptic. Click each question below to uncover what quietly breaks the instant a second pod starts up:</p>
+        <div class="mindset-card">
+          <div class="mock-browser">
+            <div class="mock-bar">cluster://prod · replicas: 1 → 4</div>
+            <div class="mock-page">
+              <strong>Priya's Grocery API</strong>
+              <div>Pods: <code>4 running (AZ-a, AZ-b, AZ-c)</code></div>
+              <div style="margin-top:0.25rem;">DB: <code>postgres-primary (max_conn: 150)</code></div>
+              <span class="mock-btn">Scale Fleet ×4</span>
+            </div>
+            <p class="mock-cap">Looks identical to a 1-server app from the outside — yet 6 subtle assumptions just broke underneath!</p>
+          </div>
+          <div class="q-acc">
+            <details><summary>Where do login sessions live right now?</summary><p>If they live in a JVM <code>HashMap</code> or Tomcat memory, half of users get logged out every click! Move them to Redis (Lesson 3.3).</p></details>
+            <details><summary>Where do uploaded photos or PDFs get saved?</summary><p>Saving to <code>/var/uploads/</code> writes onto <em>one</em> pod's disk. Requests routed to the other 3 pods return <code>404 Not Found</code>! Move files to S3/object storage.</p></details>
+            <details><summary>How many DB connections will 4 (or 20!) pods open?</summary><p>Multiply <code>max_pods × pool_size</code>! If autoscaling leaps to 20 pods × 25 connections = 500, PostgreSQL hits <code>too many clients</code> instantly. Use smaller pools + PgBouncer.</p></details>
+            <details><summary>Does a scheduled cron job run inside every pod?</summary><p>Yes — suddenly your "send daily invoice" cron fires <strong>4 duplicate emails</strong>! Run scheduled jobs in one dedicated worker or guard with a distributed lock/unique DB constraint.</p></details>
+            <details><summary>Are all 4 pods inside the same Availability Zone?</summary><p>One power or fiber cut kills all 4 together! Spread replicas across at least 2–3 distinct AZs.</p></details>
+            <details><summary>What happens when a new pod boots during a sudden spike?</summary><p>The JVM takes 10–30 seconds to boot and warm connection pools. Keep <code>/health/ready</code> returning <code>503</code> until warm, and keep N+1 headroom so spikes don't outrun autoscaling!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch crash & rolling deploy"><span class="sec-num">5</span>Watch it at work: domino crash vs. N+1 rolling deploy</h2>
+        <p>Follow Priya's Friday dinner rush (<code>600 req/s</code>) through three chapters: first losing 1 pod with zero headroom, then adding N+1 headroom across zones, and finally shipping a zero-downtime rolling deploy!</p>
+        <div id="scalePlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">6</span>Failure lab: 4 real scaling incidents</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">INCIDENT 1 · DOMINO OVERLOAD</span><h4>2 pods at 90% CPU crash together during deploy</h4></div>
+            <p>Deploying v2 stops Pod #1 → Pod #2 instantly receives 180% load → Pod #2 triggers OOM-kill → 100% outage!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always run <strong>N+1 headroom</strong> AND configure rolling deploys with <code>maxUnavailable: 0, maxSurge: 1</code> so the new pod passes <code>/health/ready</code> <em>before</em> draining an old pod!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">INCIDENT 2 · DB CONNECTION STORM</span><h4>Autoscaler saves API — and kills PostgreSQL!</h4></div>
+            <p>Traffic spike scales pods from 4 → 24 automatically; each opens 20 HikariCP connections → 480 connections crush a DB capped at 200!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Cap autoscaler <code>maxReplicas</code> using <code>maxReplicas × poolSize &lt; dbMaxConn</code>, shrink per-pod pools (often 5–10 is ideal!), and add <strong>PgBouncer</strong> in front of Postgres.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">INCIDENT 3 · DUPLICATE CRON EMAILS</span><h4>Customers receive 4 identical daily summary emails!</h4></div>
+            <p>An in-process <code>@Scheduled</code> job ran independently inside all 4 horizontally scaled Java pods at 8:00 AM sharp.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Move crons into a dedicated singleton scheduler / Kubernetes CronJob, AND guard execution with a unique DB row (<code>(job_name, run_date)</code>) for safety!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">INCIDENT 4 · SINGLE-AZ "REDUNDANCY"</span><h4>4 pods vanished during one cloud datacenter brownout</h4></div>
+            <p>All 4 pods lived inside <code>ap-south-1a</code> — zero zone spread configured.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Add topology-spread / multi-AZ placement across <code>1a</code>, <code>1b</code>, and <code>1c</code> so one building failure leaves 67% of capacity online.</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">7</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Budget <strong>N+1 headroom</strong> so losing any 1 pod keeps survivors safely under ~80% load.</li>
+            <li>Spread replicas across at least <strong>2–3 Availability Zones</strong>.</li>
+            <li>Use <code>maxUnavailable: 0, maxSurge: 1</code> so new pods pass <code>/health/ready</code> before draining old ones.</li>
+            <li>Compute <code>max_pods × db_pool_size</code> before enabling horizontal autoscaling!</li>
+            <li>Run scheduled cron jobs outside the replicated web fleet (or guard via DB uniqueness).</li>
+            <li>Scale primary relational databases vertically + add caches/replicas before jumping to sharding.</li>
+            <li>Use medium replaceable pods ("cattle") instead of 1 giant irreplaceable VM ("pet").</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't run a 2-pod fleet at 85–90% CPU and assume rolling deploys are zero-downtime!</li>
+            <li>Don't assume scaling app pods automatically scales PostgreSQL or Redis.</li>
+            <li>Don't leave <code>@Scheduled</code> cron jobs firing simultaneously on every web replica!</li>
+            <li>Don't save uploads or login sessions to local container RAM/disk when scaling out.</li>
+            <li>Don't expect autoscaling alone to absorb a 1-second instant spike (JVMs take time to boot!).</li>
+            <li>Don't deploy all "redundant" pods inside one single Availability Zone.</li>
+            <li>Don't pay distributed complexity tax on Day 1 when one $120/mo server handles 10× current load!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">8</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 7 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">9</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>N+1 redundancy</strong> stops one pod crash or deploy restart from turning into a cascading outage.</li>
+          <li>Always spread redundant pods across <strong>multiple Availability Zones</strong>.</li>
+          <li>Watch <strong><code>max_pods × pool_size</code></strong> and duplicate <code>@Scheduled</code> crons when scaling out!</li>
+          <li>Hybrid wins in real life: medium stateless pods horizontally + vertically strong primary DB (until Phase 4!).</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Peak traffic is <code>900 req/s</code>. Each Java pod handles <code>250 req/s</code> safely (at ≤80% = <code>200 req/s</code>) and opens <code>20</code> PostgreSQL connections. Calculate (a) pods needed for <strong>N+1 safety</strong>, (b) per-pod load if 1 pod dies, and (c) total DB connections opened!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>(a) <code>ceil(900 / 200) = 5</code> pods handle normal peak → add +1 = <strong>6 pods</strong> (2 in each of 3 AZs!). (b) If 1 pod crashes, 5 survivors handle <code>900 / 5 = 180 req/s</code> = <strong>72% load</strong> (safe!). (c) <code>6 × 20 = 120</code> DB connections — ensure Postgres <code>max_connections</code> (plus admin headroom!) or PgBouncer easily fits 120+!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://sre.google/sre-book/monitoring-distributed-systems/" target="_blank" rel="noopener noreferrer"><strong>Google SRE — Monitoring</strong><span>Saturation, headroom &amp; cascading-failure prevention.</span></a>
+          <a class="ref-card" href="https://nginx.org/en/docs/http/load_balancing.html" target="_blank" rel="noopener noreferrer"><strong>NGINX — Load Balancing</strong><span>Sending traffic cleanly across horizontal app fleets.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="2-mp-parking-lot.html">← Phase 2: Parking Lot</a><a class="btn-solid" href="3-2-load-balancers.html">3.2 Load balancers (L4/L7) →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const r = document.getElementById('hsRps'), p = document.getElementById('hsPods'), c = document.getElementById('hsCap'), pl = document.getElementById('hsPool');
+      function upd() {
+        const rps = +r.value, pods = +p.value, cap = +c.value, pool = +pl.value;
+        const norm = Math.round((rps / (pods * cap)) * 100);
+        const failPct = pods <= 1 ? 999 : Math.round((rps / ((pods - 1) * cap)) * 100);
+        const conns = pods * pool;
+        document.getElementById('vRps').textContent = `${rps} req/s`;
+        document.getElementById('vPods').textContent = `${pods} pod${pods > 1 ? 's' : ''}`;
+        document.getElementById('vCap').textContent = `${cap} req/s`;
+        document.getElementById('vPool').textContent = `${pool} conns`;
+        document.getElementById('hsNorm').textContent = `${norm}%`;
+        document.getElementById('hsFail').textContent = pods <= 1 ? 'DOWN! ✕' : (failPct > 100 ? `${failPct}% ✕` : `${failPct}%`);
+        document.getElementById('hsDbConn').textContent = conns > 200 ? `${conns} conns ⚠` : `${conns} conns`;
+        document.getElementById('hsNote').textContent = pods <= 1
+          ? 'Single box = SPOF! One crash or reboot takes 100% of shoppers offline.'
+          : (failPct > 100 ? `Danger! Normal looks OK (${norm}%), yet losing 1 pod pushes survivors to ${failPct}% — domino outage! Add more pods for N+1 safety.` : (conns > 200 ? `App capacity is safe, yet ${conns} DB connections may flood PostgreSQL — add PgBouncer or lower per-pod pool!` : `Resilient! Losing 1 pod leaves survivors calm at ${failPct}% with ${conns} DB connections.`));
+      }
+      [r, p, c, pl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createSeqPlayer('scalePlayer', {
+        lanes: [
+          { icon: '⚖', name: 'L7 LB', sub: '600 req/s' },
+          { icon: '☕', name: 'Pod #1', sub: 'AZ-a (250 cap)' },
+          { icon: '☕', name: 'Pod #2', sub: 'AZ-b (250 cap)' },
+          { icon: '☕', name: 'Pod #3/#4', sub: 'AZ-c (N+1)' },
+        ],
+        chapters: [
+          { label: 'No headroom (domino crash!)', steps: [
+            { from: 0, to: 1, pill: '200 req/s (80%)', states: [['600 req/s', 'info'], ['80% load', 'ok'], ['80% load', 'ok'], ['Pod #3: 80%', 'ok']], title: '3 pods look green — zero spare room!', body: 'At 600 req/s across 3 pods (750 cap), everything looks calm on dashboards.', why: 'Check N−1 capacity, not just current healthy utilization!', wireTitle: 'Fleet math', wire: '3 × 250 cap = 750 · load = 600/750 = 80%' },
+            { from: 0, to: 2, pill: 'Pod #1 CRASHES!', tone: 'bad', states: [['Re-routing!', 'bad'], ['OOM KILLED ✕', 'bad'], ['300 req/s (120%)', 'bad'], ['300 req/s (120%)', 'bad']], title: 'Remaining 2 pods hit 120% instantly!', body: 'Traffic shifts onto Pod #2 and Pod #3 — exceeding their safe 250 req/s cap!', why: 'Running without N+1 turns one pod bug into a full-site outage.', wireTitle: 'Overload!', wire: '600 / 2 pods = 300 req/s each (120% -> timeouts!)' },
+            { from: 2, to: 0, pill: '503 Timeouts ✕', dashed: true, tone: 'bad', states: [['Outage! ✕', 'bad'], ['Down', 'bad'], ['OOM ✕', 'bad'], ['Thrashing ✕', 'bad']], title: 'Cascading failure knocks out whole site', body: 'Retries amplify the spike until every surviving pod falls over together.', why: 'Always leave room for 1 node to fail cleanly!', wireTitle: 'Alert', wire: '5xx error rate: 62% -> PAGER FIRED!' },
+          ]},
+          { label: 'With N+1 (4 pods across AZs)', steps: [
+            { from: 0, to: 1, pill: '150 req/s (60%)', tone: 'ok', states: [['600 req/s', 'info'], ['60% load ✓', 'ok'], ['60% load ✓', 'ok'], ['60% load ✓', 'ok']], title: '4 pods give calm N+1 headroom', body: 'Total capacity = 1,000 req/s across 3 Availability Zones.', why: 'Comfortable cushion for crashes, deploys, AND small spikes.', wireTitle: 'Fleet math', wire: '4 × 250 cap = 1,000 · load = 60%' },
+            { from: 0, to: 3, pill: 'Pod #1 dies → 200 each', tone: 'ok', states: [['Healthy ✓', 'ok'], ['Restarting', 'warn'], ['80% load ✓', 'ok'], ['80% load ✓', 'ok']], title: '3 survivors stay calm at 80%!', body: 'Zero timeouts, zero domino crash — users don\'t even notice Pod #1 restarted!', why: 'N+1 turns scary 2 AM crashes into boring non-events.', wireTitle: 'N−1 math', wire: '600 / 3 survivors = 200 req/s (80% ✓)' },
+          ]},
+          { label: 'Zero-downtime rolling deploy', steps: [
+            { from: 0, to: 3, pill: '1. Boot Pod #5 (v2) first', states: [['Serving v1', 'ok'], ['v1 (60%)', 'ok'], ['v1 (60%)', 'ok'], ['Booting v2...', 'info']], title: 'Surge new v2 pod before draining v1!', body: '`maxSurge: 1, maxUnavailable: 0` waits until `/health/ready` returns `200 OK`.', why: 'Half-started JVMs never see live customer traffic!', wireTitle: 'Readiness gate', wire: 'GET /health/ready -> 503 (warming)... -> 200 OK ✓' },
+            { from: 0, to: 1, pill: '2. Drain Pod #1 gracefully', tone: 'ok', states: [['Switching...', 'ok'], ['Draining...', 'info'], ['v1 healthy', 'ok'], ['v2 serving ✓', 'ok']], title: 'Finish in-flight requests, then stop old pod', body: 'LB stops sending new requests to Pod #1 while existing ones finish cleanly.', why: 'Zero dropped checkout requests during midday deploys!', wireTitle: 'Deploy log', wire: '0 dropped requests · 0× 502 Bad Gateway ✓' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'What is "N+1 redundancy"?', o: ['Adding 1 extra SQL column', 'Running at least 1 extra healthy pod beyond peak need so losing any single pod never overloads survivors!', 'Adding 1 extra DNS record', 'Doubling JVM heap'], a: 1, ok: 'Exact! Protects against both sudden crashes and rolling deploys.', no: 'Always leave room for 1 node to fail without pushing survivors past 100%.' },
+        { q: 'Your 2 pods sit at 85% CPU each. What happens when Pod #1 restarts during deploy?', o: ['Pod #2 stays at 85%', 'Pod #2 jumps to ~170% load and risks crashing — causing a cascading outage!', 'Users auto-cache writes', 'DNS splits traffic evenly'], a: 1, ok: 'Spot on! Classic domino failure from zero headroom.', no: 'Removing 1 of 2 busy pods doubles load on the sole survivor.' },
+        { q: 'Autoscaling grows Java pods from 2 → 20 (each opens 25 DB connections). What breaks first?', o: ['TLS certificates', 'PostgreSQL hits `max_connections` (500 conns!) and rejects clients!', 'Browsers run out of ports', 'JSON fails to parse'], a: 1, ok: 'Yes! Always cap `max_pods × pool_size` or add PgBouncer.', no: 'Scaling app pods pushes connection load directly onto the database.' },
+        { q: 'What sneaky bug hits when you scale a Spring app containing `@Scheduled` cron jobs to 4 pods?', o: ['Cron stops running forever', 'All 4 pods execute the cron simultaneously — sending 4 duplicate emails/charges!', 'CPU drops to 0%', 'Logs lose timestamps'], a: 1, ok: 'Exact! Run crons outside replicated web pods or guard with a unique DB lock.', no: 'Every replica executes internal timers independently!' },
+        { q: 'Why spread 4 redundant pods across multiple Availability Zones?', o: ['Faster DNS TTL', 'Survives a datacenter power, cooling, or fiber outage!', 'Lower CPU clock speed', 'Skips HTTPS'], a: 1, ok: 'Spot on! Same-zone redundancy fails together in one outage.', no: 'Isolate replicas across separate physical failure domains.' },
+        { q: 'What does `maxUnavailable: 0, maxSurge: 1` do during a rolling deploy?', o: ['Restarts all pods simultaneously', 'Starts and warms a healthy new pod *before* draining an old pod — zero dropped capacity!', 'Turns off readiness probes', 'Disables autoscaling'], a: 1, ok: 'Yes! Safe zero-downtime deployment pattern.', no: 'Always verify the replacement pod is ready before removing an old one.' },
+        { q: 'When is scaling UP vertically still smarter than scaling OUT horizontally?', o: ['Stateless web APIs serving 50K req/s', 'Early MVP or primary relational database where avoiding sharding keeps design dramatically simpler!', 'Static CSS bundles', 'Background email workers'], a: 1, ok: 'Exact! Save distributed complexity until you genuinely need it.', no: 'Vertical headroom delays painful database sharding.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

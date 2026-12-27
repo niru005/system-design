@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 0.4: Packets, TCP vs. UDP | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="04">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>0.4 Packets, TCP vs. UDP</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 0: Foundations</a><span>/</span><span>Lesson 0.4</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 0.4 · Phase 0 How the Internet Talks</div>
+          <h1>Packets, TCP vs. UDP</h1>
+          <p class="hero-lead">Web pages and videos don't travel as one giant blob — networks chop them into tiny <strong>packets</strong>. Once chopped, you choose one of two transport rules: <strong>TCP</strong> (guaranteed ordered delivery, like registered mail) or <strong>UDP</strong> (fast &amp; lightweight, like postcards — ideal for live video &amp; games!).</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 22 minutes</span>
+            <span class="meta-pill">Builds on 0.2 &amp; 0.3</span>
+            <span class="meta-pill">RFC 9293, RFC 768, RFC 6298 &amp; RFC 9000</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Trace TCP's <strong>3-way handshake</strong> (<code>SYN → SYN-ACK → ACK</code>) and why it costs 1 full RTT.</li>
+            <li>Explain why TCP retries a lost initial <code>SYN</code> after ~<strong>1 second</strong> (RFC 6298), not instantly!</li>
+            <li>Pick TCP vs. UDP accurately for payments, video calls, gaming, DNS, and HTTP/3 (QUIC).</li>
+            <li>Explain <strong>head-of-line blocking</strong> in plain English!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Packet</strong><p>A small chunk (~1.5 KB typical MTU) of a larger message, carrying headers so routers can forward it independently.</p><div class="v-ex">Packets can take different paths and arrive out of order!</div></div>
+          <div class="vocab-card"><strong>3-way handshake</strong><p>TCP's opening check: <code>SYN</code> → <code>SYN-ACK</code> → <code>ACK</code> confirming both sides are ready before sending data.</p><div class="v-ex">Costs <strong>1 full round-trip (RTT)</strong> on every brand-new connection!</div></div>
+          <div class="vocab-card"><strong>Retransmission (RTO)</strong><p>TCP re-sending an unacknowledged packet after waiting — standard initial wait is about <strong>1 second</strong> (RFC 6298)!</p><div class="v-ex">Explains why a single lost packet creates a sudden ~1 s freeze!</div></div>
+          <div class="vocab-card"><strong>Head-of-line blocking</strong><p>When one missing packet pauses delivery of all <em>later</em> packets waiting behind it in an ordered TCP stream.</p><div class="v-ex">Solved cleanly across streams by QUIC / HTTP/3 over UDP!</div></div>
+          <div class="vocab-card"><strong>UDP</strong><p>Fire-and-forget transport with zero handshake, zero reordering, and zero built-in retries.</p><div class="v-ex">Apps add only the exact reliability they want (e.g., QUIC)!</div></div>
+          <div class="vocab-card"><strong>QUIC (HTTP/3)</strong><p>Modern encrypted protocol built on top of <strong>UDP</strong> giving TCP-like reliability <em>without</em> head-of-line stalls between streams.</p><div class="v-ex">RFC 9000 — powers modern Chrome/Cloudflare/YouTube!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="TCP is not UDP"><span class="sec-num">2</span>TCP is not UDP</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>TCP (Registered mail — ordered &amp; safe)</h3>
+            <svg viewBox="0 0 320 86" aria-label="TCP ordered handshake and delivery">
+              <rect x="12" y="24" width="66" height="36" rx="7" fill="#e6eff1" stroke="#245d6d" stroke-width="1.5"/><text x="45" y="45" text-anchor="middle" font-size="8.2" font-weight="800" fill="#1c2128">Client</text>
+              <line x1="78" y1="30" x2="242" y2="30" stroke="#245d6d" stroke-width="1.6"/>
+              <line x1="242" y1="44" x2="78" y2="44" stroke="#2b6848" stroke-width="1.6" stroke-dasharray="4 3"/>
+              <line x1="78" y1="58" x2="242" y2="58" stroke="#245d6d" stroke-width="1.6"/>
+              <text x="160" y="25" text-anchor="middle" font-size="6.8" font-weight="700" fill="#245d6d">SYN →</text>
+              <text x="160" y="39" text-anchor="middle" font-size="6.8" font-weight="700" fill="#22593a">← SYN-ACK</text>
+              <text x="160" y="53" text-anchor="middle" font-size="6.8" font-weight="700" fill="#245d6d">ACK + [1][2][3] in order</text>
+              <rect x="242" y="24" width="66" height="36" rx="7" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="275" y="45" text-anchor="middle" font-size="8.2" font-weight="800" fill="#1c2128">Server</text>
+            </svg>
+            <p>Retransmits lost packets, preserves exact order, throttles congestion — essential for banks, APIs, SQL &amp; file downloads.</p>
+          </div>
+          <div class="cmp-card"><h3>UDP (Postcards — ultra-low delay!)</h3>
+            <svg viewBox="0 0 320 86" aria-label="UDP fast datagrams">
+              <rect x="12" y="24" width="66" height="36" rx="7" fill="#f7eedc" stroke="#a87122" stroke-width="1.5"/><text x="45" y="45" text-anchor="middle" font-size="8.2" font-weight="800" fill="#1c2128">Client</text>
+              <line x1="78" y1="30" x2="242" y2="30" stroke="#a87122" stroke-width="1.6"/>
+              <line x1="78" y1="44" x2="180" y2="44" stroke="#9c3838" stroke-width="1.6" stroke-dasharray="3 2"/><text x="190" y="47" font-size="9" font-weight="900" fill="#9c3838">✕</text>
+              <line x1="78" y1="58" x2="242" y2="58" stroke="#a87122" stroke-width="1.6"/>
+              <text x="160" y="24" text-anchor="middle" font-size="6.8" font-weight="700" fill="#7a4f12">frame #1 (zero handshake!)</text>
+              <text x="160" y="72" text-anchor="middle" font-size="6.8" font-weight="700" fill="#7a4f12">frame #3 arrives right away — skip #2!</text>
+              <rect x="242" y="24" width="66" height="36" rx="7" fill="#eaebf3" stroke="#464878" stroke-width="1.5"/><text x="275" y="45" text-anchor="middle" font-size="8.2" font-weight="800" fill="#1c2128">Server</text>
+            </svg>
+            <p>Never stalls waiting for an old dropped video frame — ideal for Zoom calls, live gaming, DNS &amp; HTTP/3 (QUIC)!</p>
+          </div>
+        </div>
+        <div class="callout"><strong class="cl">Important myth-buster · "UDP is unreliable so HTTP/3 must lose data!"</strong>False! <strong>QUIC</strong> builds its <em>own</em> modern packet recovery, ordering per stream, and TLS 1.3 right on top of UDP — so HTTP/3 delivers 100% reliable web pages <strong>faster</strong> without TCP's head-of-line blocking!</div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch TCP vs. UDP"><span class="sec-num">3</span>Watch TCP handshake + lost packet (~1s retry) vs. UDP</h2>
+        <div id="tuPlayer"></div>
+      </section>
+
+      <section class="sec" id="classify">
+        <h2 class="sec-h" data-toc="Pick TCP or UDP"><span class="sec-num">4</span>Practice: TCP or UDP?</h2>
+        <div id="tuClassifier"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 transport surprises</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · 1-SECOND MYSTERY PAUSE</span><h4>One lost initial TCP <code>SYN</code> pauses loading for ~1 second!</h4></div>
+            <p>Even on a fast 30 ms Wi-Fi link, a single lost connection-open packet doesn't retry in 30 ms — it waits ~1 second!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Per <strong>RFC 6298</strong>, TCP's initial retransmission timeout (RTO) starts at <strong>1 second</strong> because it hasn't measured RTT yet! Connection pooling / HTTP keep-alive avoids opening fresh TCP handshakes on every click.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · VIDEO STUTTER ON TCP</span><h4>Live Zoom call freezes 3 seconds behind one old dropped packet</h4></div>
+            <p>Sending real-time audio/video over TCP forces the app to wait for a 2-second-old frame that's already useless.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use <strong>UDP</strong> (WebRTC / RTP) for real-time media: skip stale lost frames and keep speech/video flowing smoothly now!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · RE-OPENING TCP PER REQUEST</span><h4>"Why is every tiny API call paying 2+ extra round-trips?"</h4></div>
+            <p>Creating a brand-new HTTP client per request throws away TCP + TLS connections immediately after 1 call.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p><strong>Reuse a shared pooled HTTP client</strong> (keep-alive + connection pool) so subsequent calls skip TCP + TLS handshakes completely!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Use <strong>TCP</strong> whenever every single byte must arrive complete and in exact order (APIs, SQL, files).</li>
+            <li>Use <strong>UDP</strong> for real-time voice/video/gaming where stale packets aren't worth waiting for.</li>
+            <li>Reuse HTTP/DB connections via <strong>connection pooling</strong> (keep-alive) to skip repeated handshakes!</li>
+            <li>Remember <strong>HTTP/3 (QUIC)</strong> runs reliably on UDP while fixing cross-stream head-of-line stalls.</li>
+            <li>Account for RFC 6298's ~1 second initial retry timer when reading sudden p99 spikes.</li>
+            <li>Keep packet sizes practical and enable compression for big text payloads.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't assume raw UDP guarantees ordering, delivery, or duplicate protection (your app/QUIC must!).</li>
+            <li>Don't assume HTTP/3 loses webpage bytes just because it uses UDP underneath!</li>
+            <li>Don't build real-time live audio/gaming on strict ordered TCP streams unless you accept stutter.</li>
+            <li>Don't construct a brand-new HTTP client inside every request method (kills keep-alive reuse!).</li>
+            <li>Don't assume a single lost TCP <code>SYN</code> retries in 20 ms — it waits ~1 second!</li>
+            <li>Don't forget some corporate firewalls block UDP 443 — browsers gracefully fall back to TCP!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>TCP</strong> = handshake + ordering + retries (safe for money, SQL, REST, downloads).</li>
+          <li><strong>UDP</strong> = zero handshake + no stall for old frames (great for video, gaming, DNS &amp; QUIC).</li>
+          <li>Per <strong>RFC 6298</strong>, a lost initial TCP <code>SYN</code> retries after ~<strong>1 second</strong> — reuse pooled connections!</li>
+          <li><strong>HTTP/3 (QUIC)</strong> runs on UDP yet stays 100% reliable while removing head-of-line stalls between streams.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A multiplayer game sends player position updates 30 times per second, AND processes in-game store purchases. Should both share UDP or TCP? Explain why!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Split them! Send <strong>player position updates over UDP</strong> (a 200 ms old coordinate is already obsolete — grab the newest one!). Send <strong>store purchases over TCP/HTTPS</strong> (every single payment byte must arrive intact, ordered, and verified!).</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://datatracker.ietf.org/doc/html/rfc9293" target="_blank" rel="noopener noreferrer"><strong>RFC 9293 — TCP</strong><span>Current official TCP protocol standard.</span></a>
+          <a class="ref-card" href="https://datatracker.ietf.org/doc/html/rfc6298" target="_blank" rel="noopener noreferrer"><strong>RFC 6298 — TCP RTO Timer</strong><span>Why the initial retransmission timer starts at 1 second.</span></a>
+          <a class="ref-card" href="https://datatracker.ietf.org/doc/html/rfc9000" target="_blank" rel="noopener noreferrer"><strong>RFC 9000 — QUIC</strong><span>How HTTP/3 builds fast reliable streams over UDP.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="0-3-dns.html">← 0.3 DNS</a><a class="btn-solid" href="0-5-http-and-https.html">0.5 HTTP &amp; HTTPS basics →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createSeqPlayer('tuPlayer', {
+        lanes: [
+          { icon: '💻', name: 'Client', sub: 'Browser / App' },
+          { icon: '🌐', name: 'Network', sub: 'Packets in flight' },
+          { icon: '🖥', name: 'Server', sub: 'Listener' },
+        ],
+        chapters: [
+          { label: 'TCP 3-way + lost SYN (~1s)', steps: [
+            { from: 0, to: 1, pill: 'SYN (LOST!)', tone: 'bad', dropAt: 0.72, states: [['Waiting 1s...', 'warn'], ['Dropped! ✕', 'bad'], ['Waiting', 'neutral']], title: 'Initial TCP SYN gets lost', body: 'Standard initial retry wait (RFC 6298) is **~1 second** — far longer than a 30 ms RTT!', why: 'TCP hasn\'t measured RTT yet, so it waits conservatively.', wireTitle: 'RFC 6298', wire: 'RTO_initial = 1.0 s (before first RTT sample)' },
+            { from: 0, to: 2, pill: 'Retry SYN →', states: [['Opening', 'info'], ['OK', 'ok'], ['Accepting', 'ok']], title: 'Retry succeeds after 1s', body: 'Server replies `SYN-ACK`, client answers `ACK` — connection open!', why: 'Explains why pooling keep-alive sockets matters so much!', wireTitle: 'Handshake', wire: 'SYN -> SYN-ACK -> ACK (1 full RTT)' },
+            { from: 2, to: 0, pill: 'SYN-ACK / ACK ✓', dashed: true, tone: 'ok', states: [['Connected ✓', 'ok'], ['Healthy', 'ok'], ['Ready ✓', 'ok']], title: 'Reliable ordered pipe ready', body: 'Bytes now arrive intact and strictly in sequence.', why: 'Essential for APIs, banks, and databases.', wireTitle: 'State', wire: 'ESTABLISHED (ordered + retransmits)' },
+          ]},
+          { label: 'UDP live stream (skip lost)', steps: [
+            { from: 0, to: 2, pill: 'Frame #1 (0 ms wait)', tone: 'ok', states: [['Streaming', 'info'], ['Fast!', 'ok'], ['Played #1 ✓', 'ok']], title: 'Zero handshake — send immediately!', body: 'No `SYN/ACK` round-trip before the first frame leaves.', why: 'Cuts startup delay on calls & DNS.', wireTitle: 'UDP header', wire: 'Only 8 bytes header (vs. 20+ for TCP!)' },
+            { from: 0, to: 1, pill: 'Frame #2 (LOST)', tone: 'bad', dropAt: 0.7, states: [['Sending #3', 'info'], ['Dropped #2', 'bad'], ['Moves on!', 'ok']], title: 'Frame #2 vanishes — nobody waits!', body: 'Unlike TCP, UDP doesn\'t stall Frame #3 waiting for an old video frame.', why: 'Smooth real-time call beats frozen stale video!', wireTitle: 'Live media', wire: 'Frame #3 arrives -> played immediately!' },
+          ]},
+        ]
+      });
+      SDEngine.createClassifier('tuClassifier', 'TCP or UDP?', ['TCP', 'UDP'], [
+        { title: 'Charging a customer\'s credit card via REST API', desc: 'Must arrive complete, ordered & intact.', ans: 'TCP', why: 'Financial requests cannot drop or reorder bytes!' },
+        { title: 'Live Zoom / voice call audio frames', desc: 'Low latency beats re-sending a 1s-old syllable.', ans: 'UDP', why: 'Real-time media skips stale lost frames smoothly.' },
+        { title: 'Downloading a 500 MB database backup file', desc: 'Even 1 missing byte corrupts the archive.', ans: 'TCP', why: 'Exact ordered recovery is mandatory.' },
+        { title: 'HTTP/3 (QUIC) transport layer', desc: 'Avoids cross-stream head-of-line stalls.', ans: 'UDP', why: 'QUIC builds its own modern reliability & TLS 1.3 over UDP!' },
+        { title: 'Standard quick DNS lookup', desc: 'One tiny question + one tiny answer.', ans: 'UDP', why: 'Avoids paying a 1-RTT TCP handshake just to look up 1 IP (falls back to TCP for big answers).' },
+      ]);
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why does TCP wait roughly 1 second before retrying a lost initial `SYN` packet?', o: ['Browsers enforce a 1s ad delay', 'Per RFC 6298, TCP has not measured RTT yet, so its initial retransmission timeout starts at ~1 second!', 'DNS blocks faster retries', 'UDP steals the socket'], a: 1, ok: 'Exact! RFC 6298 sets the conservative initial RTO at 1 second.', no: 'That ~1s wait is why reusing pooled connections cuts sudden latency spikes!' },
+        { q: 'Does HTTP/3 (QUIC) silently drop webpage text just because it runs on UDP?', o: ['Yes — UDP always corrupts pages', 'No! QUIC implements its own reliability, ordering per stream, and TLS 1.3 right on top of UDP!', 'Only images drop', 'Yes on Wi-Fi only'], a: 1, ok: 'Spot on! QUIC gives 100% reliability without TCP cross-stream blocking.', no: 'Raw UDP is unreliable; QUIC adds smart stream-level recovery above it!' },
+        { q: 'What is "head-of-line blocking" in TCP?', o: ['When a browser refuses cookies', 'One lost packet pauses delivery of all newer packets waiting behind it in the same ordered stream!', 'When DNS cache fills up', 'When port 443 closes'], a: 1, ok: 'Yes! One missing piece stalls everything queued behind it.', no: 'Ordered TCP streams cannot hand newer bytes up until the gap fills.' },
+        { q: 'Which workload fits raw UDP best?', o: ['Bank wire transfer', 'Real-time voice chat or fast multiplayer player coordinates', 'Downloading a ZIP installer', 'PostgreSQL SQL transactions'], a: 1, ok: 'Exact! Freshness beats retrying stale 1-second-old packets.', no: 'Use UDP when low delay matters more than waiting for old lost packets.' },
+        { q: 'How many extra round-trips (RTT) does a fresh TCP 3-way handshake cost before data flows?', o: ['0 RTT', '1 RTT (`SYN → SYN-ACK → ACK`, then data)', '5 RTT', '10 RTT'], a: 1, ok: 'Spot on! Plus another 1 RTT for TLS 1.3 on HTTPS.', no: 'TCP opens in 1 full RTT before sending application data.' },
+        { q: 'How can a Java backend avoid paying repeated TCP + TLS handshakes on every outgoing API call?', o: ['Switch to raw UDP for Stripe', 'Reuse a shared pooled HTTP client with keep-alive connections!', 'Disable TLS completely', 'Increase DNS TTL to 1 year'], a: 1, ok: 'Yes! Connection pooling keeps warm TCP+TLS pipes ready to go.', no: 'Creating a new HTTP client per request wastes 2+ round-trips every time!' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

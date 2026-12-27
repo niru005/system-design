@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 3.2: Load Balancers (L4 vs. L7 &amp; Algorithms) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="32">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>3.2 Load balancers (L4/L7)</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 3: Horizontal Scaling</a><span>/</span><span>Lesson 3.2</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 3.2 · Phase 3 Horizontal Scaling &amp; Cache</div>
+          <h1>Load balancers (L4 vs. L7 &amp; algorithms)</h1>
+          <p class="hero-lead">Adding 4 Java pods does nothing until something smart sits at the front door! A <strong>load balancer</strong> spreads requests evenly, removes sick pods automatically via health checks, and routes HTTP paths cleanly — <em>remembering that routing algorithms never invent capacity on 1 server.</em></p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 26 minutes</span>
+            <span class="meta-pill">Builds on 1.2 &amp; 3.1</span>
+            <span class="meta-pill">NGINX &amp; Envoy Load Balancing</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Compare <strong>L4 (fast IP:port forwarding)</strong> and <strong>L7 (HTTP path/header routing)</strong> deeply.</li>
+            <li>Pick accurately between <strong>Round Robin</strong>, <strong>Least Connections</strong>, <strong>Weighted</strong>, and <strong>IP Hash</strong>.</li>
+            <li>Spot the single-LB SPOF, NAT sticky-session hotspots, and slow-request pileups!</li>
+            <li>Write a clean production Nginx upstream block with health checks and draining timeouts.</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="sim">
+        <h2 class="sec-h" data-toc="Live LB simulator"><span class="sec-num">1</span>Interactive: traffic, servers, crash &amp; algorithm lab</h2>
+        <p><strong>Honest physics check:</strong> Drop servers to <strong>1</strong> and switch routing algorithms — load stays <strong>identical!</strong> Routing spreads load across <em>multiple</em> servers; it can never manufacture CPU out of thin air.</p>
+        <div class="calc-card" aria-label="Load balancer simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="lbTraffic">Incoming traffic (req/s)</label><span id="vLbTraf">600 req/s</span></div>
+              <input type="range" id="lbTraffic" min="100" max="1500" step="50" value="600">
+            </div>
+            <div><div class="calc-row-top"><label for="lbSrv">Total backend servers</label><span id="vLbSrv">3 servers</span></div>
+              <input type="range" id="lbSrv" min="1" max="6" step="1" value="3">
+            </div>
+            <div><div class="calc-row-top"><label for="lbAlgo">Routing algorithm</label><span id="vLbAlgo">Round Robin</span></div>
+              <select id="lbAlgo">
+                <option value="rr" selected>Round Robin (equal turns)</option>
+                <option value="lc">Least Connections (picks freest pod!)</option>
+                <option value="wt">Weighted (matches mixed VM sizes)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="lbDead">Simulate 1 crashed server?</label><span id="vLbDead">All healthy</span></div>
+              <select id="lbDead">
+                <option value="0" selected>All servers healthy</option>
+                <option value="1">Kill 1 server (failover!)</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="lbLoad">67%</div><div class="calc-big-lbl">estimated load per healthy server (300 req/s cap each)</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="lbAlive">3 / 3</strong><span>healthy servers taking traffic</span></div>
+              <div class="calc-sub"><strong id="lbFail">0%</strong><span>estimated failed / timed-out reqs</span></div>
+            </div>
+            <div class="calc-note" id="lbNote">Traffic splits evenly across 3 healthy pods (200 req/s each). Try killing 1 server or raising traffic above 900 req/s!</div>
+            <p class="calc-disclaimer">Simplified simulation (300 req/s cap per healthy node). Changing algorithm never creates extra capacity on 1 server!</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>L4 Load Balancer</strong><p>Operates at Transport Layer (IP + TCP/UDP port). Never decrypts TLS or inspects URLs — ultra-fast!</p><div class="v-ex">AWS NLB, HAProxy TCP mode.</div></div>
+          <div class="vocab-card"><strong>L7 Load Balancer</strong><p>Operates at Application Layer (HTTP/HTTPS). Reads URL paths, headers, cookies &amp; terminates TLS!</p><div class="v-ex">AWS ALB, Nginx, Envoy, Traefik.</div></div>
+          <div class="vocab-card"><strong>Connection draining</strong><p>Stopping <em>new</em> traffic to a pod while letting existing in-flight requests finish cleanly before shutdown.</p><div class="v-ex">Eliminates <code>502 Bad Gateway</code> blips during deploys!</div></div>
+          <div class="vocab-card"><strong>Active vs. Passive health check</strong><p><strong>Active:</strong> LB periodically calls <code>/health/ready</code>. <strong>Passive:</strong> notices real live <code>503</code>/timeouts and backs off immediately!</p><div class="v-ex">Best production setups combine both!</div></div>
+          <div class="vocab-card"><strong>Power of Two Choices (P2C)</strong><p>Pick 2 random pods and route to whichever has fewer active requests — near-optimal without scanning 500 pods!</p><div class="v-ex">Used widely in Envoy &amp; modern service meshes!</div></div>
+          <div class="vocab-card"><strong>Canary routing</strong><p>Sending just 1–5% of live HTTP traffic to v2 pods via L7 rules to catch bugs safely before 100% rollout.</p><div class="v-ex">Instant rollback by flipping weight back to 0%!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="algos">
+        <h2 class="sec-h" data-toc="Algorithms up close"><span class="sec-num">3</span>Each routing algorithm up close</h2>
+        <p>Click any algorithm below to see when it shines, its everyday analogy, how it breaks in real life, and how to use it safely:</p>
+        <div id="algoExplorer"></div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="L4 is not L7"><span class="sec-num">4</span>L4 is not L7 (and why giants stack both!)</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>L4 (Transport — IP:Port)</h3>
+            <svg viewBox="0 0 320 82" aria-label="L4 TCP forwarding">
+              <rect x="10" y="24" width="66" height="34" rx="6" fill="#e6eff1" stroke="#245d6d" stroke-width="1.4"/><text x="43" y="44" text-anchor="middle" font-size="8" font-weight="800" fill="#1c2128">Client</text>
+              <line x1="76" y1="41" x2="116" y2="41" stroke="#245d6d" stroke-width="1.8"/>
+              <rect x="116" y="18" width="84" height="46" rx="7" fill="#f7eedc" stroke="#a87122" stroke-width="1.6"/><text x="158" y="38" text-anchor="middle" font-size="8.4" font-weight="800" fill="#1c2128">L4 LB</text><text x="158" y="51" text-anchor="middle" font-size="6.8" fill="#7a4f12">IP:443 pass-thru</text>
+              <line x1="200" y1="32" x2="246" y2="22" stroke="#a87122" stroke-width="1.6"/>
+              <line x1="200" y1="50" x2="246" y2="60" stroke="#a87122" stroke-width="1.6"/>
+              <rect x="246" y="10" width="64" height="24" rx="5" fill="#fff" stroke="#a87122" stroke-width="1.3"/><text x="278" y="25" text-anchor="middle" font-size="7.2" font-weight="700" fill="#1c2128">App #1</text>
+              <rect x="246" y="48" width="64" height="24" rx="5" fill="#fff" stroke="#a87122" stroke-width="1.3"/><text x="278" y="63" text-anchor="middle" font-size="7.2" font-weight="700" fill="#1c2128">App #2</text>
+            </svg>
+            <p>Ultra-fast, preserves client TCP stream, handles WebSockets &amp; non-HTTP databases cleanly.</p>
+          </div>
+          <div class="cmp-card"><h3>L7 (Application — HTTP aware)</h3>
+            <svg viewBox="0 0 320 82" aria-label="L7 HTTP path routing">
+              <rect x="10" y="24" width="66" height="34" rx="6" fill="#e6eff1" stroke="#245d6d" stroke-width="1.4"/><text x="43" y="44" text-anchor="middle" font-size="8" font-weight="800" fill="#1c2128">Client</text>
+              <line x1="76" y1="41" x2="116" y2="41" stroke="#2b6848" stroke-width="1.8"/>
+              <rect x="116" y="18" width="84" height="46" rx="7" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.6"/><text x="158" y="38" text-anchor="middle" font-size="8.4" font-weight="800" fill="#1c2128">L7 LB</text><text x="158" y="51" text-anchor="middle" font-size="6.8" fill="#22593a">TLS + URL rules</text>
+              <line x1="200" y1="30" x2="246" y2="20" stroke="#2b6848" stroke-width="1.6"/>
+              <line x1="200" y1="52" x2="246" y2="62" stroke="#464878" stroke-width="1.6"/>
+              <rect x="246" y="8" width="64" height="24" rx="5" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.3"/><text x="278" y="23" text-anchor="middle" font-size="7" font-weight="700" fill="#1c2128">/api/*</text>
+              <rect x="246" y="50" width="64" height="24" rx="5" fill="#eaebf3" stroke="#464878" stroke-width="1.3"/><text x="278" y="65" text-anchor="middle" font-size="7" font-weight="700" fill="#1c2128">/images/*</text>
+            </svg>
+            <p>Terminates TLS, routes by path/header, enforces rate limits &amp; enables canary deploys!</p>
+          </div>
+        </div>
+        <div class="code-cmp">
+          <div class="code-box good" style="grid-column:1 / -1;">
+            <div class="code-box-head"><span>Production Nginx upstream — Least Connections + passive health back-off</span><span>nginx.conf</span></div>
+            <pre>upstream checkout_api {
+  least_conn;                                   # sends work to freest pod!
+  server 10.0.1.10:8080 max_fails=3 fail_timeout=15s;
+  server 10.0.2.10:8080 max_fails=3 fail_timeout=15s;
+  server 10.0.3.10:8080 max_fails=3 fail_timeout=15s;
+  keepalive 64;                                 # reuse pooled backend TCP sockets!
+}</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch L7 routing & failover"><span class="sec-num">5</span>Watch L7 routing + automatic dead-pod failover</h2>
+        <div id="lbPlayer"></div>
+      </section>
+
+      <section class="sec" id="classify">
+        <h2 class="sec-h" data-toc="Pick the right LB choice"><span class="sec-num">6</span>Practice: L4, L7, or which algorithm?</h2>
+        <div id="lbClassifier"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">7</span>Failure lab: 3 load-balancer outages</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · SINGLE LB = HIDDEN SPOF</span><h4>Added 6 Java pods — yet 1 dead Nginx took everything down!</h4></div>
+            <p>Backend was resilient across AZs, yet one single standalone load balancer sat in front.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use <strong>active-active redundant LBs</strong> (managed cloud ALB/NLB across AZs, or HAProxy/Keepalived pair)!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · NAT IP-HASH HOTSPOT</span><h4>Entire corporate office pins 800 employees onto Pod #1!</h4></div>
+            <p>Sticky IP hashing treats every employee sharing 1 office public IP as the exact same visitor.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Externalize session state to Redis (Lesson 3.3!) so any pod answers any employee cleanly.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · MISSING DRAINING</span><h4>Every deploy produces a burst of 502 errors for 5 seconds</h4></div>
+            <p>LB keeps sending requests while the container kills its listening socket abruptly.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Fail <code>/health/ready</code> first, wait a few seconds for LB deregistration + in-flight requests to complete, then shut down gracefully!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">8</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Use <strong>L7</strong> for HTTP routing, TLS termination, and canary rollouts; <strong>L4</strong> for raw TCP/ultra-high PPS.</li>
+            <li>Point health checks at <code>/health/ready</code> and tune thresholds so brief GC pauses don't flap pods.</li>
+            <li>Pick <strong>Least Connections</strong> when request times vary widely (fast pings vs. slow exports!).</li>
+            <li>Enable <code>keepalive</code> backend socket pooling so the LB avoids re-opening TCP per request!</li>
+            <li>Run load balancers redundantly across Availability Zones (active-active).</li>
+            <li>Drain in-flight connections gracefully before stopping any pod during deploy.</li>
+            <li>Use <strong>Weighted</strong> only when servers genuinely differ in CPU/RAM capacity.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't assume changing routing algorithms reduces load on 1 single server!</li>
+            <li>Don't use sticky IP-hash sessions instead of fixing stateful RAM apps.</li>
+            <li>Don't run one lone Nginx instance as an un-redundant front-door SPOF.</li>
+            <li>Don't forget L7 LBs must pass sanitized <code>X-Forwarded-For</code> headers downstream.</li>
+            <li>Don't route slow heavy reports and fast checkouts identically without isolation.</li>
+            <li>Don't hard-kill pods mid-request during deploys (causes 502 bursts!).</li>
+            <li>Don't set aggressive 0.5 s health-check timeouts that falsely mark busy healthy pods dead!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">9</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">10</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>L4</strong> routes fast by IP:port; <strong>L7</strong> reads HTTP URLs/headers for smart routing &amp; canary deploys.</li>
+          <li><strong>Least Connections</strong> beats Round Robin whenever request durations vary wildly.</li>
+          <li>Routing redistributes load — it <strong>never creates capacity</strong> on a single server.</li>
+          <li>Always make the LB redundant, enable keepalive pools, and drain gracefully on deploys!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A company stacks two 4-vCPU pods and one 16-vCPU pod behind one L7 LB, running both fast <code>/ping</code> (2 ms) and slow <code>/export</code> (4 s). Which algorithm fits best — and why did IP-hash overload Pod #1 during office hours?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Use <strong>Weighted Least Connections</strong> (proportional to 1:1:4 capacity while routing around slow <code>/export</code> requests — and move <code>/export</code> async!). IP-hash overloaded Pod #1 because all office employees share one public NAT IP!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://nginx.org/en/docs/http/load_balancing.html" target="_blank" rel="noopener noreferrer"><strong>NGINX — HTTP Load Balancing</strong><span>Official upstream directives, keepalive &amp; passive checks.</span></a>
+          <a class="ref-card" href="https://sre.google/sre-book/monitoring-distributed-systems/" target="_blank" rel="noopener noreferrer"><strong>Google SRE Book</strong><span>Avoiding cascading LB failover storms.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="3-1-horizontal-vs-vertical.html">← 3.1 Horizontal vs. vertical</a><a class="btn-solid" href="3-3-stateless-vs-stateful.html">3.3 Stateless vs. stateful →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const tEl = document.getElementById('lbTraffic'), sEl = document.getElementById('lbSrv'), aEl = document.getElementById('lbAlgo'), dEl = document.getElementById('lbDead');
+      function upd() {
+        const traf = +tEl.value, srv = +sEl.value, algo = aEl.value, dead = +dEl.value;
+        const alive = Math.max(0, srv - dead), capEach = 300;
+        const lblAlgo = algo === 'rr' ? 'Round Robin' : (algo === 'lc' ? 'Least Conn.' : 'Weighted');
+        document.getElementById('vLbTraf').textContent = `${traf} req/s`;
+        document.getElementById('vLbSrv').textContent = `${srv} server${srv > 1 ? 's' : ''}`;
+        document.getElementById('vLbAlgo').textContent = lblAlgo;
+        document.getElementById('vLbDead').textContent = dead ? '1 server DOWN!' : 'All healthy';
+        document.getElementById('lbAlive').textContent = `${alive} / ${srv}`;
+        if (alive === 0) { document.getElementById('lbLoad').textContent = 'DOWN'; document.getElementById('lbFail').textContent = '100% ✕'; document.getElementById('lbNote').textContent = 'Zero healthy servers left! LB returns 502/503 immediately.'; return; }
+        const totalCap = alive * capEach, rawLoad = Math.round((traf / totalCap) * 100);
+        const failPct = traf > totalCap ? Math.round(((traf - totalCap) / traf) * 100) : 0;
+        document.getElementById('lbLoad').textContent = `${rawLoad}%`;
+        document.getElementById('lbFail').textContent = failPct > 0 ? `${failPct}% ✕` : '0%';
+        document.getElementById('lbNote').textContent = alive === 1
+          ? `Only 1 healthy server! Switching to ${lblAlgo} does NOT change its ${rawLoad}% load — routing cannot invent capacity!`
+          : (failPct > 0 ? `Overloaded! ${alive} healthy servers cap at ${totalCap} req/s — dropping ~${failPct}% of traffic!` : `Healthy! ${traf} req/s splits across ${alive} servers (~${Math.round(traf / alive)} req/s each via ${lblAlgo}).`);
+      }
+      [tEl, sEl, aEl, dEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      const ALGOS = [
+        { label: 'Round Robin', color: '#245d6d', title: 'Round Robin — Equal turns',
+          def: 'Distributes requests cyclically: Pod 1 → 2 → 3 → 1 → 2 → 3.',
+          plain: 'Simple default when all pods are identical size and requests take similar time.',
+          everyday: 'Dealing playing cards evenly around a table.',
+          technical: 'Default in Nginx and Kubernetes Services.',
+          breaks: ['Blindly keeps feeding a slow pod stuck running 5-second PDF exports!'],
+          fix: ['Switch to Least Connections whenever request durations vary wildly.'] },
+        { label: 'Least Conn.', color: '#2b6848', title: 'Least Connections — Picks freest pod',
+          def: 'Routes each new request to the server holding the fewest active open requests.',
+          plain: 'Naturally steers traffic away from slow or busy pods!',
+          everyday: 'Choosing the shortest checkout line at the supermarket.',
+          technical: '`least_conn;` in Nginx; P2C (Power of Two Choices) in Envoy!',
+          breaks: ['A brand-new cold pod (0 conns) can briefly get blasted right at boot unless warmed!'],
+          fix: ['Use slow-start / warm-up ramping alongside `/health/ready`!'] },
+        { label: 'Weighted', color: '#a87122', title: 'Weighted — Matches mixed hardware sizes',
+          def: 'Assigns proportional traffic share (e.g. 4:1) matching each server\'s real capacity.',
+          plain: 'Useful when mixing 16-vCPU pods and 4-vCPU pods — or canary rolling 5% to v2!',
+          everyday: 'Giving a master chef 4 orders for every 1 order given to an apprentice.',
+          technical: '`server podBig weight=4; server podSmall weight=1;`',
+          breaks: ['Does NOTHING on 1 server — routing never creates capacity!'],
+          fix: ['Match weights accurately to benchmarked pod capacity.'] },
+        { label: 'IP Hash', color: '#9c3838', title: 'IP Hash (Sticky) — Usually avoid!',
+          def: 'Hashes client IP so the same IP always lands on the same pod.',
+          plain: 'Keeps legacy stateful sessions pinned — at the cost of hotspots and crash loss!',
+          everyday: 'Forcing every customer from the same zip code into cashier lane #1.',
+          technical: '`ip_hash;` in Nginx.',
+          breaks: ['Corporate NATs pin 800 employees onto 1 pod!', 'Rebooting that pod still loses sessions!'],
+          fix: ['Externalize sessions to Redis (Lesson 3.3) and drop sticky pinning!'] },
+      ];
+      SDEngine.createExplorer('algoExplorer', ALGOS, (items, act) => {
+        const b = [[14, 18], [114, 18], [14, 110], [114, 110]];
+        let s = `<svg class="exp-svg" viewBox="0 0 220 202" aria-label="Load balancing algorithms">`;
+        items.forEach((it, i) => {
+          const [x, y] = b[i], on = i === act;
+          s += `<rect class="exp-hit" data-exp="${i}" x="${x}" y="${y}" width="92" height="74" rx="10" fill="${it.color}" opacity="${on ? 1 : 0.45}" stroke="${on ? '#161d26' : '#fff'}" stroke-width="${on ? 2.5 : 1.5}"/>`;
+          s += `<text class="exp-hit" data-exp="${i}" x="${x + 46}" y="${y + 42}" text-anchor="middle" font-size="9.4" font-weight="800" fill="#fff">${it.label}</text>`;
+        });
+        return s + `</svg>`;
+      });
+
+      SDEngine.createSeqPlayer('lbPlayer', {
+        lanes: [
+          { icon: '📱', name: 'Clients', sub: '600 req/s' },
+          { icon: '⚖', name: 'L7 LB', sub: 'Active-active' },
+          { icon: '☕', name: 'Pod #1', sub: 'Healthy ✓' },
+          { icon: '💥', name: 'Pod #2', sub: 'Fails /ready' },
+        ],
+        chapters: [
+          { label: 'Healthy split + failover', steps: [
+            { from: 0, to: 1, pill: 'GET /api/feed', states: [['Browsing', 'info'], ['Routing', 'info'], ['200 OK', 'ok'], ['200 OK', 'ok']], title: 'Traffic enters L7 Load Balancer', body: 'LB checks `/health/ready` continuously across the pool.', why: 'Clients talk only to 1 DNS name — never raw pod IPs!', wireTitle: 'L7 config', wire: 'upstream app { least_conn; keepalive 64; }' },
+            { from: 1, to: 3, pill: '/health/ready → 503!', tone: 'bad', states: [['Waiting', 'warn'], ['Removing Pod #2', 'warn'], ['Taking load', 'ok'], ['DOWN ✕', 'bad']], title: 'Pod #2 pulled out automatically!', body: 'After consecutive failed readiness checks, LB stops routing new traffic to Pod #2.', why: 'Zero manual 2 AM intervention required.', wireTitle: 'Health log', wire: 'pod2 /health/ready = 503 (3×) -> UNHEALTHY' },
+            { from: 1, to: 2, pill: '100% routed to Pod #1', tone: 'ok', states: [['Served ✓', 'ok'], ['Failover OK ✓', 'ok'], ['Serving all ✓', 'ok'], ['Out of pool', 'neutral']], title: 'Healthy pods absorb load smoothly', body: 'With N+1 headroom, users never even notice the restart!', why: 'High availability in action.', wireTitle: 'Outcome', wire: '0 failed user requests ✓' },
+          ]},
+          { label: 'Canary rollout (5% to v2)', steps: [
+            { from: 0, to: 1, pill: '100 requests arrive', states: [['Browsing', 'info'], ['Splitting 95/5', 'info'], ['v1 (95%) ✓', 'ok'], ['v2 (5%)', 'warn']], title: 'Send just 5% of real traffic to v2!', body: 'L7 header/weight rules expose new code safely to a tiny slice first.', why: 'If v2 spikes 500 errors, roll back weight to 0% in 1 second!', wireTitle: 'Canary rule', wire: '95% -> checkout-v1\n5%  -> checkout-v2' },
+          ]},
+        ]
+      });
+
+      SDEngine.createClassifier('lbClassifier', 'Best LB layer or algorithm?', ['L4 LB', 'L7 LB', 'Least Conn.', 'Weighted'], [
+        { title: 'Route `/api/*` to Java pods and `/images/*` to a media fleet', desc: 'Requires inspecting HTTP URL paths.', ans: 'L7 LB', why: 'Only L7 reads HTTP paths, headers, and cookies!' },
+        { title: 'Forward 2 million raw TCP game packets/sec with lowest latency', desc: 'Zero HTTP inspection needed.', ans: 'L4 LB', why: 'L4 forwards IP:port packets super fast with minimal CPU!' },
+        { title: 'Some requests finish in 5 ms while others hold sockets for 6 seconds', desc: 'Round Robin keeps piling onto busy pods.', ans: 'Least Conn.', why: 'Steers new traffic toward the freest pod!' },
+        { title: 'Roll out 5% canary traffic to new v2 pods alongside 95% v1', desc: 'Deliberate unequal split.', ans: 'Weighted', why: 'Assigns exact traffic ratios cleanly!' },
+      ]);
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'With 1 healthy server, does switching Round Robin → Weighted cut its CPU load in half?', o: ['Yes — Weighted doubles cores', 'No! Routing cannot invent capacity on a single server!', 'Yes on HTTP/2', 'Yes without TLS'], a: 1, ok: 'Exact! Routing only distributes load across *multiple* servers.', no: 'One server takes 100% of load regardless of algorithm!' },
+        { q: 'When does Least Connections beat Round Robin?', o: ['Never', 'When request durations vary widely (fast pings vs. slow reports)!', 'Only on UDP', 'Only with 1 server'], a: 1, ok: 'Spot on! Avoids piling slow work onto one unlucky pod.', no: 'Least Connections routes to whichever pod has fewer active requests.' },
+        { q: 'Which LB layer can route `/api/*` and `/images/*` to different backend fleets?', o: ['L4 (TCP/IP only)', 'L7 (HTTP-aware application LB)!', 'DNS alone', 'MAC layer'], a: 1, ok: 'Yes! L7 inspects URLs, headers, and cookies.', no: 'L4 only sees IP + port.' },
+        { q: 'Why do IP-hash sticky sessions break down for corporate offices?', o: ['Browsers ban cookies', 'Hundreds of employees behind 1 office NAT IP all get pinned to the exact same pod!', 'DNS caches hashes', 'HTTPS breaks hashes'], a: 1, ok: 'Exact! Make apps stateless instead of pinning by IP.', no: 'Shared NAT IPs create massive hotspots!' },
+        { q: 'Why enable `keepalive 64` inside Nginx `upstream` blocks?', o: ['Encrypts passwords', 'Reuses warm pooled TCP sockets to backend Java pods instead of handshaking every request!', 'Compresses JSON', 'Replaces health checks'], a: 1, ok: 'Spot on! Cuts internal RTT & ephemeral-port exhaustion.', no: 'Backend keepalive pooling removes repeated TCP open/close overhead.' },
+        { q: 'What causes a brief burst of `502 Bad Gateway` errors during deploys?', o: ['DNS TTL expired', 'Stopping a pod abruptly before the LB drains in-flight requests!', 'Too much RAM', 'HTTP/3 enabled'], a: 1, ok: 'Yes! Always drain gracefully before terminating the process.', no: 'Let active calls finish after flipping `/health/ready` to `503`!' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

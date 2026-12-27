@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Phase 8 Capstone: Production Launch Readiness Review | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="8mp">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>Capstone: Launch Readiness</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 8: Observability &amp; SRE</a><span>/</span><span>Capstone</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Phase 8 Capstone · Production Launch Readiness (PRR)</div>
+          <h1>Capstone: Launch Readiness Review</h1>
+          <p class="hero-lead">Before flipping the switch for <strong>Diwali Sale traffic (10× normal!)</strong>, run a real Google-style <strong>Production Readiness Review (PRR)</strong>! Toggle each of the 6 core Phase 8 gates below — watch honestly whether you are <strong>GO FOR LAUNCH ✓</strong> or <strong>NO-GO ✕</strong> (and exactly what breaks on launch day if a gate is skipped!).</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">Combines 8.1–8.8</span>
+            <span class="meta-pill">Go / No-Go Scorecard</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Run a structured <strong>6-gate Production Readiness Review</strong> before any major launch!</li>
+            <li>Tie together <strong>Capacity math, p99 SLOs, OTel Alerts, Canary+Expand-Contract, OWASP AuthZ &amp; PITR drills</strong>.</li>
+            <li>Decide calmly when to <strong>hold a launch (NO-GO)</strong> to fix a fatal blind spot first!</li>
+            <li>Transition cleanly into Phase 9's full real-world case studies!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="arch">
+        <h2 class="sec-h" data-toc="6 launch-readiness gates"><span class="sec-num">1</span>Interactive PRR Go / No-Go scorecard</h2>
+        <div class="cmp-card" style="margin-bottom:0.9rem;">
+          <svg viewBox="0 0 640 78" aria-label="6 gates to production launch">
+            <rect x="8" y="16" width="96" height="44" rx="6" fill="#e6eff1" stroke="#245d6d"/><text x="56" y="42" text-anchor="middle" font-size="7.2" font-weight="800" fill="#1a4c59">1. Capacity</text>
+            <rect x="112" y="16" width="96" height="44" rx="6" fill="#e6f0ea" stroke="#2b6848"/><text x="160" y="42" text-anchor="middle" font-size="7.2" font-weight="800" fill="#22593a">2. SLO + p99</text>
+            <rect x="216" y="16" width="96" height="44" rx="6" fill="#f7eedc" stroke="#a87122"/><text x="264" y="42" text-anchor="middle" font-size="7.2" font-weight="800" fill="#7a4f12">3. Alerts/RB</text>
+            <rect x="320" y="16" width="96" height="44" rx="6" fill="#eaebf3" stroke="#464878"/><text x="368" y="42" text-anchor="middle" font-size="7.2" font-weight="800" fill="#464878">4. Canary+DB</text>
+            <rect x="424" y="16" width="96" height="44" rx="6" fill="#f6e5e5" stroke="#9c3838"/><text x="472" y="42" text-anchor="middle" font-size="7.2" font-weight="800" fill="#8f2d2d">5. Security</text>
+            <rect x="528" y="16" width="102" height="44" rx="6" fill="#e6eff1" stroke="#245d6d"/><text x="579" y="42" text-anchor="middle" font-size="7.2" font-weight="800" fill="#1a4c59">6. DR Drill</text>
+          </svg>
+        </div>
+        <div class="calc-card" aria-label="Interactive Launch Readiness PRR scorecard">
+          <div class="calc-left" style="gap:0.45rem;">
+            <label style="display:flex;gap:0.5rem;align-items:center;font-size:0.86rem;cursor:pointer;"><input type="checkbox" class="prr-cb" value="cap" checked> <strong>1. Load-tested peak + N+1 headroom (8.1)</strong></label>
+            <label style="display:flex;gap:0.5rem;align-items:center;font-size:0.86rem;cursor:pointer;"><input type="checkbox" class="prr-cb" value="slo" checked> <strong>2. Route-level p99 histograms + SLO (8.2–8.4)</strong></label>
+            <label style="display:flex;gap:0.5rem;align-items:center;font-size:0.86rem;cursor:pointer;"><input type="checkbox" class="prr-cb" value="rb" checked> <strong>3. Symptom alerts + runbooks + OTel traceId (8.3–8.5)</strong></label>
+            <label style="display:flex;gap:0.5rem;align-items:center;font-size:0.86rem;cursor:pointer;"><input type="checkbox" class="prr-cb" value="can" checked> <strong>4. Canary + kill switch + Expand-Contract DB (8.6)</strong></label>
+            <label style="display:flex;gap:0.5rem;align-items:center;font-size:0.86rem;cursor:pointer;"><input type="checkbox" class="prr-cb" value="sec" checked> <strong>5. AuthZ/IDOR, prepared SQL, vault &amp; SSRF guards (8.7)</strong></label>
+            <label style="display:flex;gap:0.5rem;align-items:center;font-size:0.86rem;cursor:pointer;"><input type="checkbox" class="prr-cb" value="dr" checked> <strong>6. Immutable PITR backups + verified restore drill (8.8)</strong></label>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="prrScore">6 / 6 READY</div><div class="calc-big-lbl" id="prrVerdict">GO FOR LAUNCH ✓</div></div>
+            <div class="calc-note" id="prrNote">All 6 SRE readiness gates passed! Launch calmly with Canary 1% → 5% → 25% → 100% and watch burn-rate alerts.</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="mindset">
+        <h2 class="sec-h" data-toc="Launch-day operator view"><span class="sec-num">2</span>Think like an operator: Diwali Sale T+15 min</h2>
+        <div class="mindset-card">
+          <div class="mindset-head">
+            <span class="mh-dot" style="background:#9c3838"></span><span class="mh-dot" style="background:#a87122"></span><span class="mh-dot" style="background:#2b6848"></span>
+            <span class="mh-url">prod-war-room · Launch v5.0 · All Gates Green</span>
+          </div>
+          <div class="mindset-mock">
+            <div class="mm-box"><strong>Peak QPS</strong><span>4,200 / 6,000 tested ✓</span></div>
+            <div class="mm-box"><strong>Checkout p99</strong><span>182 ms (SLO &lt; 300 ms) ✓</span></div>
+            <div class="mm-box"><strong>Error Budget</strong><span>94% remaining (burn 0.4×)</span></div>
+            <div class="mm-box"><strong>Canary / Flag</strong><span>Kill switch tested · PITR OK</span></div>
+          </div>
+          <div class="q-acc">
+            <details><summary>Uncheck gate #6 (no restore drill) — why hold a major billing launch?</summary><p>If a bad migration wipes invoices or corrupts balances, an untested backup leaves you blind with zero verified RPO/RTO!</p></details>
+            <details><summary>During launch, coupon widget spikes to 100% error — what is your 10-second fix?</summary><p>Flip the <strong>feature flag kill switch OFF</strong> (or let the Circuit Breaker trip OPEN), keep Checkout 100% alive, then inspect the root cause cleanly via <code>traceId</code>!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Launch & recovery timeline"><span class="sec-num">3</span>Trace a calm Canary launch → rollback → postmortem</h2>
+        <div id="mp8Player"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">4</span>Failure lab: 3 skipped-gate launches</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · SKIPPED LOAD TEST</span><h4>"Works fine on 1 QA user" → crashed at 1,800 QPS on launch morning!</h4></div>
+            <p>HikariCP pool limit and missing FK index only appeared under real concurrency.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Load-test expected peak × 1.5 before launch watching USE metrics (pools/CPU/disk)!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · MISSING RUNBOOK</span><h4>Alert fired at 1 AM — nobody knew how to roll back the new flag!</h4></div>
+            <p>Added 25 unnecessary outage minutes to a 30-second flag flip.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Test and link the exact rollback/kill-switch step inside the alert runbook before shipping!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · SKIPPED SECURITY CHECK</span><h4>New <code>/admin/export</code> endpoint shipped missing role AuthZ check!</h4></div>
+            <p>Exposed every customer CSV export to ordinary logged-in users.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Require AuthZ unit/integration tests on every new route (verify <code>403</code> for wrong user/role!) inside CI!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Capstone Do's and Don'ts"><span class="sec-num">5</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Run a lightweight 15-minute <strong>PRR checklist</strong> before every major launch!</li>
+            <li>Load-test realistic peak traffic including <strong>N+1 dead-pod failover</strong>.</li>
+            <li>Keep <strong>Canary gates, feature flags &amp; backward-compatible SQL</strong> ready for instant rollback.</li>
+            <li>Verify <strong>AuthZ tests</strong> return <code>403</code>/<code>404</code> for unauthorized callers.</li>
+            <li>Confirm monthly <strong>PITR restore drills</strong> succeed in an isolated account.</li>
+            <li>Conduct <strong>blameless postmortems</strong> with owned follow-up tickets after every incident!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't launch big traffic events without verifying capacity math + real load tests!</li>
+            <li>Don't promise SLAs tighter than your weakest critical single-region dependency!</li>
+            <li>Don't ship endpoints lacking structured logs, RED metrics, and <code>traceId</code> propagation!</li>
+            <li>Don't skip checking SSRF/IDOR/prepared-SQL basics on new APIs!</li>
+            <li>Don't call untested cron backups a disaster recovery plan!</li>
+            <li>Don't rush straight into Phase 9 without closing your critical launch blind spots!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">6</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="done">
+        <h2 class="sec-h" data-toc="Phase 8 complete"><span class="sec-num">7</span>Phase 8 complete — ready for real-world case studies!</h2>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A product manager wants to skip load testing AND restore drills to hit Friday's launch date. In 2 calm sentences, explain the real business risk using <strong>RTO, error budget, and Canary</strong>!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Launching un-tested risks burning our entire monthly <strong>error budget</strong> in minutes if a pool or index saturates at peak — and without a verified <strong>restore drill</strong>, a bad migration creates unknown <strong>RTO</strong> downtime. Instead, run a quick peak load test + ship behind a <strong>1–5% Canary &amp; feature flag</strong> so we launch safely without risking 100% of customers!</p></details>
+        <div class="tbl-wrap" style="margin-top:0.9rem;"><table class="ed-tbl">
+          <thead><tr><th>PRR Gate</th><th>Concrete Proof Required</th><th>If Skipped…</th></tr></thead>
+          <tbody>
+            <tr><td><strong>1. Capacity</strong></td><td>Load test @ 1.5× peak + N+1 pod kill</td><td>Saturation / HikariCP collapse on launch day</td></tr>
+            <tr><td><strong>2. SLO &amp; p99</strong></td><td>Route histogram p99 + signed freeze policy</td><td>Silent tail slowdowns burn paying users</td></tr>
+            <tr><td><strong>3. Observability</strong></td><td><code>traceId</code> end-to-end + symptom alerts + runbooks</td><td>2-hour blind guessing at 3 AM</td></tr>
+            <tr><td><strong>4. Safe Deploy</strong></td><td>Canary + kill switch + Expand–Contract DDL</td><td>100% blast radius &amp; broken rollback</td></tr>
+            <tr><td><strong>5. Security</strong></td><td>AuthZ <code>403</code> tests + prepared SQL + SSRF + Vault</td><td>Cross-user leak or credential compromise</td></tr>
+            <tr><td><strong>6. DR Readiness</strong></td><td>Immutable off-account PITR + timed restore drill</td><td>Unknown RPO/RTO after bad SQL/ransomware</td></tr>
+          </tbody>
+        </table></div>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://sre.google/sre-book/table-of-contents/" target="_blank" rel="noopener noreferrer"><strong>Google SRE Book</strong><span>Complete production readiness, SLOs &amp; incident handbook.</span></a>
+          <a class="ref-card" href="https://opentelemetry.io/docs/concepts/observability-primer/" target="_blank" rel="noopener noreferrer"><strong>OpenTelemetry Primer</strong><span>Vendor-neutral logs, metrics &amp; tracing foundation.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="8-8-disaster-recovery-rpo-rto.html">← 8.8 Disaster recovery</a><a class="btn-solid" href="9-1-url-shortener.html">Phase 9: 9.1 URL Shortener →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const REASONS = {
+        cap: 'Load test / peak capacity missing (risk instant saturation!)',
+        slo: 'No route p99 SLO / error budget (blind to tail slowdowns!)',
+        rb: 'Alerts/runbooks/traceId missing (slow painful 3 AM MTTR!)',
+        can: 'No Canary / flag / Expand-Contract (100% blast radius!)',
+        sec: 'Security AuthZ / SQLi / SSRF gap (breach / leak risk!)',
+        dr: 'Backup restore unverified (unknown RPO/RTO on disaster!)',
+      };
+      const cbs = [...document.querySelectorAll('.prr-cb')];
+      function upd() {
+        const checked = cbs.filter(c => c.checked).length;
+        const missing = cbs.filter(c => !c.checked).map(c => REASONS[c.value]);
+        document.getElementById('prrScore').textContent = `${checked} / 6 READY`;
+        document.getElementById('prrVerdict').textContent = checked === 6 ? 'GO FOR LAUNCH ✓' : (checked >= 4 ? 'HOLD / FIX GAPS ⚠️' : 'NO-GO ✕');
+        document.getElementById('prrNote').textContent = missing.length === 0
+          ? 'All 6 SRE readiness gates passed! Launch calmly via Canary 1% → 5% → 25% → 100% monitoring fast error-budget burn.'
+          : 'BLOCKING RISK(S): ' + missing.join(' · ');
+      }
+      cbs.forEach(c => c.addEventListener('change', upd)); upd();
+
+      SDEngine.createSeqPlayer('mp8Player', {
+        lanes: [
+          { icon: '🚀', name: 'Deploy v5', sub: 'Canary 5%' },
+          { icon: '📊', name: 'SLO / OTel', sub: 'Burn-rate' },
+          { icon: '🚩', name: 'Kill Switch', sub: 'Instant flag' },
+          { icon: '📝', name: 'Postmortem', sub: 'Blameless' },
+        ],
+        chapters: [
+          { label: 'Calm launch → instant mitigate → learn', steps: [
+            { from: 0, to: 1, pill: 'Canary 5% traffic live', tone: 'info', states: [['5% live', 'info'], ['Watching RED/p99', 'info'], ['Ready ON', 'ok'], ['Idle', 'neutral']], title: 'Step 1: Roll out v5 to just 5% of real traffic', body: '95% of shoppers remain completely untouched on stable `v4`.', why: 'Real traffic validates code safely with tiny blast radius.', wireTitle: 'Canary', wire: 'v5_traffic=5% · p99=180ms -> coupon widget errors spike!' },
+            { from: 1, to: 2, pill: 'Fast burn → flip flag OFF!', tone: 'ok', states: [['Core OK ✓', 'ok'], ['Errors → 0% ✓', 'ok'], ['Coupon OFF ✓', 'ok'], ['Queued', 'info']], title: 'Step 2: Instant 1-second kill switch saves Checkout!', body: 'Zero emergency redeploy needed; engineers pull `traceId` calmly afterward.', why: 'Mitigate first, root-cause second!', wireTitle: 'Flag', wire: 'coupon_v2=false (applied globally in 0.8s)' },
+            { from: 2, to: 3, pill: 'Add CI check + restore drill', tone: 'ok', states: [['Hardened ✓', 'ok'], ['Budget 96% ✓', 'ok'], ['Flag cleaned later', 'ok'], ['Guards shipped ✓', 'ok']], title: 'Step 3: Blameless postmortem adds permanent guard', body: 'Every release leaves the platform more observable and resilient.', why: 'Operational maturity scales teams as well as servers!', wireTitle: 'Action', wire: 'JIRA-810: add Canary coupon synthetic smoke check' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why verify all 6 gates in a **Production Readiness Review (PRR)** before a big traffic event?', o: ['Paperwork for fun', 'To catch fatal blind spots (missing load tests, AuthZ gaps, untested backups, missing runbooks) *before* customers feel them!', 'To slow engineers down', 'To avoid using Git'], a: 1, ok: 'Exact! Short proactive reviews prevent multi-hour launch outages.', no: 'Catching gaps pre-launch is 100× cheaper than fighting fires at peak.' },
+        { q: 'A brand-new coupon widget fails under a 5% Canary rollout. What is the fastest calm mitigation?', o: ['Re-architect Postgres', 'Flip its **feature flag kill switch OFF** (or auto-abort Canary!) immediately, restoring users before debugging!', 'Page every engineer in the company', 'Delete logs'], a: 1, ok: 'Spot on! Restore users in seconds; investigate root cause calmly afterward.', no: 'Mitigation always comes before deep root-cause analysis.' },
+        { q: 'In Phase 8, which number tells you how much **data** a business can afford to lose during a disaster?', o: ['RTO', '**RPO** (Recovery Point Objective)!', 'p50', 'QPS'], a: 1, ok: 'Exact! RPO = data loss window; RTO = downtime window.', no: 'Think "Point" in time for RPO (last backup/WAL point).' },
+        { q: 'Which single change turns a 50-service debugging nightmare into a 2-minute trace lookup?', o: ['Removing timeouts', 'Propagating one W3C **`traceId`** across HTTP, gRPC, Kafka & structured JSON logs!', 'Higher CPU', 'Bigger JSON'], a: 1, ok: 'Yes! Connect Metrics → Traces → Logs seamlessly.', no: 'Correlating spans and logs via `traceId` instantly exposes slow/failing hops.' },
+        { q: 'Which launch-blocking security check prevents one logged-in user from viewing another user\'s order CSV?', o: ['Minifying JS', 'Server-side **AuthZ / ownership check** verified by CI tests expecting `403`/`404`!', 'Longer UUIDs alone', 'Dark mode'], a: 1, ok: 'Spot on! Security-by-obscurity never substitutes for real AuthZ.', no: 'Test unauthorized cross-user access automatically in CI.' },
+        { q: 'What gives teams objective permission to pause risky features when reliability drops?', o: ['Shouting in Slack', 'A pre-agreed **error-budget policy** tied to SLOs!', 'Removing metrics', 'Skipping postmortems'], a: 1, ok: 'Yes! Keeps Dev & Ops aligned around shared user happiness.', no: 'Error budgets convert reliability debates into clear objective triggers.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

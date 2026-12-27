@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 7.1: Partial Failures, Retries &amp; Distributed Observability | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="71">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>7.1 Partial failures &amp; observability</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 7: Distributed Systems</a><span>/</span><span>Lesson 7.1</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 7.1 · Phase 7 Distributed Systems Core</div>
+          <h1>Partial failures, detection &amp; observability</h1>
+          <p class="hero-lead">On a single laptop, a function either succeeds or crashes the whole program cleanly. Across <strong>50 networked servers</strong>, the hardest reality of distributed systems arrives: <strong>partial failure</strong>. Packets vanish, a server freezes for 12 seconds during GC while looking "dead" to peers, and you literally <em>cannot tell</em> whether a node crashed or is just slow! Learn how distributed systems detect failures, apply backpressure, and debug incidents with <strong>distributed trace IDs</strong>.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 22 minutes</span>
+            <span class="meta-pill">Builds on Phase 5.3 &amp; 5.7</span>
+            <span class="meta-pill">DDIA Ch. 8 &amp; AWS Builders' Library</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Explain why <strong>partial failures &amp; ambiguous timeouts</strong> break single-machine assumptions.</li>
+            <li>Spot the <strong>fail-stop myth</strong> (slow GC / asymmetric network looks identical to a dead server!).</li>
+            <li>Combine <strong>heartbeats, backpressure, and jittered retries</strong> to avoid flapping false failovers.</li>
+            <li>Debug multi-hop requests fast using <strong><code>trace_id</code>, <code>span_id</code>, and structured JSON logs</strong>!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="calc">
+        <h2 class="sec-h" data-toc="Cluster failure probability"><span class="sec-num">1</span>Interactive: why "rare" failures happen EVERY day at scale!</h2>
+        <p>If 1 single server has a tiny <strong>1% chance</strong> of having a hiccup today, that sounds pretty reliable — right? Slide the cluster size up to <strong>200 servers</strong> and watch how quickly "something is always broken" becomes your normal daily baseline:</p>
+        <div class="calc-card" aria-label="Cluster partial failure probability calculator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="pfNodes">Servers / pods in cluster</label><span id="vPfN">50 nodes</span></div>
+              <input type="range" id="pfNodes" min="1" max="300" value="50">
+            </div>
+            <div><div class="calc-row-top"><label for="pfProb">Per-node hiccup probability / day</label><span id="vPfP">1.0%</span></div>
+              <select id="pfProb">
+                <option value="0.001">0.1% (ultra-stable hardware)</option>
+                <option value="0.005">0.5% (good cloud VM)</option>
+                <option value="0.01" selected>1.0% (typical container + deploys)</option>
+                <option value="0.03">3.0% (heavy GC / noisy neighbor)</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="pfAny">39.5%</div><div class="calc-big-lbl">Chance ≥1 node hiccups today!</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="pfExp">0.5 nodes</strong><span>Expected degraded/day</span></div>
+              <div class="calc-sub"><strong id="pfMode">Design for failure ✓</strong><span>Architecture stance</span></div>
+            </div>
+            <div class="calc-note" id="pfNote">Formula: 1 − (1 − p)^N. At 300 nodes with 1% daily chance, probability of ≥1 hiccup today jumps to 95.1% — partial failure is the norm, not the exception!</div>
+            <p class="calc-disclaimer">Assumes independent daily node events for intuition. Correlated outages (shared AZ, bad deploy, DNS) hit many nodes at once!</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Partial failure</strong><p>Some nodes or network links fail while others stay healthy — leaving requests stuck in an ambiguous "did it happen?" limbo!</p><div class="v-ex">Non-deterministic — unlike a clean local JVM crash!</div></div>
+          <div class="vocab-card"><strong>Gray failure</strong><p>A node responds 200 OK to <code>/health</code> yet times out on 30% of real DB queries or drops packets subtly!</p><div class="v-ex">Harder to catch than a clean total crash!</div></div>
+          <div class="vocab-card"><strong>Heartbeat / Φ-accrual</strong><p>Periodic "I'm alive" pings. Instead of a brittle hard cutoff, adaptive detectors (like Cassandra's Φ-accrual) score suspicion based on recent arrival variance!</p><div class="v-ex">Cuts false failovers during brief network jitter!</div></div>
+          <div class="vocab-card"><strong>Distributed Trace ID</strong><p>One unique ID generated at the API Gateway and forwarded in HTTP/gRPC/Kafka headers across every downstream hop!</p><div class="v-ex"><code>traceparent: 00-4bf92f...-00f067...-01</code> (W3C standard).</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Total crash vs. ambiguous timeout"><span class="sec-num">3</span>A timeout does NOT tell you the server crashed!</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>3 indistinguishable reasons for silence</h3>
+            <svg viewBox="0 0 320 96" aria-label="Ambiguous timeout failure causes">
+              <rect x="10" y="34" width="76" height="28" rx="6" fill="#e6eff1" stroke="#245d6d"/><text x="48" y="51" text-anchor="middle" font-size="7.3" font-weight="800" fill="#1a4c59">Client waits</text>
+              <line x1="86" y1="48" x2="128" y2="20" stroke="#9c3838" stroke-width="1.4" stroke-dasharray="3 2"/>
+              <line x1="86" y1="48" x2="128" y2="48" stroke="#a87122" stroke-width="1.4" stroke-dasharray="3 2"/>
+              <line x1="86" y1="48" x2="128" y2="76" stroke="#464878" stroke-width="1.4" stroke-dasharray="3 2"/>
+              <rect x="128" y="8" width="182" height="22" rx="5" fill="#f6e5e5" stroke="#9c3838"/><text x="219" y="22" text-anchor="middle" font-size="6.8" font-weight="700" fill="#8f2d2d">1. Request lost on wire (never ran!)</text>
+              <rect x="128" y="37" width="182" height="22" rx="5" fill="#f7eedc" stroke="#a87122"/><text x="219" y="51" text-anchor="middle" font-size="6.8" font-weight="700" fill="#7a4f12">2. Server froze / slow (still running!)</text>
+              <rect x="128" y="66" width="182" height="22" rx="5" fill="#eaebf3" stroke="#464878"/><text x="219" y="80" text-anchor="middle" font-size="6.8" font-weight="700" fill="#464878">3. Ran OK — only REPLY was lost!</text>
+            </svg>
+            <p>From the sender's chair, all 3 look <strong>100% identical: silence</strong>! That's why idempotency &amp; fencing tokens matter.</p>
+          </div>
+          <div class="cmp-card"><h3>Observability: 1 <code>trace_id</code> across 4 hops</h3>
+            <svg viewBox="0 0 320 96" aria-label="Distributed trace propagation">
+              <rect x="10" y="18" width="66" height="26" rx="5" fill="#e6eff1" stroke="#245d6d"/><text x="43" y="34" text-anchor="middle" font-size="6.9" font-weight="800" fill="#1a4c59">Gateway</text>
+              <line x1="76" y1="31" x2="96" y2="31" stroke="#2b6848" stroke-width="1.6"/>
+              <rect x="96" y="18" width="66" height="26" rx="5" fill="#e6f0ea" stroke="#2b6848"/><text x="129" y="34" text-anchor="middle" font-size="6.9" font-weight="800" fill="#22593a">Order (12ms)</text>
+              <line x1="162" y1="31" x2="182" y2="31" stroke="#9c3838" stroke-width="1.6"/>
+              <rect x="182" y="18" width="128" height="26" rx="5" fill="#f6e5e5" stroke="#9c3838"/><text x="246" y="34" text-anchor="middle" font-size="6.9" font-weight="800" fill="#8f2d2d">Payment (2,100 ms!)</text>
+              <rect x="28" y="58" width="264" height="24" rx="12" fill="#161d26"/><text x="160" y="73" text-anchor="middle" font-size="6.9" font-weight="700" fill="#96d1b0">trace_id=9f1c... finds the exact 2.1s culprit in 1 click!</text>
+            </svg>
+            <p>Without propagating <code>trace_id</code> across HTTP, gRPC &amp; Kafka headers, debugging 20 microservices is guesswork!</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch ambiguous failure + trace"><span class="sec-num">4</span>Trace a gray failure across 4 services with W3C <code>trace_id</code></h2>
+        <div id="pfPlayer"></div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Log propagation snippet"><span class="sec-num">5</span>Java: lost debug context vs. structured MDC + trace propagation</h2>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Useless log lines under 500 req/s!</span><span>BadLog.java</span></div>
+            <pre>log.error("Payment timed out"); // Which user? Which order?
+http.send(req); // Drops traceparent header on outgoing hop!</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ Traceable across every hop &amp; log!</span><span>GoodTrace.java</span></div>
+            <pre>MDC.put("traceId", traceId);
+MDC.put("orderId", String.valueOf(orderId));
+log.warn("payment_timeout ms=1500 attempt=2");
+reqBuilder.header("traceparent", currentTraceparent());</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">6</span>Failure lab: 3 distributed-debugging traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · ASYMMETRIC NETWORK</span><h4>Node A can reach Node B, yet Node B cannot reach Node A!</h4></div>
+            <p>Real networks aren't symmetric graphs — one bad firewall rule or congested switch direction causes split views!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Test reachability via consensus quorum heartbeats rather than trusting 1-way pings alone.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · DROPPING TRACE ID AT KAFKA</span><h4>Trace ends at Order API; consumer logs are orphaned!</h4></div>
+            <p>HTTP auto-instrumentation copied <code>traceparent</code>, yet nobody copied it into Kafka message headers.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Copy <code>traceparent</code> inside producer record headers and restore it in the consumer interceptor before logging!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · TOO-AGGRESSIVE HEARTBEAT</span><h4>1-second timeout caused constant false leader failovers every GC pause!</h4></div>
+            <p>Every minor stop-the-world GC pause looked like a dead server, causing endless thrashing.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Require multiple missed heartbeats (or Φ-accrual threshold) comfortably above normal p99 network/GC jitter!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">7</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Design assuming <strong>partial failures happen daily</strong> once cluster count grows.</li>
+            <li>Propagate W3C <strong><code>traceparent</code></strong> across HTTP, gRPC, AND async Kafka/SQS headers!</li>
+            <li>Emit <strong>structured JSON logs</strong> containing <code>traceId</code>, <code>spanId</code>, and key business IDs.</li>
+            <li>Use adaptive or multi-miss <strong>heartbeat thresholds</strong> so brief blips don't trigger flapping failovers.</li>
+            <li>Apply <strong>backpressure + full-jitter retries</strong> (Phase 5.3) to keep healthy survivors stable!</li>
+            <li>Test real failure injection (kill pods, add latency, drop packets) in staging before launch!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't assume the network is reliable, zero-latency, or symmetric!</li>
+            <li>Don't treat a read timeout as proof the remote server did NOT execute your request!</li>
+            <li>Don't rely only on shallow <code>/health</code> checks returning static <code>"OK"</code> while DB calls fail (gray failures!).</li>
+            <li>Don't forget to clear <code>MDC.clear()</code> in a <code>finally</code> block when reusing pooled threads!</li>
+            <li>Don't log raw credit card numbers, passwords, or JWTs inside trace spans!</li>
+            <li>Don't trust aggressive 200 ms failover timers across noisy cross-AZ links.</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">8</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">9</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>At 100+ servers, <strong>partial failure is your daily normal</strong> — never an impossible edge case!</li>
+          <li>A timeout is <strong>fundamentally ambiguous</strong> (request lost vs. slow server vs. reply lost).</li>
+          <li><strong>Heartbeats + Φ-accrual</strong> reduce false failovers caused by brief GC/network blips.</li>
+          <li>One propagated W3C <strong><code>trace_id</code></strong> lets you pinpoint the exact failing hop across 20 microservices in seconds!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A checkout API suddenly hits p99 = 3.2s across 15 services. Every server shows CPU &lt; 25% and healthy <code>/health</code> checks. List the <strong>first 2 things</strong> you inspect using distributed observability!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>1) Pull a 3.2s slow trace by <strong><code>trace_id</code></strong> to spot which exact downstream span (e.g., third-party fraud API, DNS wait, or DB lock wait!) consumed ~3.0s — low CPU screams <em>waiting on I/O or locks!</em> 2) Check per-dependency timeout/connection-pool saturation metrics &amp; gray-failure error rates across individual pods/AZs.</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://dataintensive.net/" target="_blank" rel="noopener noreferrer"><strong>Designing Data-Intensive Applications</strong><span>Chapter 8 — The Trouble with Distributed Systems (must-read!).</span></a>
+          <a class="ref-card" href="https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/" target="_blank" rel="noopener noreferrer"><strong>AWS Builders' Library</strong><span>Handling partial failures, timeouts &amp; retry pressure cleanly.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="6-mp-ride-dispatch.html">← Phase 6: Ride dispatch</a><a class="btn-solid" href="7-2-cap-pacelc-consistency.html">7.2 CAP, PACELC &amp; consistency →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const nEl = document.getElementById('pfNodes'), pEl = document.getElementById('pfProb');
+      function upd() {
+        const n = +nEl.value, p = +pEl.value;
+        document.getElementById('vPfN').textContent = `${n} node${n > 1 ? 's' : ''}`;
+        document.getElementById('vPfP').textContent = `${(p * 100).toFixed(1)}%`;
+        const any = (1 - Math.pow(1 - p, n)) * 100;
+        document.getElementById('pfAny').textContent = `${any.toFixed(1)}%`;
+        document.getElementById('pfExp').textContent = `${(n * p).toFixed(2)} nodes`;
+        document.getElementById('pfMode').textContent = any >= 30 ? 'Always happening!' : 'Occasional';
+        document.getElementById('pfNote').textContent = `1 − (1 − ${p})^${n} = ${any.toFixed(1)}% chance at least ONE server hiccups today! At large scale, resilience beats hoping hardware never blinks.`;
+      }
+      [nEl, pEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createSeqPlayer('pfPlayer', {
+        lanes: [
+          { icon: '🚪', name: 'Gateway', sub: 'Mints trace_id' },
+          { icon: '☕', name: 'Order Svc', sub: '12 ms OK' },
+          { icon: '💳', name: 'Payment', sub: 'Gray fail 2.1s!' },
+          { icon: '📈', name: 'Trace Collector', sub: 'Jaeger / OTel' },
+        ],
+        chapters: [
+          { label: 'Pinpoint a gray failure in 1 trace', steps: [
+            { from: 0, to: 1, pill: 'POST /order [trace=9f1c]', tone: 'ok', states: [['Minted 9f1c', 'info'], ['Span 12 ms ✓', 'ok'], ['Idle', 'neutral'], ['Receiving spans', 'info']], title: 'Step 1: Gateway attaches W3C traceparent', body: 'Every downstream HTTP, gRPC, and Kafka call copies `trace_id=9f1c`.', why: 'Correlates logs & latency across dozens of pods seamlessly!', wireTitle: 'Header', wire: 'traceparent: 00-9f1c8a2e...-01' },
+            { from: 1, to: 2, pill: 'Charge [trace=9f1c]', tone: 'warn', states: [['Waiting...', 'warn'], ['Waiting...', 'warn'], ['GC pause 2.1s!', 'bad'], ['Logged 2.1s span!', 'warn']], title: 'Step 2: Payment pod #3 freezes in GC while /health says 200!', body: 'Shallow health check missed the gray failure, yet span timing immediately lights up bright red!', why: 'Instant root-cause isolation without SSHing into 50 pods.', wireTitle: 'Span', wire: 'svc=payment pod=pay-3 duration=2100ms trace=9f1c' },
+            { from: 2, to: 3, pill: 'Export spans (trace=9f1c)', tone: 'ok', dashed: true, states: [['Done', 'ok'], ['Done', 'ok'], ['Recovered', 'ok'], ['Pinpointed pay-3 ✓', 'ok']], title: 'Step 3: Trace timeline exposes exact culprit immediately', body: 'On-call sees Order took 12 ms and `pay-3` alone took 2,100 ms!', why: 'Turns 2-hour mystery outages into 2-minute diagnoses.', wireTitle: 'Waterfall', wire: 'Gateway 2130ms -> Order 12ms -> Payment(pay-3) 2100ms!' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why can a client NEVER know for sure whether a timed-out `POST /pay` request failed?', o: ['TCP disables ACKs', 'A timeout looks identical whether the request was lost, the server is slow/paused, or the reply was dropped after charging!', 'JSON hides errors', 'DNS strips status codes'], a: 1, ok: 'Exact! Fundamental partial-failure ambiguity — solved by idempotency keys & reconciliation.', no: 'Silence alone cannot distinguish "never ran" from "ran and reply vanished."' },
+        { q: 'In a 300-node cluster where each node has a 1% daily chance of a hiccup, what is the chance ≥1 node hiccups today?', o: ['1%', '3%', '~95.1% (`1 - 0.99^300`)!', '300%'], a: 2, ok: 'Spot on! At scale, "rare" events happen practically every single day.', no: 'Compute `1 - (1 - 0.01)^300 ≈ 95.1%`.' },
+        { q: 'What is a "gray failure"?', o: ['Total power outage', 'A node appears alive to basic `/health` checks while subtly failing or stalling real user requests!', 'Dark-mode UI bug', 'TLS version mismatch'], a: 1, ok: 'Yes! Classic subtle outage caught by real request error/latency metrics & traces.', no: 'Gray failures sit right between completely healthy and cleanly crashed.' },
+        { q: 'Why must you call `MDC.clear()` inside a `finally` block after logging `traceId` in Java thread pools?', o: ['Pooled threads get reused for the next user — stale `traceId`s leak into unrelated requests\' logs!', 'Otherwise logs delete themselves', 'Java refuses to compile', 'It speeds up HTTP'], a: 0, ok: 'Exact! Classic thread-pool context-leak bug.', no: 'Worker threads outlive individual requests inside a pool.' },
+        { q: 'Why is an adaptive detector (like Φ-accrual or multi-miss heartbeats) better than a strict single 500 ms ping cutoff?', o: ['It compresses packets', 'It avoids endless false failovers whenever brief GC pauses or network jitter occur!', 'It skips TCP', 'It guarantees zero crashes'], a: 1, ok: 'Spot on! Reduces flapping leader elections and unnecessary churn.', no: 'Brief delays are normal on real networks and GC-managed JVMs.' },
+        { q: 'A slow 3-second checkout trace shows every service at 15% CPU. What is the MOST likely culprit?', o: ['Tight CPU math loop', 'Excess RAM free', 'Waiting on downstream I/O, network timeouts, or database locks!', 'Too many comments'], a: 2, ok: 'Yes! Low CPU + high latency almost always means threads are waiting (I/O or locks)!', no: 'CPU-bound bottlenecks peg CPU high; low CPU screams blocking wait.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

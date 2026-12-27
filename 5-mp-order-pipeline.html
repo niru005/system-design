@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Phase 5 Mini Project: Resilient Order &amp; Payment Pipeline | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="5mp">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>Mini project: Order pipeline</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 5: Async &amp; Microservices</a><span>/</span><span>Mini Project</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Phase 5 Capstone · Async Order &amp; Payment Flow</div>
+          <h1>Mini project: Resilient Order Pipeline</h1>
+          <p class="hero-lead">Put ALL of Phase 5 together — <strong>Queue, Outbox, Idempotency Keys, DLQ, Circuit Breaker &amp; Worker Sizing</strong>. Notice one crucial engineering habit fixed cleanly here: we strictly separate a <strong>latent design risk</strong> (fault OFF → <code>0 lost</code> today, <em>but fragile!</em>) from an <strong>actual failure</strong> (fault ON → order lost/duplicated/stuck right now!).</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 25 minutes</span>
+            <span class="meta-pill">Combines 5.1–5.8</span>
+            <span class="meta-pill">Risk vs. Failure lab</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Tell <strong>"this design has a latent risk"</strong> apart from <strong>"this failure just occurred"</strong> (zero contradictory metrics!).</li>
+            <li>Wire <strong>Outbox + Idempotency + DLQ + Circuit Breaker</strong> into one cohesive order-to-email pipeline.</li>
+            <li>Calculate background worker count cleanly from peak arrival rate &amp; job runtime.</li>
+            <li>Defend how your system handles crashes, duplicate taps, and poison pills simultaneously!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="sim">
+        <h2 class="sec-h" data-toc="Risk vs. Failure simulator"><span class="sec-num">1</span>Interactive: toggle safeguards AND inject a real fault!</h2>
+        <div class="cmp-card" style="margin-bottom:1rem;">
+          <svg viewBox="0 0 640 120" aria-label="Resilient Phase 5 order pipeline blueprint">
+            <rect x="10" y="34" width="110" height="52" rx="7" fill="#e6eff1" stroke="#245d6d" stroke-width="1.6"/><text x="65" y="55" text-anchor="middle" font-size="8.4" font-weight="800" fill="#1a4c59">Order API</text><text x="65" y="69" text-anchor="middle" font-size="6.8" fill="#245d6d">Idempotency + 48 ms</text>
+            <line x1="120" y1="60" x2="152" y2="60" stroke="#2b6848" stroke-width="1.8"/>
+            <rect x="152" y="28" width="124" height="64" rx="7" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.8"/><text x="214" y="49" text-anchor="middle" font-size="8.4" font-weight="800" fill="#22593a">Postgres (1 TX)</text><text x="214" y="64" text-anchor="middle" font-size="6.9" fill="#22593a">orders + outbox</text><text x="214" y="77" text-anchor="middle" font-size="6.5" fill="#3a6b4e">idem_keys (3 states)</text>
+            <line x1="276" y1="60" x2="310" y2="60" stroke="#a87122" stroke-width="1.8" stroke-dasharray="4 2"/>
+            <rect x="310" y="34" width="118" height="52" rx="7" fill="#f7eedc" stroke="#a87122" stroke-width="1.6"/><text x="369" y="55" text-anchor="middle" font-size="8.4" font-weight="800" fill="#7a4f12">Queue / Kafka</text><text x="369" y="69" text-anchor="middle" font-size="6.8" fill="#7a4f12">Relay + Retry Cap</text>
+            <line x1="428" y1="48" x2="466" y2="34" stroke="#464878" stroke-width="1.6"/>
+            <line x1="428" y1="72" x2="466" y2="86" stroke="#9c3838" stroke-width="1.6" stroke-dasharray="3 2"/>
+            <rect x="466" y="12" width="162" height="44" rx="7" fill="#eaebf3" stroke="#464878" stroke-width="1.6"/><text x="547" y="31" text-anchor="middle" font-size="8.2" font-weight="800" fill="#464878">Workers (Dedup)</text><text x="547" y="44" text-anchor="middle" font-size="6.7" fill="#464878">Breaker + Manual ACK</text>
+            <rect x="466" y="66" width="162" height="42" rx="7" fill="#f6e5e5" stroke="#9c3838" stroke-width="1.6"/><text x="547" y="84" text-anchor="middle" font-size="8.2" font-weight="800" fill="#8f2d2d">DLQ + Ops Alert</text><text x="547" y="97" text-anchor="middle" font-size="6.7" fill="#8f2d2d">Inspect → Fix → Replay</text>
+          </svg>
+        </div>
+        <p><strong>Try this exact experiment:</strong> First leave <em>Inject Crash / Fault</em> set to <strong>OFF</strong>, and turn <strong>Outbox OFF</strong>. Notice the boxes truthfully show <strong><code>0 lost</code></strong> (nothing crashed yet!) while flagging the <strong>latent risk</strong>! Now turn <strong>Inject Fault = ON</strong> and watch the exact failure happen immediately!</p>
+        <div class="calc-card" aria-label="Order pipeline risk vs actual failure simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="mpOutbox">1. Transactional Outbox</label><span id="vMpOb">ON</span></div>
+              <select id="mpOutbox"><option value="1" selected>ON (atomic DB + outbox commit)</option><option value="0">OFF (unsafe dual write!)</option></select>
+            </div>
+            <div><div class="calc-row-top"><label for="mpIdem">2. Idempotency + Consumer Dedup</label><span id="vMpId">ON</span></div>
+              <select id="mpIdem"><option value="1" selected>ON (PENDING/SUCCEEDED + event_id)</option><option value="0">OFF (no dedup keys!)</option></select>
+            </div>
+            <div><div class="calc-row-top"><label for="mpDlq">3. Retry Cap + DLQ Alert</label><span id="vMpDl">ON</span></div>
+              <select id="mpDlq"><option value="1" selected>ON (max 3 tries → DLQ)</option><option value="0">OFF (infinite retry loop!)</option></select>
+            </div>
+            <div><div class="calc-row-top"><label for="mpFault">⚡ Inject Real Fault Right Now</label><span id="vMpFl">OFF (normal day)</span></div>
+              <select id="mpFault">
+                <option value="none" selected>OFF — Normal sunny day (no crashes/retries)</option>
+                <option value="crash">ON — Crash mid-publish + Duplicate retry + Poison pill!</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="mpHeadline">Healthy ✓</div><div class="calc-big-lbl" id="mpSub">All 3 safeguards active</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="mpLost">0 lost</strong><span>Events lost right now</span></div>
+              <div class="calc-sub"><strong id="mpDupes">0 dupes</strong><span>Duplicate charges/emails</span></div>
+              <div class="calc-sub"><strong id="mpStuck">0 stuck</strong><span>Stuck poison loops</span></div>
+              <div class="calc-sub"><strong id="mpRisk">Low risk</strong><span>Latent design risk</span></div>
+            </div>
+            <div class="calc-note" id="mpNote">With all 3 safeguards ON, even a simultaneous crash + duplicate tap + poison pill produces 0 lost events, 0 duplicates, and 0 stuck queues!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="mindset">
+        <h2 class="sec-h" data-toc="Think like an operator"><span class="sec-num">2</span>Think like an operator: Diwali Sale Dashboard</h2>
+        <div class="mindset-card">
+          <div class="mindset-head">
+            <span class="mh-dot" style="background:#9c3838"></span><span class="mh-dot" style="background:#a87122"></span><span class="mh-dot" style="background:#2b6848"></span>
+            <span class="mh-url">prod-alert · Order &amp; Payment Pipeline · Live Ops</span>
+          </div>
+          <div class="mindset-mock">
+            <div class="mm-box"><strong>Checkout API</strong><span>p95 48 ms · 120 req/s · Outbox lag 0.3s</span></div>
+            <div class="mm-box"><strong>Worker Capacity</strong><span>40 workers × 4 jobs/s = 160 jobs/s ✓</span></div>
+            <div class="mm-box"><strong>DLQ Queue</strong><span>Depth: 2 ⚠️ · Alert sent to #ops</span></div>
+            <div class="mm-box"><strong>Recs Breaker</strong><span>OPEN (fallback active · Checkout 100%)</span></div>
+          </div>
+          <div class="q-acc">
+            <details><summary>2 messages just landed in the DLQ — did all 120 orders/sec stop?</summary><p><strong>No!</strong> Only those 2 poison messages were quarantined; the other 119.99 orders/sec keep processing smoothly. Engineers inspect the 2 payloads, fix the bug, test 1 canary replay, and drain!</p></details>
+            <details><summary>Worker capacity is 160 jobs/s and arrivals jump to 220 jobs/s for 5 minutes — what happens?</summary><p>Checkout stays 48 ms fast! Backlog grows by <code>(220 - 160) × 300s = 18,000 jobs</code> inside the durable queue, then drains automatically once traffic cools (or autoscale workers to 60 pods!).</p></details>
+            <details><summary>Recs Circuit Breaker tripped OPEN — should on-call wake up Checkout engineers?</summary><p>No emergency outage on Checkout — fallback serves cached popular items in 1 ms! Route the alert to the Recommendations team so they fix their service before customers lose personalization.</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="End-to-end hardened pipeline"><span class="sec-num">3</span>Trace 1 checkout across the complete Phase 5 architecture</h2>
+        <div id="mp5Player"></div>
+      </section>
+
+      <section class="sec" id="exercise">
+        <h2 class="sec-h" data-toc="Worker sizing calculator"><span class="sec-num">4</span>Interactive worker sizing calculator &amp; capacity exercise</h2>
+        <p>Before moving to Phase 6, practice sizing your async worker fleet interactively using the exact peak rate and job runtime formula from Lesson 5.1:</p>
+        <div class="calc-card" aria-label="Interactive capstone worker sizing calculator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="wsPeak">Peak incoming orders/sec</label><span id="vWsPeak">180 orders/s</span></div>
+              <input type="range" id="wsPeak" min="20" max="600" step="10" value="180">
+            </div>
+            <div><div class="calc-row-top"><label for="wsDur">Avg background job duration</label><span id="vWsDur">250 ms</span></div>
+              <input type="range" id="wsDur" min="50" max="1000" step="25" value="250">
+            </div>
+            <div><div class="calc-row-top"><label for="wsHead">Safety headroom buffer</label><span id="vWsHead">25%</span></div>
+              <select id="wsHead">
+                <option value="1.0">0% (risky — zero burst buffer!)</option>
+                <option value="1.25" selected>25% (standard production margin)</option>
+                <option value="1.5">50% (big flash-sale safety margin)</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="wsTotal">57 workers</div><div class="calc-big-lbl">Recommended active worker threads/slots</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="wsPerW">4.0/s</strong><span>Jobs/sec per worker</span></div>
+              <div class="calc-sub"><strong id="wsRaw">45</strong><span>Raw min workers (0% margin)</span></div>
+            </div>
+            <div class="calc-note" id="wsNote">At 250 ms per job, 1 worker drains 4.0 jobs/s. 180 / 4.0 = 45 raw workers; adding 25% headroom brings you to 57 workers (round up to ~60!).</div>
+            <p class="calc-disclaimer">Assumes 1 blocking job per worker thread. Use separate worker pools for fast OTP vs. slow PDF/report queues!</p>
+          </div>
+        </div>
+        <details class="hint-box" style="margin-top:0.8rem;"><summary>Quick check: which alert fires first if workers fall behind?</summary><p>Alert on <strong>age of the oldest unprocessed message</strong> (plus Kafka consumer lag and <code>DLQ depth &gt; 0</code>) — those directly tell you when real customers are waiting too long!</p></details>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Diwali failure lab"><span class="sec-num">4b</span>Capstone Failure lab: 3 real incidents combined</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">INCIDENT 1 · DUAL-WRITE GAP</span><h4>Checkout pod OOMs 2 ms after Postgres commit — courier never gets the order!</h4></div>
+            <p>Paid order sits silently inside Postgres while downstream queue has zero record of it.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Write <code>orders</code> + <code>outbox</code> inside <strong>one atomic SQL commit</strong> (Lesson 5.5). Relay/Debezium resumes seamlessly once the pod restarts!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">INCIDENT 2 · DOUBLE-TAP ON 4G</span><h4>Customer taps Pay twice while Stripe slows to 3s!</h4></div>
+            <p>Without a 3-state idempotency key, both requests race past a naive check and charge twice — AND open DB TXs exhaust HikariCP!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use client-generated <code>Idempotency-Key</code> with atomic <strong><code>PENDING / SUCCEEDED / FAILED</code></strong> commits — <strong>NO open DB transaction</strong> across Stripe HTTP (Lesson 5.4)!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">INCIDENT 3 · SILENT FAILED REFUND</span><h4>Out-of-stock Saga triggers refund → payment gateway returns 503!</h4></div>
+            <p>Swallowing the exception marks the order <code>CANCELLED</code> while keeping the customer's ₹2,500!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Hold state at <strong><code>REFUND_PENDING</code></strong>, retry persistently with deterministic key <code>refund:order-id</code>, and page Ops via DLQ reconciliation (Lesson 5.8)!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Capstone checklist"><span class="sec-num">4c</span>Production checklist: Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Ship with all 6</h3><ul>
+            <li>Atomic <strong>Transactional Outbox</strong> (zero dual-write loss).</li>
+            <li>3-state <strong>Idempotency Keys</strong> + consumer <code>event_id</code> dedup.</li>
+            <li><strong>Exponential backoff + full jitter</strong>, single retry layer &amp; <code>DLQ &gt; 0</code> alert.</li>
+            <li><strong>Timeouts + Bulkheads + Circuit Breakers</strong> protecting Checkout.</li>
+            <li>Explicit Saga pending states (<code>PENDING_CONFIRM</code>, <code>REFUND_PENDING</code>).</li>
+            <li>Separate fast urgent queues (OTP) from slow bulk queues (reports).</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Never ship these</h3><ul>
+            <li>Holding a SQL transaction open while calling Stripe/SMTP over HTTP.</li>
+            <li>Reporting "lost event!" when you only have a latent risk with no fault injected.</li>
+            <li>Auto-ACKing messages at the top of worker code before work completes.</li>
+            <li>Sharing the same Kafka <code>group.id</code> across two unrelated services.</li>
+            <li>Marking a Saga order <code>CANCELLED</code> before its refund actually confirms!</li>
+            <li>Forgetting an alert on DLQ depth or oldest-message age.</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">5</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="done">
+        <h2 class="sec-h" data-toc="Phase 5 complete"><span class="sec-num">6</span>Phase 5 complete!</h2>
+        <div class="takeaways"><h3>Everything you built in Phase 5</h3><ul>
+          <li>Work queues, visibility timeouts, manual ACK &amp; worker sizing (5.1).</li>
+          <li>Kafka partitions, offsets, consumer groups &amp; replayable logs (5.2).</li>
+          <li>Exponential backoff + AWS Full Jitter, retry multiplication math &amp; DLQs (5.3).</li>
+          <li>Safe 3-state <code>PENDING / SUCCEEDED / FAILED</code> idempotency keys &amp; Transactional Outbox / CDC (5.4–5.5).</li>
+          <li>Service Discovery, REST vs. gRPC vs. GraphQL, Circuit Breakers, Bulkheads, Load Shedding &amp; Sagas with failed-refund rescue (5.6–5.8)!</li>
+        </ul></div>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://microservices.io/patterns/data/transactional-outbox.html" target="_blank" rel="noopener noreferrer"><strong>Microservices.io — Outbox &amp; Saga</strong><span>Complete pattern reference for reliable distributed workflows.</span></a>
+          <a class="ref-card" href="https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/" target="_blank" rel="noopener noreferrer"><strong>AWS Builders' Library — Idempotency</strong><span>Real-world production retry &amp; failure patterns.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="5-8-sagas-compensations.html">← 5.8 Distributed Sagas</a><a class="btn-solid" href="6-1-jmm-visibility-atomicity.html">Continue to 6.1 (Thread lifecycle &amp; JMM) →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const obEl = document.getElementById('mpOutbox'), idEl = document.getElementById('mpIdem'), dlEl = document.getElementById('mpDlq'), flEl = document.getElementById('mpFault');
+      function upd() {
+        const ob = obEl.value === '1', id = idEl.value === '1', dl = dlEl.value === '1', fault = flEl.value === 'crash';
+        document.getElementById('vMpOb').textContent = ob ? 'ON' : 'OFF (risk!)';
+        document.getElementById('vMpId').textContent = id ? 'ON' : 'OFF (risk!)';
+        document.getElementById('vMpDl').textContent = dl ? 'ON' : 'OFF (risk!)';
+        document.getElementById('vMpFl').textContent = fault ? 'ON (crashing!)' : 'OFF (normal day)';
+
+        const risks = [];
+        if (!ob) risks.push('dual-write event loss');
+        if (!id) risks.push('duplicate charges/emails');
+        if (!dl) risks.push('stuck poison-pill loop');
+
+        const lost = (fault && !ob) ? 1 : 0;
+        const dupes = (fault && !id) ? 1 : 0;
+        const stuck = (fault && !dl) ? 1 : 0;
+        const failuresNow = lost + dupes + stuck;
+
+        document.getElementById('mpLost').textContent = lost ? '1 LOST ✕' : '0 lost';
+        document.getElementById('mpDupes').textContent = dupes ? '1 DUPE ✕' : '0 dupes';
+        document.getElementById('mpStuck').textContent = stuck ? '1 STUCK ✕' : '0 stuck';
+        document.getElementById('mpRisk').textContent = risks.length === 0 ? 'Low risk ✓' : `${risks.length} latent risk${risks.length > 1 ? 's' : ''}`;
+
+        if (!fault) {
+          if (risks.length === 0) {
+            document.getElementById('mpHeadline').textContent = 'Healthy ✓';
+            document.getElementById('mpSub').textContent = 'No fault injected · All 3 safeguards active';
+            document.getElementById('mpNote').textContent = 'No failures happening right now, AND your design is protected against crashes, duplicate taps, and poison pills! Toggle Inject Fault = ON to prove it.';
+          } else {
+            document.getElementById('mpHeadline').textContent = '0 failures yet ⚠️';
+            document.getElementById('mpSub').textContent = `Latent design risk active (fault is OFF)`;
+            document.getElementById('mpNote').textContent = `Nothing broke YET (0 lost, 0 dupes, 0 stuck because fault is OFF) — HOWEVER this design carries real latent risk for: ${risks.join(', ')}. Switch Inject Fault = ON to watch it actually break!`;
+          }
+        } else {
+          if (failuresNow === 0) {
+            document.getElementById('mpHeadline').textContent = 'Survived fault! ✓';
+            document.getElementById('mpSub').textContent = 'Crash + duplicate + poison pill all contained!';
+            document.getElementById('mpNote').textContent = 'Outbox kept the event durable, Idempotency blocked the duplicate charge/email, and DLQ quarantined the poison pill — 0 lost, 0 dupes, 0 stuck!';
+          } else {
+            document.getElementById('mpHeadline').textContent = `${failuresNow} failure(s) occurred! ✕`;
+            document.getElementById('mpSub').textContent = 'Real incident triggered by missing safeguard(s)';
+            const msgs = [];
+            if (lost) msgs.push('1 order event LOST FOREVER in the dual-write gap (Outbox OFF)');
+            if (dupes) msgs.push('1 DUPLICATE charge/email processed on retry (Idempotency OFF)');
+            if (stuck) msgs.push('1 poison pill STUCK in infinite retry loop (DLQ OFF)');
+            document.getElementById('mpNote').textContent = 'INCIDENT HAPPENED: ' + msgs.join(' · ') + '!';
+          }
+        }
+      }
+      [obEl, idEl, dlEl, flEl].forEach(el => el.addEventListener('change', upd)); upd();
+
+      SDEngine.createSeqPlayer('mp5Player', {
+        lanes: [
+          { icon: '☕', name: 'Order API', sub: 'Idem + Outbox' },
+          { icon: '🐘', name: 'Postgres', sub: 'orders + outbox' },
+          { icon: '📨', name: 'Kafka / SQS', sub: 'Relay + DLQ' },
+          { icon: '⚙️', name: 'Workers', sub: 'Dedup + Breaker' },
+        ],
+        chapters: [
+          { label: 'Complete hardened order flow', steps: [
+            { from: 0, to: 1, pill: 'TX1: idem=PENDING + order + outbox', tone: 'ok', states: [['48 ms reply!', 'ok'], ['Atomic commit ✓', 'ok'], ['Idle', 'neutral'], ['Idle', 'neutral']], title: 'Step 1: Atomic DB commit protects money & event!', body: 'Client `Idempotency-Key` stops double taps; Outbox saves `OrderPlaced` atomically inside the same SQL commit.', why: 'Zero dual-write loss, zero open DB transaction during external HTTP!', wireTitle: 'TX', wire: 'order=91 + outbox(evt_91) + idem(K91) committed together' },
+            { from: 1, to: 2, pill: 'Relay publishes evt_91', tone: 'info', states: [['Done', 'ok'], ['Marked sent ✓', 'ok'], ['Queued evt_91', 'ok'], ['Idle', 'neutral']], title: 'Step 2: Relay pushes event durably to broker', body: 'Even if Checkout restarts, `evt_91` streams cleanly to downstream Email & Logistics groups.', why: 'Decouples fast checkout from slow external APIs.', wireTitle: 'Broker', wire: 'topic: orders.v1 · key: 91 · eventId: evt_91' },
+            { from: 2, to: 3, pill: 'Process w/ dedup + jitter + DLQ', tone: 'ok', states: [['Done', 'ok'], ['Safe', 'ok'], ['DLQ = 0 ✓', 'ok'], ['ACKed once ✓', 'ok']], title: 'Step 3: Workers deduplicate, isolate & ACK manually', body: 'Checks `processed_events(evt_91)`, calls SMTP behind a Circuit Breaker + full-jitter retries, routes poison pills to DLQ after 3 tries.', why: 'Production-ready resilience from click to inbox!', wireTitle: 'Worker ACK', wire: 'evt_91 processed once -> ACK -> email sent ✓' },
+          ]},
+          { label: 'Unprotected failure cascade', steps: [
+            { from: 0, to: 1, pill: 'Save order (NO outbox!)', tone: 'warn', states: [['Crash 2ms later! ✕', 'bad'], ['Order saved alone', 'warn'], ['Never heard!', 'bad'], ['Idle', 'neutral']], title: 'Failure 1: Dual-write crash loses the event forever', body: 'Order #92 exists in Postgres, yet the pod crashed before calling Kafka — courier & email stay silent permanently!', why: 'This is the exact latent risk when Outbox is OFF.', wireTitle: 'Gap', wire: 'Postgres: order=92 EXISTS | Kafka: MISSING!' },
+            { from: 2, to: 3, pill: 'Retry hits (NO dedup!)', tone: 'bad', states: [['Down', 'bad'], ['Drift!', 'bad'], ['Re-delivering', 'warn'], ['Sent TWICE! ✕', 'bad']], title: 'Failure 2: Retries double-process without idempotency', body: 'Without `processed_events(event_id)`, every timeout retry fires a second charge or duplicate email!', why: 'At-least-once delivery without dedup hurts real customers.', wireTitle: 'Duplicate', wire: 'evt_91 processed 2× -> 2 receipts emailed!' },
+            { from: 2, to: 3, pill: 'Poison pill loops forever!', tone: 'bad', dropAt: 0.72, states: [['Down', 'bad'], ['Drift!', 'bad'], ['Infinite loop! ✕', 'bad'], ['100% CPU stuck! ✕', 'bad']], title: 'Failure 3: Missing DLQ starves healthy orders', body: 'One bad payload spins endlessly with zero retry cap, blocking normal orders from draining!', why: 'A DLQ + `maxAttempts = 3` isolates poison immediately.', wireTitle: 'Stuck', wire: 'receiveCount=412 -> workers saturated!' },
+          ]},
+        ]
+      });
+
+      const wpEl = document.getElementById('wsPeak'), wdEl = document.getElementById('wsDur'), whEl = document.getElementById('wsHead');
+      function updWs() {
+        const peak = +wpEl.value, dur = +wdEl.value, head = +whEl.value;
+        document.getElementById('vWsPeak').textContent = `${peak} orders/s`;
+        document.getElementById('vWsDur').textContent = `${dur} ms`;
+        document.getElementById('vWsHead').textContent = `${Math.round((head - 1) * 100)}%`;
+        const perW = 1000 / dur;
+        const raw = Math.ceil(peak / perW);
+        const total = Math.ceil(raw * head);
+        document.getElementById('wsPerW').textContent = `${perW.toFixed(1)}/s`;
+        document.getElementById('wsRaw').textContent = String(raw);
+        document.getElementById('wsTotal').textContent = `${total} workers`;
+        document.getElementById('wsNote').textContent =
+          `At ${dur} ms per job, 1 worker drains ${perW.toFixed(1)} jobs/s. ${peak} / ${perW.toFixed(1)} = ${raw} raw workers; adding ${Math.round((head - 1) * 100)}% headroom gives ${total} active workers!`;
+      }
+      [wpEl, wdEl, whEl].forEach(el => el.addEventListener('input', updWs)); updWs();
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'With the crash fault OFF, turning Transactional Outbox OFF means…', o: ['An event was already lost right now', '0 events lost *yet*, BUT the system carries a latent dual-write risk whenever a crash hits between DB and broker!', 'Emails automatically duplicate', 'DLQ fills up immediately'], a: 1, ok: 'Exact! Always separate latent architectural risk from an actual runtime incident!', no: 'Without a crash happening yet, metrics show 0 lost — the risk strikes during crashes.' },
+        { q: 'Peak orders = 180/s, each job takes 250 ms (4 jobs/s per worker). Minimum workers before adding headroom?', o: ['12 workers', '45 workers (so ~57–60 with 25% headroom!)', '180 workers', '4 workers'], a: 1, ok: 'Spot on! `180 / 4 = 45` raw workers; always add headroom above peak!', no: 'Divide incoming jobs/s by per-worker drain rate (`1000 / 250 = 4`).' },
+        { q: 'Why do we pair Outbox WITH consumer-side `event_id` deduplication?', o: ['Outbox slows Kafka', 'Outbox guarantees at-least-once publishing — retries can send the same `event_id` twice, so consumers dedup safely!', 'To avoid indexes', 'To shrink PDFs'], a: 1, ok: 'Yes! Together they deliver zero-loss AND zero-duplicate workflows.', no: 'At-least-once delivery always requires idempotent consumers.' },
+        { q: 'Which safeguard keeps a single broken poison-pill JSON from freezing healthy workers forever?', o: ['Removing manual ACK', 'Retry cap (`maxAttempts`) + Dead-Letter Queue (DLQ) with `DLQ > 0` alert!', 'Larger Tomcat heap', 'Turning off TLS'], a: 1, ok: 'Exact! Quarantines bad messages cleanly while healthy jobs keep flowing.', no: 'Poison pills require bounded retries and a DLQ.' },
+        { q: 'What stops a hanging external Recommendations API from freezing Checkout threads?', o: ['Increasing DB pool to 300', 'Strict timeouts + Bulkhead pool + Circuit Breaker returning a cached fallback!', 'Disabling Kafka', 'Using fixed 1s retries'], a: 1, ok: 'Spot on! Isolates non-critical failures completely.', no: 'Never let optional dependencies share unguarded threads with Checkout.' },
+        { q: 'In a multi-service Saga, what protects Priya from seeing a misleading "Cancelled" order when the refund actually failed?', o: ['Logging and ignoring the exception', 'Keeping status `REFUND_PENDING`, retrying with an idempotency key, and escalating to Ops reconciliation!', 'Disabling Outbox', 'Using `GROUP BY`'], a: 1, ok: 'Yes! Honest state tracking ensures failed refunds are never forgotten.', no: 'Never mark an order refunded/cancelled before the refund truly confirms.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

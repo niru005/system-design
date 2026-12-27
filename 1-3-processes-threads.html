@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 1.3: Processes, Threads &amp; Concurrency (Java) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="13">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>1.3 Threads &amp; pools (Java)</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 1</a><span>/</span><span>Lesson 1.3</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 1.3 · Phase 1 Single Server</div>
+          <h1>Processes, threads &amp; concurrency</h1>
+          <p class="hero-lead">If one request takes 100 ms waiting on PostgreSQL, a single-threaded server could only handle <strong>10 users per second</strong>! Concurrency lets one Java server juggle hundreds of waiting requests at once — safely using a <strong>bounded thread pool</strong>.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 22 minutes</span>
+            <span class="meta-pill">Builds on 1.2</span>
+            <span class="meta-pill">Java 21 ExecutorService &amp; Virtual Threads</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Distinguish a <strong>process</strong> (isolated memory) from <strong>threads</strong> (shared Heap!).</li>
+            <li>Explain why unbounded <code>new Thread()</code> crashes servers under sudden spikes.</li>
+            <li>Calculate queueing wait when 200 users hit a 50-thread pool running slow SQL.</li>
+            <li>Know when <strong>Java 21 Virtual Threads</strong> help (I/O waiting) vs. don't help (saturated DB!).</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Process</strong><p>An isolated running program with its own private memory space (e.g., JVM vs. PostgreSQL).</p><div class="v-ex">Crashing Java never corrupts PostgreSQL's RAM!</div></div>
+          <div class="vocab-card"><strong>Thread</strong><p>A lightweight execution path inside a process. Threads share the <strong>Heap</strong> while keeping private <strong>Call Stacks</strong>.</p><div class="v-ex">Shared Heap = fast communication + race-condition risk!</div></div>
+          <div class="vocab-card"><strong>Bounded thread pool</strong><p>A fixed cap on concurrent workers + bounded queue protecting RAM from exploding under traffic spikes.</p><div class="v-ex"><code>ThreadPoolExecutor</code> with <code>ArrayBlockingQueue</code>!</div></div>
+          <div class="vocab-card"><strong>Virtual Thread (Java 21)</strong><p>Ultra-lightweight JVM-managed thread ideal for thousands of tasks mostly <em>waiting</em> on HTTP/DB I/O.</p><div class="v-ex">Does <em>not</em> make an overloaded database faster!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="calc">
+        <h2 class="sec-h" data-toc="Thread pool calculator"><span class="sec-num">2</span>Live thread-pool queueing simulator</h2>
+        <p>Think of a bank with <strong>50 tellers</strong> (bounded pool). If 200 customers walk in together, 50 are served immediately and 150 wait calmly in line — instead of collapsing the building trying to squeeze 200 desks inside!</p>
+        <div class="calc-card" aria-label="Java thread pool queue simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="tpPool">Thread pool size (workers)</label><span id="vPool">50 threads</span></div>
+              <input type="range" id="tpPool" min="10" max="200" step="10" value="50">
+            </div>
+            <div><div class="calc-row-top"><label for="tpUsers">Simultaneous requests</label><span id="vUsers">200 users</span></div>
+              <input type="range" id="tpUsers" min="10" max="400" step="10" value="200">
+            </div>
+            <div><div class="calc-row-top"><label for="tpMs">DB / I/O time per request</label><span id="vMs">500 ms</span></div>
+              <input type="range" id="tpMs" min="50" max="3000" step="50" value="500">
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="tpWorst">2.0 s</div><div class="calc-big-lbl">Estimated wait for the last queued user</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="tpQueued">150</strong><span>requests waiting in queue</span></div>
+              <div class="calc-sub"><strong id="tpTput">100 req/s</strong><span>pool max throughput</span></div>
+            </div>
+            <div class="calc-note" id="tpNote">Notice how cutting DB time from 500 ms → 50 ms gives a 10× throughput jump with zero extra threads!</div>
+            <p class="calc-disclaimer">Simplified wave model: ceil(users / pool) × service time. Phase 6 covers JMM &amp; Virtual Threads deeply.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="java">
+        <h2 class="sec-h" data-toc="Process vs. thread"><span class="sec-num">3</span>A process is not a thread</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>Process (separate houses)</h3>
+            <svg viewBox="0 0 320 92" aria-label="Isolated processes">
+              <rect x="16" y="16" width="124" height="58" rx="8" fill="#e6eff1" stroke="#245d6d" stroke-width="1.6"/>
+              <text x="78" y="40" text-anchor="middle" font-size="9.5" font-weight="800" fill="#1c2128">Java JVM</text>
+              <text x="78" y="55" text-anchor="middle" font-size="7.5" fill="#245d6d">Own Heap + PID 101</text>
+              <rect x="180" y="16" width="124" height="58" rx="8" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.6"/>
+              <text x="242" y="40" text-anchor="middle" font-size="9.5" font-weight="800" fill="#1c2128">PostgreSQL</text>
+              <text x="242" y="55" text-anchor="middle" font-size="7.5" fill="#2b6848">Own RAM + PID 204</text>
+              <line x1="160" y1="10" x2="160" y2="82" stroke="#b8b1a3" stroke-width="1.4" stroke-dasharray="4 3"/>
+            </svg>
+            <p>Each program has <strong>isolated memory</strong>. Java crashing never touches PostgreSQL's RAM.</p>
+          </div>
+          <div class="cmp-card"><h3>Threads (roommates in 1 house)</h3>
+            <svg viewBox="0 0 320 92" aria-label="Threads sharing heap">
+              <rect x="16" y="12" width="288" height="68" rx="9" fill="#f7eedc" stroke="#a87122" stroke-width="1.6"/>
+              <text x="160" y="29" text-anchor="middle" font-size="8.6" font-weight="800" fill="#7a4f12">Shared Java Heap (Objects &amp; static fields)</text>
+              <rect x="34" y="38" width="114" height="32" rx="6" fill="#fff" stroke="#245d6d" stroke-width="1.3"/>
+              <text x="91" y="57" text-anchor="middle" font-size="8.2" font-weight="700" fill="#1c2128">Thread 1 · own stack</text>
+              <rect x="172" y="38" width="114" height="32" rx="6" fill="#fff" stroke="#245d6d" stroke-width="1.3"/>
+              <text x="229" y="57" text-anchor="middle" font-size="8.2" font-weight="700" fill="#1c2128">Thread 2 · own stack</text>
+            </svg>
+            <p>Share the Heap (fast!) with private Call Stacks (local vars). Guard shared mutable state!</p>
+          </div>
+        </div>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Before — Unbounded thread creation</span><span>Unsafe.java</span></div>
+            <pre>for (Request r : incoming) {
+  new Thread(() -&gt; handle(r)).start();
+  // 5,000 slow calls -&gt; 5 GB stack RAM -&gt; OOM!
+}</pre>
+            <div class="code-box-note">No memory cap, massive context-switching thrash under burst traffic!</div>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ After — Bounded pool + queue</span><span>SafePool.java</span></div>
+            <pre>ExecutorService pool = new ThreadPoolExecutor(
+  16, 32, 60L, TimeUnit.SECONDS,
+  new ArrayBlockingQueue&lt;&gt;(200),
+  new ThreadPoolExecutor.AbortPolicy() // fast 503!
+);</pre>
+            <div class="code-box-note">Caps memory strictly and fails fast cleanly when saturated!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">4</span>Failure lab: 3 concurrency traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · SHARED COUNTER RACE</span><h4><code>count++</code> loses updates across threads!</h4></div>
+            <p>Two threads read <code>count = 10</code>, both add 1, and both write <code>11</code> instead of <code>12</code>!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p><code>count++</code> is 3 separate CPU steps (read → add → write). Use <code>AtomicInteger</code> or <code>synchronized</code> inside one JVM (and DB/Redis atomics across multiple servers!).</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · UNBOUNDED QUEUE OOM</span><h4><code>Executors.newFixedThreadPool(16)</code> still runs out of RAM!</h4></div>
+            <p>Even with 16 threads, Java's default <code>newFixedThreadPool</code> uses an <strong>unbounded</strong> <code>LinkedBlockingQueue</code> — queuing 1 million slow requests until OOM!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always construct <code>ThreadPoolExecutor</code> with a <strong>bounded</strong> <code>ArrayBlockingQueue&lt;&gt;(200)</code> and explicit rejection policy!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · VIRTUAL THREAD MYTH</span><h4>Turned on Virtual Threads — database still melted!</h4></div>
+            <p>10,000 Virtual Threads happily fired 10,000 simultaneous queries straight into a 50-connection PostgreSQL instance!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Virtual Threads remove <em>thread-pool waiting</em>, NOT downstream limits! Still cap DB connection pools (HikariCP) and fix slow queries.</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">5</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Bound <strong>both</strong> thread counts AND work-queue capacities explicitly.</li>
+            <li>Fix slow SQL/I/O first — faster requests free threads way cheaper than inflating pools!</li>
+            <li>Protect any shared mutable Heap object using immutability, atomics, or locks (Phase 6!).</li>
+            <li>Set HTTP/DB timeouts inside worker tasks so threads never hang forever.</li>
+            <li>Consider Java 21 Virtual Threads for high-concurrency I/O waiting (still bounding DB pools!).</li>
+            <li>Fail fast with <code>503</code> when queues fill rather than dragging everyone down to OOM.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't spawn <code>new Thread()</code> per incoming HTTP request in production.</li>
+            <li>Don't trust <code>Executors.newFixedThreadPool()</code>'s hidden unbounded queue!</li>
+            <li>Don't assume 10,000 platform threads speed up CPU-bound math on an 8-core box.</li>
+            <li>Don't store shared cluster state in a JVM static variable across multiple pods.</li>
+            <li>Don't remove DB connection-pool limits just because you enabled Virtual Threads.</li>
+            <li>Don't ignore non-atomic <code>count++</code> on shared mutable fields!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">6</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">7</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>Processes isolate memory; threads inside one JVM <strong>share the Heap</strong> (fast + race risk!).</li>
+          <li>Always bound <strong>both</strong> thread pools and task queues (<code>ArrayBlockingQueue</code>).</li>
+          <li>Speeding up a 500 ms DB query beats blindly inflating thread counts!</li>
+          <li>Virtual Threads help I/O waiting, yet downstream DBs still need bounded connection pools.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Two user requests update the same Java counter (<code>count++</code>) inside one JVM — and later across two separate container pods. Explain why both break and how to fix each!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Inside <strong>1 JVM</strong>: threads share the Heap and interleave read-modify-write → fix with <code>AtomicInteger</code>. Across <strong>2 pods</strong>: separate processes don't share RAM at all → move the counter into PostgreSQL atomic <code>UPDATE</code> or Redis <code>INCR</code>!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 — ExecutorService</strong><span>Official API for bounded thread pools &amp; queues.</span></a>
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 — Thread API</strong><span>Platform vs. Virtual Threads &amp; lifecycle states.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="1-2-reverse-proxy.html">← 1.2 Web &amp; reverse proxies</a><a class="btn-solid" href="1-4-sync-vs-async.html">1.4 Sync vs. async work →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const pEl = document.getElementById('tpPool'), uEl = document.getElementById('tpUsers'), mEl = document.getElementById('tpMs');
+      function upd() {
+        const pool = +pEl.value, users = +uEl.value, ms = +mEl.value;
+        document.getElementById('vPool').textContent = `${pool} threads`;
+        document.getElementById('vUsers').textContent = `${users} users`;
+        document.getElementById('vMs').textContent = `${ms} ms`;
+        const queued = Math.max(0, users - pool), waves = Math.ceil(users / pool), worstMs = waves * ms;
+        const tput = (pool / (ms / 1000)).toFixed(0);
+        document.getElementById('tpWorst').textContent = worstMs >= 1000 ? `${(worstMs / 1000).toFixed(1)} s` : `${worstMs} ms`;
+        document.getElementById('tpQueued').textContent = String(queued);
+        document.getElementById('tpTput').textContent = `${tput} req/s`;
+        document.getElementById('tpNote').textContent = queued > 0
+          ? `${queued} request(s) queue behind the ${pool} busy workers. Last user waits ${waves} waves (${(worstMs/1000).toFixed(2)}s)!`
+          : `Zero queueing! Every concurrent request got an instant worker thread.`;
+      }
+      [pEl, uEl, mEl].forEach(el => el.addEventListener('input', upd)); upd();
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'What do threads inside the same Java process share?', o: ['Their call stack locals', 'The Heap memory (objects and static fields)', 'Separate OS kernels', 'Separate port bindings'], a: 1, ok: 'Exact! Shared Heap is fast — and requires synchronization!', no: 'Threads share the Heap while keeping private Call Stacks.' },
+        { q: 'Why is `Executors.newFixedThreadPool(16)` still risky under massive spikes?', o: ['It spawns 1,000 threads anyway', 'Its default internal queue is *unbounded*, so millions of waiting tasks can still cause OOM!', 'It disables GC', 'It blocks HTTP GET'], a: 1, ok: 'Spot on! Use `ThreadPoolExecutor` with a bounded `ArrayBlockingQueue`!', no: 'Always bound BOTH thread count and queue capacity.' },
+        { q: 'If 200 users each run a 3-second DB call on a 50-thread pool, what happens?', o: ['CPU doubles speed', '50 execute while 150 wait in queue (latency climbs cleanly without crashing RAM)', 'All 200 finish in 3 seconds', 'Postgres deletes the table'], a: 1, ok: 'Yes! Visible queueing beats OOM crashes.', no: 'Requests 51–200 wait until a worker thread frees up.' },
+        { q: 'Do Java 21 Virtual Threads fix an overloaded PostgreSQL database?', o: ['Yes — SQL becomes 100× faster', 'No! They fix thread-pool waiting inside Java; DBs still need bounded connection pools and indexes!', 'They replace Redis', 'They turn TCP into UDP'], a: 1, ok: 'Exact! Always keep downstream resource limits enforced.', no: 'Virtual Threads help waiting threads, not saturated downstream DBs!' },
+        { q: 'Why can `count++` lose updates when two threads run together?', o: ['Integers wrap at 100', 'It compiles into 3 steps (read → add → write) that can interleave and overwrite each other!', 'RAM flips bits randomly', 'Java skips additions in loops'], a: 1, ok: 'Spot on! Use `AtomicInteger` or locks.', no: '`count++` is NOT atomic!' },
+        { q: 'If you scale Java horizontally to 2 separate container pods, do they share a `static HashMap`?', o: ['Yes automatically over localhost', 'No! Each pod is a separate OS process with isolated memory — use Redis or PostgreSQL!', 'Only on Linux', 'Only inside Virtual Threads'], a: 1, ok: 'Yes! Separate processes never share Heap RAM.', no: 'Move shared state out to Redis or PostgreSQL (Phase 3!).' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 5.3: Retries, Backoff, Jitter &amp; Dead-Letter Queues | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="53">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>5.3 Retries, jitter &amp; DLQ</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 5: Async &amp; Microservices</a><span>/</span><span>Lesson 5.3</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 5.3 · Phase 5 Async Systems &amp; Microservices</div>
+          <h1>Retries, backoff, jitter &amp; DLQs</h1>
+          <p class="hero-lead">Temporary network blips happen constantly — so retrying helps. Yet naive retries turn a <strong>tiny 2-second hiccup</strong> into a <strong>self-inflicted DDoS storm</strong> when 10,000 clients retry at the exact same millisecond! Learn <strong>exponential backoff + full jitter</strong> (AWS's gold-standard formula) and how <strong>Dead-Letter Queues (DLQs)</strong> quarantine poison pills safely.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">Builds on 5.1 &amp; 5.2</span>
+            <span class="meta-pill">AWS Builders' Library</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Show mathematically how <strong>naive immediate retries</strong> amplify a transient outage into a retry storm!</li>
+            <li>Write AWS-recommended <strong>exponential backoff + full jitter</strong> cleanly in Java.</li>
+            <li>Stop retrying non-retryable errors (<code>400</code>, <code>401</code>, <code>404</code>) instantly!</li>
+            <li>Quarantine unrecoverable "poison pill" messages inside a <strong>Dead-Letter Queue (DLQ)</strong> and replay safely after bug fixes.</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="why">
+        <h2 class="sec-h" data-toc="Retry storm simulator"><span class="sec-num">1</span>Why naive retries crush recovering servers</h2>
+        <p>Imagine a helpline that drops your call briefly. If 5,000 callers hit <em>Redial</em> right away — and again exactly 1 second later, and again 2 seconds later in synchronized waves — the phone switchboard can <em>never</em> recover even after the original glitch ended! Adding <strong>random jitter</strong> spreads those redials softly across time so the server breathes again.</p>
+        <div class="calc-card" aria-label="Retry storm amplification simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="rtClients">Clients hitting a brief blip</label><span id="vRtCl">1,000 clients</span></div>
+              <input type="range" id="rtClients" min="100" max="5000" step="100" value="1000">
+            </div>
+            <div><div class="calc-row-top"><label for="rtTries">Max retry attempts per layer</label><span id="vRtTr">3 retries</span></div>
+              <input type="range" id="rtTries" min="1" max="5" value="3">
+            </div>
+            <div><div class="calc-row-top"><label for="rtLayers">Service hops retrying independently</label><span id="vRtLy">2 layers</span></div>
+              <select id="rtLayers">
+                <option value="1">1 layer (Edge retries only — safe!)</option>
+                <option value="2" selected>2 layers (Gateway + Order API both retry!)</option>
+                <option value="3">3 layers (Retry multiplication storm!!)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="rtMode">Backoff strategy</label><span id="vRtMd">Full jitter</span></div>
+              <select id="rtMode">
+                <option value="fixed">Fixed 1s retry (synchronized wave!)</option>
+                <option value="jitter" selected>Exponential + Full Jitter (smooth!)</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="rtTotal">16,000 reqs</div><div class="calc-big-lbl">Total backend attempts from 1 blip!</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="rtMult">16×</strong><span>Amplification factor</span></div>
+              <div class="calc-sub"><strong id="rtWave">Smooth</strong><span>Spike arrival shape</span></div>
+              <div class="calc-sub"><strong id="rtPeak">~30%</strong><span>Relative peak load</span></div>
+              <div class="calc-sub"><strong id="rtRec">Likely recovers</strong><span>Outage outcome</span></div>
+            </div>
+            <div class="calc-note" id="rtNote">Whoa! Even with 3 retries at just 2 stacked layers, attempts = (1 + 3)² = <strong>16×</strong> normal traffic! Retry at ONE layer only!</div>
+            <p class="calc-disclaimer">Simplified retry math: total attempts per client = (1 + retries)^layers when every layer retries independently.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Exponential backoff</strong><p>Doubling the wait after each failure (e.g., 100ms → 200ms → 400ms → 800ms, capped at e.g. 5s).</p><div class="v-ex">Gives struggling servers breathing room to recover!</div></div>
+          <div class="vocab-card"><strong>Full jitter</strong><p>Picking a <strong>random delay between 0 and the current backoff cap</strong> so clients stop colliding in synchronized waves.</p><div class="v-ex"><code>sleep = random(0, min(cap, base × 2^attempt))</code></div></div>
+          <div class="vocab-card"><strong>Dead-Letter Queue (DLQ)</strong><p>A separate quarantine queue holding messages that failed <code>maxAttempts</code> times — keeping the main lane moving!</p><div class="v-ex">Inspect, fix the bug, then replay cleanly!</div></div>
+          <div class="vocab-card"><strong>Retry budget</strong><p>Capping retries to e.g. <strong>≤10% of normal traffic</strong> across a service so massive outages fail fast instead of amplifying.</p><div class="v-ex">Retries help 1% blips; they kill 90% brownouts!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Synchronized wave vs. full jitter"><span class="sec-num">3</span>Fixed backoff is not full jitter</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>✕ Fixed / plain exponential (synchronized spikes)</h3>
+            <svg viewBox="0 0 320 92" aria-label="Synchronized retry wave spikes">
+              <line x1="16" y1="74" x2="304" y2="74" stroke="#cfc9bc" stroke-width="1.4"/>
+              <rect x="42" y="16" width="16" height="58" rx="2" fill="#9c3838"/>
+              <rect x="116" y="16" width="16" height="58" rx="2" fill="#9c3838"/>
+              <rect x="210" y="16" width="16" height="58" rx="2" fill="#9c3838"/>
+              <line x1="16" y1="42" x2="304" y2="42" stroke="#a87122" stroke-width="1.2" stroke-dasharray="4 3"/>
+              <text x="298" y="38" text-anchor="end" font-size="6.4" font-weight="700" fill="#8a5b14">DB capacity</text>
+              <text x="160" y="86" text-anchor="middle" font-size="6.7" font-weight="700" fill="#8f2d2d">All clients smash DB together at t=1s, t=2s, t=4s!</text>
+            </svg>
+            <p><strong>Thundering herd repeats forever!</strong> Every retry wave slams past capacity again.</p>
+          </div>
+          <div class="cmp-card"><h3>✓ Exponential + Full Jitter (smoothed spread)</h3>
+            <svg viewBox="0 0 320 92" aria-label="Smoothed jittered retry spread">
+              <line x1="16" y1="74" x2="304" y2="74" stroke="#cfc9bc" stroke-width="1.4"/>
+              <rect x="30" y="54" width="18" height="20" rx="2" fill="#2b6848"/><rect x="54" y="48" width="18" height="26" rx="2" fill="#2b6848"/>
+              <rect x="78" y="52" width="18" height="22" rx="2" fill="#2b6848"/><rect x="102" y="56" width="18" height="18" rx="2" fill="#2b6848"/>
+              <rect x="126" y="49" width="18" height="25" rx="2" fill="#2b6848"/><rect x="150" y="55" width="18" height="19" rx="2" fill="#2b6848"/>
+              <rect x="174" y="60" width="18" height="14" rx="2" fill="#2b6848"/><rect x="198" y="58" width="18" height="16" rx="2" fill="#2b6848"/>
+              <rect x="222" y="62" width="18" height="12" rx="2" fill="#2b6848"/><rect x="246" y="66" width="18" height="8" rx="2" fill="#2b6848"/>
+              <line x1="16" y1="42" x2="304" y2="42" stroke="#a87122" stroke-width="1.2" stroke-dasharray="4 3"/>
+              <text x="298" y="38" text-anchor="end" font-size="6.4" font-weight="700" fill="#8a5b14">DB capacity</text>
+              <text x="160" y="86" text-anchor="middle" font-size="6.7" font-weight="700" fill="#22593a">Random spread keeps retries safely BELOW capacity ✓</text>
+            </svg>
+            <p><strong>Server recovers cleanly!</strong> Less total wasted work than fixed backoff.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Java Full-Jitter backoff"><span class="sec-num">4</span>Java: naive loop vs. safe Full-Jitter backoff</h2>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Retries everything immediately!</span><span>BadRetry.java</span></div>
+            <pre>for (int i = 0; i &lt; 5; i++) {
+  try { return callApi(); }
+  catch (Exception e) { Thread.sleep(1000); } // Retries 400 too!
+}</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ AWS Full-Jitter + retryable check</span><span>JitterBackoff.java</span></div>
+            <pre>long capMs = Math.min(5_000L, 100L * (1L &lt;&lt; attempt));
+long waitMs = ThreadLocalRandom.current().nextLong(capMs + 1);
+if (!isTransient(ex)) throw ex; // NEVER retry 400 / 401 / 404!
+Thread.sleep(waitMs);</pre>
+          </div>
+        </div>
+        <div class="callout"><strong class="cl">Never retry non-idempotent POSTs blindly!</strong>Retrying <code>GET /orders/42</code> is safe. Retrying <code>POST /charge-card</code> on a network timeout can <strong>charge Priya twice</strong> — unless you attach an <strong>Idempotency Key</strong> (Lesson 5.4, up next!).</div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch retry & DLQ flow"><span class="sec-num">5</span>Watch a poison-pill message move safely to the DLQ</h2>
+        <div id="dlqPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">6</span>Failure lab: 3 retry &amp; DLQ traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · RETRYING 400 BAD REQUEST</span><h4>Bad JSON payload retried 5 times per minute forever!</h4></div>
+            <p>Missing field errors never fix themselves — retrying only burns CPU and floods logs.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Retry <strong>only transient errors</strong> (<code>429</code>, <code>502</code>, <code>503</code>, <code>504</code>, socket timeouts). Send validation errors (<code>400</code>) straight to DLQ or reject immediately!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · SILENT UNMONITORED DLQ</span><h4>14,000 failed payment receipts sat in the DLQ for 3 weeks!</h4></div>
+            <p>Main queue looked green &amp; empty, so nobody noticed the DLQ quietly filling up.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Wire a page/Slack alert whenever <strong><code>DLQ depth &gt; 0</code></strong> — every DLQ message represents real failed business work awaiting inspection!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · DLQ REPLAY BLINDLY</span><h4>Replayed 5,000 DLQ messages before deploying the bug fix!</h4></div>
+            <p>Every message instantly crashed workers all over again and bounced right back into the DLQ.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always: (1) inspect 2–3 samples + fix root cause, (2) test 1 message first ("canary replay"), (3) throttle the remaining replay slowly so downstream stays healthy!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">7</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Always combine <strong>exponential backoff + full jitter</strong> with a sensible max cap.</li>
+            <li>Retry at <strong>one single layer</strong> (don't stack retries across Gateway + App + DB client!).</li>
+            <li>Respect HTTP <code>Retry-After</code> headers on <code>429</code> / <code>503</code> replies!</li>
+            <li>Attach an <strong>alert when <code>DLQ depth &gt; 0</code></strong> and keep DLQ retention long (7–14 days).</li>
+            <li>Log the original <strong>error message, attempt count &amp; timestamp</strong> alongside each DLQ item.</li>
+            <li>Make retries safe with <strong>idempotency keys</strong> before retrying state-changing calls.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't retry <code>400</code>, <code>401</code>, <code>403</code>, or <code>404</code> client errors — they won't magically turn into <code>200</code>.</li>
+            <li>Don't retry indefinitely without a cap or DLQ — infinite loops melt clusters.</li>
+            <li>Don't blast all 50,000 DLQ items back into production in 1 second during replay!</li>
+            <li>Don't forget a retry timeout deadline — don't retry a request whose caller already timed out!</li>
+            <li>Don't keep DLQ retention shorter than a weekend/holiday (messages expire before engineers look!).</li>
+            <li>Don't hide errors silently after max retries — emit a metric &amp; alert.</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">8</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">9</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>Stacking retries across multiple layers multiplies traffic exponentially (<code>(1+r)^L</code>) — retry at <strong>one layer</strong>!</li>
+          <li><strong>Full jitter</strong> randomizes sleep inside <code>[0, min(cap, base × 2^attempt)]</code> to prevent synchronized thundering herds.</li>
+          <li>Retry only <strong>transient errors</strong> (<code>503</code>, <code>429</code>, timeouts) — never <code>400</code> / <code>404</code>!</li>
+          <li>Route exhausted poison pills into an alerted <strong>DLQ</strong>, fix root cause, and replay slowly.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Your API gateway, Order service, and Payment client each retry up to 3 times on timeout. One Payment hiccup hits 100 shoppers. How many Payment requests can fire — and how do you cut that safely?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><code>(1 + 3)³ = 64×</code> amplification → up to <strong>6,400 requests</strong> from just 100 shoppers! Fix: disable retries at intermediate layers, keep retries (with full jitter + retry budget) at <strong>one single layer</strong>, and use idempotency keys on every payment call.</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/" target="_blank" rel="noopener noreferrer"><strong>AWS Builders' Library — Backoff &amp; Jitter</strong><span>The classic guide to safe retries and retry amplification.</span></a>
+          <a class="ref-card" href="https://www.rabbitmq.com/docs/dlx" target="_blank" rel="noopener noreferrer"><strong>RabbitMQ — Dead Letter Exchanges</strong><span>Routing failed poison messages safely into a DLQ.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="5-2-kafka-pubsub.html">← 5.2 Kafka &amp; pub/sub</a><a class="btn-solid" href="5-4-idempotency-keys.html">5.4 Idempotency keys →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const cEl = document.getElementById('rtClients'), tEl = document.getElementById('rtTries'), lEl = document.getElementById('rtLayers'), mEl = document.getElementById('rtMode');
+      function upd() {
+        const cl = +cEl.value, tr = +tEl.value, ly = +lEl.value, jit = mEl.value === 'jitter';
+        document.getElementById('vRtCl').textContent = `${cl.toLocaleString()} clients`;
+        document.getElementById('vRtTr').textContent = `${tr} retr${tr === 1 ? 'y' : 'ies'}`;
+        document.getElementById('vRtLy').textContent = `${ly} layer${ly > 1 ? 's' : ''}`;
+        document.getElementById('vRtMd').textContent = jit ? 'Full jitter' : 'Fixed 1s wave';
+        const mult = Math.pow(1 + tr, ly);
+        const total = cl * mult;
+        document.getElementById('rtTotal').textContent = `${total.toLocaleString()} reqs`;
+        document.getElementById('rtMult').textContent = `${mult}×`;
+        document.getElementById('rtWave').textContent = jit ? 'Smooth spread' : 'Synchronized spike!';
+        document.getElementById('rtPeak').textContent = jit ? `~${Math.min(100, Math.round(mult * 15))}%` : '100%+ burst!';
+        document.getElementById('rtRec').textContent = (ly === 1 && jit) ? 'Recovers cleanly ✓' : (mult >= 16 ? 'Meltdown risk! ✕' : 'Heavy strain ⚠️');
+        document.getElementById('rtNote').innerHTML = ly > 1
+          ? `Retry multiplication! ${tr} retries across ${ly} stacked layers = (1 + ${tr})^${ly} = <strong>${mult}×</strong> total traffic (${total.toLocaleString()} requests from ${cl.toLocaleString()} users)! Keep retries at ONE layer only.`
+          : (jit ? `Single-layer full-jitter retries keep recovery smooth (~${mult}× bounded total spread randomly over time).` : `Single-layer retries are safer, but FIXED timing still fires synchronized waves — add random jitter!`);
+      }
+      [cEl, tEl, lEl, mEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createSeqPlayer('dlqPlayer', {
+        lanes: [
+          { icon: '📬', name: 'Main Queue', sub: 'maxAttempts=3' },
+          { icon: '⚙️', name: 'Worker', sub: 'Java consumer' },
+          { icon: '☠️', name: 'DLQ', sub: 'Quarantine + Alert' },
+          { icon: '👩‍💻', name: 'Engineer', sub: 'Fix & replay' },
+        ],
+        chapters: [
+          { label: 'Poison pill → DLQ → safe replay', steps: [
+            { from: 0, to: 1, pill: 'Deliver bad JSON (try 1)', tone: 'warn', states: [['1 poison msg', 'warn'], ['NullPointer!', 'bad'], ['Empty (0)', 'ok'], ['Idle', 'neutral']], title: 'Attempt 1 fails (missing postalCode)', body: 'Worker catches exception, logs trace ID, and leaves message un-ACKed.', why: 'Might be a brief glitch — worth retrying with jittered backoff!', wireTitle: 'Error', wire: 'attempt=1/3 · NullPointerException: postalCode is null' },
+            { from: 0, to: 1, pill: 'Retries 2 & 3 (jittered)', tone: 'bad', states: [['Attempts exhausted', 'bad'], ['Failed 3/3 ✕', 'bad'], ['Empty (0)', 'ok'], ['Idle', 'neutral']], title: 'Attempts 2 and 3 fail identically', body: 'Message has now hit `maxAttempts = 3` — clearly a deterministic bug/bad payload!', why: 'Retrying infinitely would freeze CPU and starve healthy orders.', wireTitle: 'Redrive', wire: 'receiveCount=3 == maxAttempts -> route to DLQ' },
+            { from: 0, to: 2, pill: 'Move to DLQ + page alert!', tone: 'bad', states: [['Healthy orders flow ✓', 'ok'], ['Free for good jobs ✓', 'ok'], ['1 msg · ALERT!', 'bad'], ['Slack ping!', 'warn']], title: 'Quarantined in DLQ — main queue keeps humming!', body: 'Thousands of normal orders continue normally while engineer receives a `DLQ > 0` alert.', why: 'Never silently drop failed jobs — preserve them for diagnosis & replay.', wireTitle: 'DLQ item', wire: '{ "id": 666, "reason": "NPE postalCode", "attempts": 3 }' },
+            { from: 3, to: 0, pill: 'Deploy fix → canary replay 1', tone: 'ok', states: [['Re-processing 666', 'info'], ['Succeeds & ACKs ✓', 'ok'], ['Empty (0) ✓', 'ok'], ['Fixed & verified!', 'ok']], title: 'Fix deployed → test 1 message → replay safely', body: 'Engineer patches null handling, replays 1 test item first, confirms success, then drains the rest slowly!', why: 'Closes the recovery loop with zero lost data.', wireTitle: 'Replay', wire: 'DLQ -> Main Queue (rate: 10 msg/s) -> ACKed ✓' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why does adding random "full jitter" help so much when 5,000 clients retry a failed service?', o: ['It encrypts retries', 'It spreads retries randomly across time instead of slamming the recovering server in synchronized spikes!', 'It skips HTTP headers', 'It deletes failed requests'], a: 1, ok: 'Exact! Breaks thundering-herd retry waves cleanly.', no: 'Synchronized exponential waves still hit capacity spikes together.' },
+        { q: 'If Gateway, Order Service, and Payment Client each retry 3 times independently, how many attempts can 1 user request generate?', o: ['3 attempts', '9 attempts', '64 attempts (`4³`)!', '12 attempts'], a: 2, ok: 'Spot on! Stacked retries multiply exponentially — retry at ONE layer only!', no: 'Calculate `(1 + 3)^3 = 64` total attempts per single user request.' },
+        { q: 'Which HTTP error should you normally NOT retry automatically?', o: ['`503 Service Unavailable`', '`400 Bad Request` (invalid input won\'t fix itself on retry!)', '`429 Too Many Requests` (after `Retry-After`)', 'Socket connect timeout'], a: 1, ok: 'Yes! Permanent 4xx validation/auth errors never magically become 200.', no: 'Only retry transient failures or `429` after honoring `Retry-After`.' },
+        { q: 'What is the main purpose of a Dead-Letter Queue (DLQ)?', o: ['To delete messages faster', 'To quarantine messages that hit `maxAttempts`, keeping the main lane flowing while alerting humans to inspect & replay!', 'To speed up DNS', 'To replace Postgres'], a: 1, ok: 'Exact! Stops poison pills from looping forever without losing data.', no: 'DLQs separate unprocessable messages safely from healthy traffic.' },
+        { q: 'What critical alert MUST every Dead-Letter Queue have in production?', o: ['Alert only when DLQ hits 1 million', 'Alert whenever `DLQ depth > 0` (so failed jobs aren\'t forgotten silently for weeks)!', 'Alert only on Fridays', 'Zero alerts needed'], a: 1, ok: 'Spot on! Every unmonitored DLQ turns into a silent black hole.', no: 'Even 1 item in a DLQ represents work that failed all retries.' },
+        { q: 'Before replaying 2,000 messages from a DLQ back into the main queue, what should you do FIRST?', o: ['Replay all 2,000 in 1 second', 'Inspect samples, deploy the fix, verify 1 canary replay succeeds, then replay slowly!', 'Change the broker password', 'Disable manual ACK'], a: 1, ok: 'Yes! Prevents immediately bouncing all 2,000 straight back into the DLQ.', no: 'Always fix the root cause and canary-test before draining a DLQ.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

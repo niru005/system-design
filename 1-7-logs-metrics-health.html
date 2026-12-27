@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 1.7: Logging, Basic Metrics &amp; Health Checks | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="17">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>1.7 Logs, metrics &amp; health</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 1</a><span>/</span><span>Lesson 1.7</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 1.7 · Phase 1 Single Server</div>
+          <h1>Logging, basic metrics &amp; health checks</h1>
+          <p class="hero-lead">If your server breaks at 2 AM with zero logs, metrics, or health probes, you are flying blind! Adding <strong>structured JSON logs</strong>, <strong>RED metrics</strong>, and cleanly separated <strong><code>/health/live</code> vs. <code>/health/ready</code></strong> turns even one box into a rock-solid service.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">Builds on 1.1–1.6</span>
+            <span class="meta-pill">Google SRE &amp; OpenTelemetry</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Write structured JSON logs carrying <code>trace_id</code>, <code>route</code>, <code>status</code>, and <code>ms</code>.</li>
+            <li>Track <strong>RED</strong> metrics (Rate, Errors, Duration) — split by success vs. failure!</li>
+            <li>Never confuse <code>/health/live</code> (restart me?) with <code>/health/ready</code> (send traffic?).</li>
+            <li>Avoid leaking secrets/PII into logs or causing Kubernetes restart storms!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Structured JSON log</strong><p>Machine-parseable key-value event line making search, filtering &amp; alerting instant.</p><div class="v-ex"><code>{"level":"ERROR","trace_id":"t-9a2","status":503,"ms":5002}</code></div></div>
+          <div class="vocab-card"><strong>RED metrics</strong><p><strong>R</strong>ate (req/s), <strong>E</strong>rrors (% failing), <strong>D</strong>uration (latency percentiles).</p><div class="v-ex">Always split Duration by <code>2xx</code> vs <code>5xx</code>!</div></div>
+          <div class="vocab-card"><strong>Liveness (<code>/health/live</code>)</strong><p>Asks "is this JVM wedged/deadlocked (kill &amp; restart it)?" Check <em>local process health only</em>!</p><div class="v-ex">Never fail liveness on a temporary external DB blip!</div></div>
+          <div class="vocab-card"><strong>Readiness (<code>/health/ready</code>)</strong><p>Asks "can this pod safely receive traffic right now?" Returning <code>503</code> pauses traffic without restarting.</p><div class="v-ex">Protects warm caches &amp; prevents cold-start storms!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="logs">
+        <h2 class="sec-h" data-toc="Structured logs"><span class="sec-num">2</span>Plain text vs. structured JSON logs</h2>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Before — Unsearchable plain text</span><span>stdout.log</span></div>
+            <pre>User 42 failed maybe?? Took long
+// No timestamp, no trace_id, no HTTP status!
+// Impossible to filter reliably across 10M lines!</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ After — Queryable JSON + trace_id</span><span>app.json.log</span></div>
+            <pre>{"ts":"2026-12-27T08:30:01Z",
+ "level":"ERROR", "trace_id":"t-9a2",
+ "route":"/orders", "status":503,
+ "ms":5002, "msg":"db timeout"}</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="health">
+        <h2 class="sec-h" data-toc="Live vs. Ready probes"><span class="sec-num">3</span>Liveness is not readiness</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3><code>/health/live</code> (restart me?)</h3>
+            <svg viewBox="0 0 320 74" aria-label="Liveness probe">
+              <rect x="16" y="18" width="90" height="36" rx="7" fill="#e6eff1" stroke="#245d6d" stroke-width="1.5"/><text x="61" y="40" text-anchor="middle" font-size="8.6" font-weight="800" fill="#1c2128">Scheduler</text>
+              <line x1="106" y1="36" x2="210" y2="36" stroke="#245d6d" stroke-width="1.8"/>
+              <rect x="210" y="18" width="94" height="36" rx="7" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="257" y="34" text-anchor="middle" font-size="8.2" font-weight="800" fill="#1c2128">JVM process</text><text x="257" y="46" text-anchor="middle" font-size="7.2" fill="#2b6848">Check local only!</text>
+            </svg>
+            <p>Fail <strong>only</strong> if the JVM itself is wedged — never on a temporary DB blip!</p>
+          </div>
+          <div class="cmp-card"><h3><code>/health/ready</code> (send traffic?)</h3>
+            <svg viewBox="0 0 320 74" aria-label="Readiness probe">
+              <rect x="12" y="18" width="84" height="36" rx="7" fill="#e6eff1" stroke="#245d6d" stroke-width="1.5"/><text x="54" y="40" text-anchor="middle" font-size="8.6" font-weight="800" fill="#1c2128">Load Bal.</text>
+              <line x1="96" y1="36" x2="132" y2="36" stroke="#a87122" stroke-width="1.8"/>
+              <rect x="132" y="18" width="76" height="36" rx="7" fill="#f7eedc" stroke="#a87122" stroke-width="1.5"/><text x="170" y="40" text-anchor="middle" font-size="8.4" font-weight="800" fill="#1c2128">Java App</text>
+              <line x1="208" y1="36" x2="244" y2="36" stroke="#a87122" stroke-width="1.8" stroke-dasharray="3 2"/>
+              <rect x="244" y="18" width="64" height="36" rx="7" fill="#fff" stroke="#6e2f2f" stroke-width="1.5"/><text x="276" y="40" text-anchor="middle" font-size="8.4" font-weight="800" fill="#1c2128">DB</text>
+            </svg>
+            <p>Checks DB/pool readiness. Returning <code>503</code> pauses new traffic cleanly — zero restarts!</p>
+          </div>
+        </div>
+        <h3 style="font-size:0.94rem;font-weight:800;margin:0.95rem 0 0.3rem;color:var(--text);">What happens on the very first deploy</h3>
+        <p>When a fresh Java container starts, the JVM takes a few seconds to warm caches and open its database connection pool. Keeping <code>/health/ready</code> returning <code>503</code> until the pool connects guarantees the load balancer never sends real users to a half-started app!</p>
+        <div id="healthPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">4</span>Failure lab: 3 observability traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · RESTART STORM</span><h4>20-second DB failover causes 5-minute full outage!</h4></div>
+            <p><code>/health/live</code> pinged PostgreSQL — so Kubernetes killed every healthy Java pod together, slamming the recovering DB on startup!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Keep <code>/health/live</code> strictly local! Put DB checks on <code>/health/ready</code> so traffic pauses cleanly without killing warm pods.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · "FASTER" DURING AN OUTAGE</span><h4>Average latency drops 180 ms → 12 ms while support tickets explode!</h4></div>
+            <p>Server started returning instant 2 ms <code>500</code> errors without even querying the DB — dragging the global average <em>down</em>!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always split latency metrics by HTTP status class (<code>2xx</code> vs. <code>5xx</code>) and alert on error rate too!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · LOGGING SECRETS / PII</span><h4>JWT tokens and passwords leaked into log aggregator!</h4></div>
+            <p>Logging raw request headers dumped <code>Authorization: Bearer ...</code> into shared logs readable by 30 engineers.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Never log passwords, tokens, API keys, card numbers, or raw auth headers — scrub/allowlist logged fields!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">5</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Separate <code>/health/live</code> (local JVM check) from <code>/health/ready</code> (can serve traffic?).</li>
+            <li>Write structured JSON logs with <code>ts</code>, <code>level</code>, <code>trace_id</code>, <code>route</code>, <code>status</code>, and <code>ms</code>.</li>
+            <li>Track RED metrics splitting <strong>successes vs. failures</strong> separately!</li>
+            <li>Configure automated log rotation so disk never hits 100%.</li>
+            <li>Watch <code>p95</code>/<code>p99</code> latency percentiles alongside error rates.</li>
+            <li>Allowlist safe fields before logging request/response metadata.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't log passwords, JWTs, API keys, or credit-card numbers!</li>
+            <li>Don't check external databases inside <code>/health/live</code> (triggers restart storms!).</li>
+            <li>Don't trust global average latency without separating <code>5xx</code> errors!</li>
+            <li>Don't rely on messy <code>System.out.println("here 2")</code> debugging in production.</li>
+            <li>Don't let unrotated debug logs fill disk to 100%!</li>
+            <li>Don't alert on every noisy warning (alert fatigue makes teams ignore real pages!).</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">6</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">7</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>Structured JSON logs</strong> make filtering by <code>trace_id</code>, <code>status</code>, and <code>ms</code> instant.</li>
+          <li><strong>RED metrics</strong> track Rate, Errors, and Duration — split separately for <code>2xx</code> vs. <code>5xx</code>!</li>
+          <li><strong>Liveness</strong> restarts a wedged process; <strong>Readiness</strong> pauses traffic safely without restarting.</li>
+          <li>Never log secrets/tokens, and always rotate log files so disk never fills!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Right after a deploy, average API latency drops from <code>180 ms → 12 ms</code> while users scream the checkout is broken! Explain why — and name 2 metrics/alerts that catch it instantly.</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>The app is returning instant 2 ms <strong><code>500</code> / <code>401</code></strong> errors without running normal DB work! Alert on (1) <strong>5xx error rate spike</strong> and (2) <strong>latency split by status class</strong> (tracking <code>2xx</code> duration separately from <code>5xx</code>!).</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://sre.google/sre-book/monitoring-distributed-systems/" target="_blank" rel="noopener noreferrer"><strong>Google SRE — Monitoring</strong><span>The Four Golden Signals (latency, traffic, errors, saturation).</span></a>
+          <a class="ref-card" href="https://opentelemetry.io/docs/concepts/observability-primer/" target="_blank" rel="noopener noreferrer"><strong>OpenTelemetry Primer</strong><span>Connecting logs, metrics &amp; traces together.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="1-6-vertical-scaling.html">← 1.6 Vertical scaling</a><a class="btn-solid" href="1-mp-expense-tracker.html">Mini Project: Expense Tracker →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createSeqPlayer('healthPlayer', {
+        lanes: [
+          { icon: '⚖', name: 'Load Balancer', sub: 'Health probes' },
+          { icon: '☕', name: 'Java Pod', sub: '/live & /ready' },
+          { icon: '🐘', name: 'PostgreSQL', sub: 'Brief 20s blip' },
+        ],
+        chapters: [
+          { label: 'Good (/ready fails, /live OK)', steps: [
+            { from: 0, to: 1, pill: 'GET /health/ready', states: [['Probing', 'info'], ['Checking DB', 'info'], ['Restarting 20s', 'bad']], title: 'DB blips for 20 seconds', body: 'Readiness returns `503` — while `/health/live` stays `200 OK`!', why: 'Restarting a healthy Java pod won\'t fix the database!', wireTitle: 'Probe replies', wire: 'GET /health/live  -> 200 OK (keep running!)\nGET /health/ready -> 503    (pause traffic)' },
+            { from: 1, to: 0, pill: '503 → Pause (no kill!)', dashed: true, tone: 'ok', states: [['Paused safely ✓', 'ok'], ['Alive & warm ✓', 'ok'], ['Back up! ✓', 'ok']], title: 'Zero restart storm — instant recovery!', body: 'Once Postgres returns, readiness flips back to `200 OK` immediately!', why: 'Clean distinction avoids thundering restarts.', wireTitle: 'Recovery', wire: 't=20s: DB ping OK -> /health/ready = 200 OK ✓' },
+          ]},
+          { label: 'Bad (/live checks DB!)', steps: [
+            { from: 0, to: 1, pill: 'GET /health/live', tone: 'bad', states: [['Probing', 'warn'], ['FAILING 500!', 'bad'], ['Restarting 20s', 'bad']], title: 'Liveness mistakenly checks DB!', body: 'Scheduler kills every healthy Java pod at once — turning a 20s blip into a 5-min outage!', why: 'Never tie liveness directly to external dependencies!', wireTitle: 'Crash loop!', wire: 'GET /health/live -> 500 (DB down)\nKilling pod-1, pod-2, pod-3... RESTART STORM!' },
+          ]},
+        ]
+      });
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why must you measure successful and failed request latencies separately?', o: ['Browsers hide failed latencies', 'Fast 2 ms `500` errors make average latency look artificially FAST during a full outage!', 'Monitoring forbids mixing numbers', 'TCP drops failed timers'], a: 1, ok: 'Exact! A sudden drop in latency often means instant crashes!', no: 'Split latency by status class (`2xx` vs `5xx`).' },
+        { q: 'What is the exact difference between `/health/live` and `/health/ready`?', o: ['Identical aliases', 'Liveness asks "is the process wedged (restart it)?"; Readiness asks "can it serve traffic safely right now?"', 'Readiness deletes logs', 'Liveness runs only on weekends'], a: 1, ok: 'Spot on! Failing readiness pauses traffic cleanly without restart storms.', no: 'Never tie liveness directly to external DB blips!' },
+        { q: 'Why are structured JSON logs better than plain `System.out.println` text?', o: ['JSON uses zero disk space', 'Tools query exact fields (`trace_id`, `status`, `ms`) reliably without fragile regex!', 'Plain text lacks timestamps', 'JSON encrypts passwords'], a: 1, ok: 'Yes! Structured fields turn 2 AM debugging into fast exact queries.', no: 'JSON logs power fast searching, alerting, and correlation.' },
+        { q: 'Which field should NEVER be written directly into application logs?', o: ['`trace_id`', '`Authorization: Bearer <token>` or raw passwords!', '`status`', '`duration_ms`'], a: 1, ok: 'Exact! Scrub secrets & PII before logging!', no: 'Never dump tokens, passwords, or card numbers into logs!' },
+        { q: 'What happens during a fresh Java container startup when `/health/ready` waits for DB pool warm-up?', o: ['LB kills the container', 'LB holds back real user traffic until the app is 100% ready to serve cleanly!', 'Requests route to port 5432', 'DNS resets'], a: 1, ok: 'Spot on! Eliminates startup `500` spikes during deploys!', no: 'Readiness shields users from half-started pods.' },
+        { q: 'What do the letters in "RED" metrics stand for?', o: ['RAM, Ethernet, Disk', 'Rate, Errors, Duration!', 'Retries, Exceptions, Deployments', 'Reads, Edits, Deletes'], a: 1, ok: 'Yes! Simple, universal health dashboard for every API!', no: 'RED = Rate (traffic), Errors (failure %), Duration (latency).' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

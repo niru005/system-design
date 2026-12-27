@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 2.1: LLD vs. HLD (and Why Clean Code Matters) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="21">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>2.1 LLD vs. HLD</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 2: LLD (Java)</a><span>/</span><span>Lesson 2.1</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 2.1 · Phase 2 LLD Foundations (Java)</div>
+          <h1>LLD vs. HLD (and why clean code matters)</h1>
+          <p class="hero-lead">You already learned how computers talk (Phase 0) and how one server runs well (Phase 1). Before we connect dozens of servers across the cloud, we zoom <strong>inside one Java service</strong> to design classes, interfaces, and methods that stay calm and safe to change as features pile up.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 22 minutes</span>
+            <span class="meta-pill">Builds on Phase 1</span>
+            <span class="meta-pill">Java 21 · HLD ↔ LLD bridge</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Tell <strong>High-Level Design (HLD)</strong> apart from <strong>Low-Level Design (LLD)</strong> using the city-vs-house analogy.</li>
+            <li>Explain why a brilliant cloud diagram still fails if one service is a tangled 4,000-line class.</li>
+            <li>Split a Java backend cleanly into <strong>Controller → Service → Repository</strong> layers.</li>
+            <li>Diagnose real-world design smells and decide whether a fix belongs in HLD or LLD.</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="why">
+        <h2 class="sec-h" data-toc="Why LLD matters"><span class="sec-num">1</span>Why clean internal design matters</h2>
+        <p>Imagine <strong>Priya</strong> launches a food-delivery app. Her cloud setup is solid: Nginx in front, Java Spring Boot running in Docker, PostgreSQL with tested daily backups. Yet by Month 9, her team spends <em>four days</em> adding a tiny "Free Delivery Above ₹500" promo — and shipping it accidentally breaks coupon refunds!</p>
+        <p>Why? Because her <strong>architecture across servers (HLD)</strong> was healthy, while her <strong>code inside the Java service (LLD)</strong> had collapsed into one giant <code>OrderManager.java</code> mixing HTTP parsing, tax math, Stripe SDK calls, and raw SQL queries. Use the sliders below to see how code-change friction grows as a codebase ages without clean boundaries:</p>
+        <div class="calc-card" aria-label="LLD change cost simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="lcLoc">Lines inside one mixed class</label><span id="vLoc">2,000 lines</span></div>
+              <input type="range" id="lcLoc" min="200" max="5000" step="200" value="2000">
+            </div>
+            <div><div class="calc-row-top"><label for="lcFeat">New features shipped / month</label><span id="vFeat">10 features</span></div>
+              <input type="range" id="lcFeat" min="2" max="30" step="2" value="10">
+            </div>
+            <div><div class="calc-row-top"><label for="lcDevs">Engineers touching the repo</label><span id="vDevs">6 devs</span></div>
+              <input type="range" id="lcDevs" min="1" max="20" step="1" value="6">
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="cExtra">~38 hrs</div><div class="calc-big-lbl">extra debugging &amp; review drag / month</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="cRisk">High</strong><span>regression risk per release</span></div>
+              <div class="calc-sub"><strong id="cTest">Slow (DB!)</strong><span>unit-test feedback loop</span></div>
+            </div>
+            <div class="calc-note" id="cNote">When one 2,000-line file mixes web, domain, and SQL code, every feature takes longer to read and verify safely.</div>
+            <p class="calc-disclaimer">Illustrative simulation showing how tangled boundaries compound over time — not industry benchmark data.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>High-Level Design (HLD)</strong><p>The big-picture system map across machines: load balancers, services, databases, caches, and queues.</p><div class="v-ex">Question: "How do we handle 50,000 checkouts/min without losing orders?"</div></div>
+          <div class="vocab-card"><strong>Low-Level Design (LLD)</strong><p>The internal blueprint of <em>one</em> service: classes, interfaces, data structures, threads, and methods.</p><div class="v-ex">Question: "How should <code>ParkingSpot</code>, <code>Ticket</code>, and <code>PricingStrategy</code> interact?"</div></div>
+          <div class="vocab-card"><strong>Controller layer</strong><p>The thin HTTP front door that reads JSON, validates input format, and returns status codes (<code>200</code>, <code>400</code>, <code>404</code>).</p><div class="v-ex">Knows HTTP; does <em>not</em> write SQL or compute tax!</div></div>
+          <div class="vocab-card"><strong>Service / Domain layer</strong><p>Where real business rules live (coupons, totals, seat locking, legal order transitions).</p><div class="v-ex">Plain Java objects — testable in milliseconds with zero server running!</div></div>
+          <div class="vocab-card"><strong>Repository layer</strong><p>Hides how data is saved and queried (PostgreSQL, JDBC, JPA, or in-memory test map).</p><div class="v-ex"><code>OrderRepository.save(order)</code> keeps SQL out of business logic.</div></div>
+          <div class="vocab-card"><strong>Separation of concerns</strong><p>Giving each distinct job its own clear home so changing one rarely breaks the others.</p><div class="v-ex">Changing JSON field names shouldn't force touching discount math.</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="LLD is not HLD"><span class="sec-num">3</span>LLD is not HLD</h2>
+        <p>Think of building a new neighborhood. A <strong>city planner (HLD)</strong> decides where highways, power plants, water towers, and fire stations go so the city keeps running during rush hour. A <strong>house architect (LLD)</strong> zooms inside one building to lay out bedrooms, wiring, and plumbing so living inside is safe and easy to renovate.</p>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>High-Level Design (HLD — City Map)</h3>
+            <svg viewBox="0 0 320 96" aria-label="High level design boxes">
+              <rect x="10" y="30" width="58" height="36" rx="7" fill="#e6eff1" stroke="#245d6d" stroke-width="1.5"/><text x="39" y="51" text-anchor="middle" font-size="8.4" font-weight="800" fill="#1c2128">LB</text>
+              <line x1="68" y1="48" x2="104" y2="48" stroke="#245d6d" stroke-width="1.8"/>
+              <rect x="104" y="22" width="84" height="52" rx="7" fill="#f7eedc" stroke="#a87122" stroke-width="1.6"/><text x="146" y="45" text-anchor="middle" font-size="8.6" font-weight="800" fill="#1c2128">Order Svc</text><text x="146" y="58" text-anchor="middle" font-size="7" fill="#7a4f12">Scale ×4 pods</text>
+              <line x1="188" y1="38" x2="228" y2="28" stroke="#2b6848" stroke-width="1.6"/>
+              <line x1="188" y1="58" x2="228" y2="68" stroke="#464878" stroke-width="1.6" stroke-dasharray="3 2"/>
+              <rect x="228" y="12" width="80" height="28" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.4"/><text x="268" y="29" text-anchor="middle" font-size="7.8" font-weight="800" fill="#1c2128">Postgres</text>
+              <rect x="228" y="52" width="80" height="28" rx="6" fill="#eaebf3" stroke="#464878" stroke-width="1.4"/><text x="268" y="69" text-anchor="middle" font-size="7.8" font-weight="800" fill="#1c2128">Kafka</text>
+            </svg>
+            <p>Connects <strong>machines, databases, caches &amp; queues</strong>. Answers traffic, latency, durability, and scaling questions.</p>
+          </div>
+          <div class="cmp-card"><h3>Low-Level Design (LLD — Room Blueprint)</h3>
+            <svg viewBox="0 0 320 96" aria-label="Low level design classes inside Order Svc">
+              <rect x="8" y="10" width="304" height="76" rx="9" fill="#faf9f5" stroke="#a87122" stroke-width="1.5" stroke-dasharray="5 3"/>
+              <text x="160" y="26" text-anchor="middle" font-size="7.6" font-weight="800" fill="#7a4f12">Inside Order Service (one Java codebase)</text>
+              <rect x="18" y="36" width="82" height="36" rx="6" fill="#e6eff1" stroke="#245d6d" stroke-width="1.4"/><text x="59" y="57" text-anchor="middle" font-size="7.6" font-weight="800" fill="#1c2128">Controller</text>
+              <line x1="100" y1="54" x2="119" y2="54" stroke="#245d6d" stroke-width="1.6"/>
+              <rect x="119" y="36" width="82" height="36" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.4"/><text x="160" y="57" text-anchor="middle" font-size="7.6" font-weight="800" fill="#1c2128">OrderService</text>
+              <line x1="201" y1="54" x2="220" y2="54" stroke="#2b6848" stroke-width="1.6"/>
+              <rect x="220" y="36" width="82" height="36" rx="6" fill="#eaebf3" stroke="#464878" stroke-width="1.4"/><text x="261" y="57" text-anchor="middle" font-size="7.6" font-weight="800" fill="#1c2128">Repository</text>
+            </svg>
+            <p>Designs <strong>classes, interfaces, data structures &amp; methods</strong> inside one box. Answers clarity, testability, and change-safety questions.</p>
+          </div>
+        </div>
+        <p><strong>They fail in completely different ways:</strong> Weak HLD crashes under <strong>user traffic</strong> (single DB hits 100% CPU, retries cascade, timeouts spread). Weak LLD crashes under <strong>developer traffic</strong> (every tiny feature takes 5× longer, tests require booting PostgreSQL, and senior devs are terrified to refactor core files).</p>
+        <div class="tbl-wrap"><table class="ed-tbl">
+          <thead><tr><th>Dimension</th><th>High-Level Design (HLD)</th><th>Low-Level Design (LLD)</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Scope</strong></td><td>Whole platform across servers &amp; regions</td><td>Inside one service or core library</td></tr>
+            <tr><td><strong>Main building blocks</strong></td><td>Load balancers, DBs, Redis, Kafka, CDNs</td><td>Classes, interfaces, enums, records, locks</td></tr>
+            <tr><td><strong>Key metrics</strong></td><td>p99 latency, throughput, availability, cost</td><td>Readability, cohesion, coupling, test speed</td></tr>
+            <tr><td><strong>Typical diagram</strong></td><td>Architecture / C4 Container diagram</td><td>UML Class, Sequence &amp; State diagrams</td></tr>
+            <tr><td><strong>In interviews</strong></td><td>"Design Uber / YouTube / WhatsApp"</td><td>"Design Parking Lot / LRU Cache / Splitwise"</td></tr>
+          </tbody>
+        </table></div>
+        <div class="callout"><strong class="cl">Golden rule · Zoom in the right order</strong>In real design docs, settle <strong>HLD first</strong> (who owns which data, rough traffic, failure boundaries), and then zoom into <strong>LLD only for the tricky modules</strong> (like seat locking, surge pricing, or rate limiters). Never design 12 patterns before knowing what problem hurts!</div>
+      </section>
+
+      <section class="sec" id="code-cmp">
+        <h2 class="sec-h" data-toc="Before vs. After Java"><span class="sec-num">4</span>Tangled controller vs. layered Java</h2>
+        <p>Here is the exact same <code>POST /orders</code> endpoint written two ways. Notice how the right-hand version lets you test discount math and payment errors in 3 milliseconds without starting Spring or PostgreSQL.</p>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Before — Everything in 1 method</span><span>OrderController.java</span></div>
+            <pre>@PostMapping("/orders")
+public Map&lt;String, Object&gt; create(@RequestBody Map&lt;String, Object&gt; b) {
+  long amt = ((Number) b.get("amount")).longValue();
+  if ("FEST10".equals(b.get("coupon"))) amt -= amt / 10;
+  // Raw vendor call right inside web controller!
+  stripe.charge(b.get("card").toString(), amt);
+  // Raw SQL right next to HTTP parsing!
+  jdbc.update("INSERT INTO orders(amount) VALUES(?)", amt);
+  return Map.of("status", "ok", "charged", amt);
+}</pre>
+            <div class="code-box-note">Untestable without real HTTP + Stripe + SQL. Changing JSON keys or coupon rules edits the same risky function!</div>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ After — 3 clean focused layers</span><span>Controller + Service</span></div>
+            <pre>@PostMapping("/orders")
+public OrderDto create(@Valid @RequestBody CreateOrderReq r) {
+  return orderService.placeOrder(r);   // thin HTTP door!
+}
+
+public final class OrderService {
+  private final DiscountPolicy discount;
+  private final PaymentGateway payments;
+  private final OrderRepository repo;
+  public OrderDto placeOrder(CreateOrderReq r) {
+    long total = discount.apply(r.amountPaise(), r.coupon());
+    payments.charge(r.cardToken(), total);
+    return OrderDto.from(repo.save(new Order(total)));
+  }
+}</pre>
+            <div class="code-box-note">Each layer has one job. Swap Stripe or test <code>FEST10</code> offline in 2 ms!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch one order flow"><span class="sec-num">5</span>Watch one order inside Java: clean layers vs. god-class</h2>
+        <div id="lldPlayer"></div>
+      </section>
+
+      <section class="sec" id="classify">
+        <h2 class="sec-h" data-toc="HLD or LLD?"><span class="sec-num">6</span>Where does it belong? HLD vs. LLD</h2>
+        <p>Practice zooming cleanly: decide whether each real engineering decision is primarily an HLD choice or an LLD choice.</p>
+        <div id="lldClassifier"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">7</span>Failure lab: 3 common LLD / HLD mix-ups</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · DISTRIBUTED MUD</span><h4>Splitting a messy monolith into 8 microservices</h4></div>
+            <p>A team hates their tangled <code>OrderManager.java</code>, so they split it into 8 services connected by REST calls — yet every feature still requires editing 5 repos together.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p><strong>Microservices are an HLD tool, not a cure for messy LLD!</strong> Bad boundaries inside one codebase become 10× worse over a flaky network. Clean up class/module boundaries inside one modular monolith first (Phase 5 expands when to split!).</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · OVER-ABSTRACTION</span><h4>9 layers for a 3-line CRUD endpoint</h4></div>
+            <p>To read a country list from a tiny table, a service routes through <code>CountryFacade → CountryUseCase → CountryServiceImpl → CountryAdapter → CountryMapper → CountryRepoImpl</code>.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p><strong>Ceremony without payoff slows readers down!</strong> Reserve extra layers for complex rules, external vendors, or real test seams. Simple read-only endpoints can stay delightfully direct.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · LEAKING HTTP / DB UPWARD</span><h4>Passing <code>HttpServletRequest</code> into domain classes</h4></div>
+            <p>A background cron job tries to reuse <code>OrderService.cancelOrder()</code>, yet it refuses to compile without a fake web request object.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p><strong>Domain code should speak domain language</strong> (<code>OrderId</code>, <code>UserId</code>, <code>Money</code>), never web or SQL types! Let Controllers convert HTTP → Java records before calling Services.</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">8</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Separate <strong>HTTP parsing</strong> (Controller), <strong>business rules</strong> (Service), and <strong>SQL</strong> (Repository).</li>
+            <li>Name classes after clear domain nouns (<code>Ticket</code>, <code>ParkingSpot</code>, <code>FeePolicy</code>), not vague <code>Helper</code> or <code>Manager</code> buckets.</li>
+            <li>Keep business logic in plain Java so unit tests run in milliseconds with zero Docker/DB boot.</li>
+            <li>Start with HLD boundaries first, then zoom into LLD on the trickiest core module.</li>
+            <li>Use Java <code>record</code>s / typed DTOs between layers instead of raw <code>Map&lt;String, Object&gt;</code>.</li>
+            <li>Keep a modular monolith clean before ever considering splitting into microservices.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't write SQL strings or raw vendor HTTP calls straight inside REST Controllers.</li>
+            <li>Don't pass <code>HttpServletRequest</code> or JDBC <code>ResultSet</code> into domain service methods.</li>
+            <li>Don't invent 9 abstraction layers for a tiny 40-line script or static lookup table.</li>
+            <li>Don't assume splitting a tangled class into microservices magically makes code clean.</li>
+            <li>Don't skip writing even 1–2 unit tests around your core money/pricing rules.</li>
+            <li>Don't forget that clean LLD does <em>not</em> replace scaling infrastructure (you still need Phase 3!).</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">9</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">10</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>HLD</strong> draws the city (services, DBs, caches, queues); <strong>LLD</strong> draws the room (classes, interfaces, methods).</li>
+          <li>Bad HLD breaks under <strong>traffic spikes</strong>; bad LLD breaks under <strong>code changes</strong>!</li>
+          <li>Thin <strong>Controller → Service → Repository</strong> layering keeps business rules fast to test and safe to reuse from cron jobs or queues.</li>
+          <li>Fix messy LLD inside your modular monolith <em>before</em> ever reaching for microservices.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A food-delivery startup says: "Our <code>CheckoutController.java</code> is 1,800 lines long and adding a new coupon broke payments twice." Answer two things: (1) Is this an HLD or LLD problem? (2) Name 4 focused Java classes/interfaces you would extract — and note which one unit tests run against first!</div>
+        <details class="hint-box"><summary>Hint (open after trying)</summary><p>Look at how many unrelated jobs live inside that one file (HTTP, coupons, vendor payments, persistence).</p></details>
+        <details class="hint-box"><summary>Sample answer</summary><p>It is an <strong>LLD problem</strong>. Split inside the exact same service: (1) <code>CheckoutController</code> (HTTP validation/DTO only), (2) <code>DiscountPolicy</code> (coupon math — unit test this <em>first</em> in milliseconds with zero mocks!), (3) <code>PaymentGateway</code> interface (isolates Stripe/Razorpay calls), and (4) <code>OrderRepository</code> (SQL only), wired together by a small <code>CheckoutService</code>.</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://www.oreilly.com/library/view/effective-java-3rd/9780134686097/" target="_blank" rel="noopener noreferrer"><strong>Effective Java (3rd ed.)</strong><span>Joshua Bloch's gold-standard guide to clean Java API &amp; class design.</span></a>
+          <a class="ref-card" href="https://refactoring.guru/design-patterns" target="_blank" rel="noopener noreferrer"><strong>Refactoring.Guru — Patterns</strong><span>Visual catalog bridging everyday clean code to classic patterns.</span></a>
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Record.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 — Record</strong><span>Clean typed DTOs replacing raw <code>Map&lt;String, Object&gt;</code>.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="1-mp-expense-tracker.html">← Phase 1: Expense Tracker</a><a class="btn-solid" href="2-2-oop-for-system-design.html">2.2 OOP for System Design →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const locEl = document.getElementById('lcLoc'), fEl = document.getElementById('lcFeat'), dEl = document.getElementById('lcDevs');
+      function updLc() {
+        const loc = +locEl.value, feat = +fEl.value, devs = +dEl.value;
+        const hrs = Math.round((loc / 500) * feat * 0.45 * Math.sqrt(devs));
+        document.getElementById('vLoc').textContent = `${loc.toLocaleString()} lines`;
+        document.getElementById('vFeat').textContent = `${feat} features`;
+        document.getElementById('vDevs').textContent = `${devs} dev${devs > 1 ? 's' : ''}`;
+        document.getElementById('cExtra').textContent = `~${hrs} hrs`;
+        document.getElementById('cRisk').textContent = loc >= 2400 ? 'Very High' : (loc >= 1200 ? 'High' : 'Low');
+        document.getElementById('cTest').textContent = loc >= 1200 ? 'Slow (DB!)' : 'Fast (ms)';
+        document.getElementById('cNote').textContent = loc <= 600
+          ? 'Small, cohesive class! Easy to read in 2 minutes, tiny merge risk, and straightforward unit tests.'
+          : `At ${loc.toLocaleString()} lines across ${devs} devs, reviewers spend extra hours checking unrelated code on every PR.`;
+      }
+      [locEl, fEl, dEl].forEach(el => el.addEventListener('input', updLc)); updLc();
+
+      SDEngine.createSeqPlayer('lldPlayer', {
+        lanes: [
+          { icon: '🌐', name: 'Controller', sub: 'HTTP / JSON' },
+          { icon: '🧠', name: 'OrderService', sub: 'Domain rules' },
+          { icon: '💳', name: 'PaymentGW', sub: 'Interface' },
+          { icon: '🗄', name: 'OrderRepo', sub: 'SQL layer' },
+        ],
+        chapters: [
+          { label: 'Clean LLD (layered & testable)', steps: [
+            { from: 0, to: 1, pill: 'placeOrder(req)', states: [['Parsed JSON', 'ok'], ['Running rules', 'info'], ['Idle', 'neutral'], ['Idle', 'neutral']], title: 'Controller delegates immediately', body: 'Validates HTTP shape and passes a typed Java `record` straight to `OrderService`.', why: 'No SQL or discount math leaks into web routing!', wireTitle: 'Controller.java', wire: '@PostMapping("/orders")\npublic OrderDto create(@Valid @RequestBody CreateOrderReq r) {\n  return orderService.placeOrder(r);\n}' },
+            { from: 1, to: 2, pill: 'charge(totalPaise)', tone: 'ok', states: [['Waiting', 'neutral'], ['Applying coupon', 'ok'], ['Charging card', 'info'], ['Idle', 'neutral']], title: 'Service calls PaymentGateway interface', body: 'In production this runs Stripe; in unit tests you pass a 1-line lambda fake!', why: 'Unit test finishes in **4 ms** with zero internet calls!', wireTitle: 'Unit Test', wire: 'var svc = new OrderService(fest10, fakePay, fakeRepo);\nassertEquals(9000, svc.placeOrder(req).totalPaise());' },
+            { from: 1, to: 3, pill: 'save(order)', tone: 'ok', states: [['Waiting', 'neutral'], ['Saving row', 'info'], ['Charged ✓', 'ok'], ['INSERT OK ✓', 'ok']], title: 'Repository isolates SQL cleanly', body: 'Swapping raw JDBC for Spring Data JPA touches only `OrderRepository`.', why: 'Domain logic never imports `java.sql.*`!', wireTitle: 'Boundary', wire: 'public interface OrderRepository {\n  Order save(Order order);\n  Optional<Order> findById(OrderId id);\n}' },
+            { from: 3, to: 0, pill: 'OrderDto (201 ✓)', dashed: true, tone: 'ok', states: [['201 Created ✓', 'ok'], ['Done ✓', 'ok'], ['Done ✓', 'ok'], ['Idle', 'neutral']], title: 'Clean response with zero coupling', body: 'Every layer did one focused job — easy to debug and reuse from a cron job!', why: 'Easy for a brand-new engineer to understand on Day 1.', wireTitle: 'Result', wire: 'HTTP/2 201 Created\n{"orderId":"ord_42","totalPaise":9000}' },
+          ]},
+          { label: 'Tangled god-class (painful!)', steps: [
+            { from: 0, to: 0, pill: '1,800-line method!', tone: 'bad', states: [['HTTP+SQL+Coupon ✕', 'bad'], ['Bypassed', 'neutral'], ['Hardcoded Stripe ✕', 'bad'], ['Raw SQL inline ✕', 'bad']], title: 'Everything crammed into Controller', body: 'Controller parses raw maps, computes taxes, calls `new StripeClient()`, and executes SQL strings in one giant function.', why: 'Adding one coupon forces editing payment and SQL code in the same method!', wireTitle: 'God-class smell', wire: 'if ("FEST10".equals(b.get("coupon"))) {\n  // ...400 lines later...\n  stripe.charge(amt);\n  stmt.execute("INSERT..."); // untestable!\n}' },
+          ]},
+        ]
+      });
+
+      SDEngine.createClassifier('lldClassifier', 'Is this HLD or LLD?', ['HLD', 'LLD'], [
+        { title: 'Adding a Redis cache cluster in front of PostgreSQL', desc: 'Cuts read latency from 45 ms to 2 ms across 10 servers.', ans: 'HLD', why: 'Chooses infrastructure components and traffic flow across machines.' },
+        { title: 'Defining a `PricingStrategy` interface with `NormalPricing` & `PeakPricing`', desc: 'Adds surge pricing cleanly without editing checkout.', ans: 'LLD', why: 'Class & interface design inside one service.' },
+        { title: 'Choosing Kafka instead of synchronous HTTP between Orders and Email', desc: 'Prevents email outages from stalling checkout.', ans: 'HLD', why: 'Service-to-service communication & fault isolation.' },
+        { title: 'Making `Money` an immutable Java `record` storing integer paise', desc: 'Prevents float rounding bugs and thread races.', ans: 'LLD', why: 'Data modeling & invariants inside Java.' },
+        { title: 'Splitting a single database into 4 shards by `user_id`', desc: 'Handles 100k writes/sec beyond one machine.', ans: 'HLD', why: 'Distributed storage topology across multiple DB nodes.' },
+        { title: 'Using `AtomicBoolean.compareAndSet` to stop two entry gates claiming spot A-1', desc: 'Prevents double-booking inside one JVM.', ans: 'LLD', why: 'Concurrency & class-level safety inside one service.' },
+      ]);
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Which question is primarily a Low-Level Design (LLD) question?', o: ['How should we shard PostgreSQL across 8 regions?', 'Which Java classes, interfaces, and methods model ParkingSpot allocation and pricing cleanly?', 'Should we place a CDN in front of images?', 'How many Kafka partitions do we need?'], a: 1, ok: 'Exact! LLD zooms inside a service to model classes, interfaces, and behaviors.', no: 'Sharding, CDNs, and Kafka partitions are HLD (system-level) decisions.' },
+        { q: 'A team has a great cloud architecture diagram, yet every tiny feature edit breaks unrelated code inside one 4,000-line service file. What is missing?', o: ['A second load balancer', 'Solid LLD — clear class boundaries, interfaces, and separation of concerns', 'DNSSEC', 'A bigger EC2 instance'], a: 1, ok: 'Spot on! Scaling servers never fixes tangled internal code.', no: 'Clean LLD keeps internal modules small, testable, and safe to change.' },
+        { q: 'Why should `OrderService` stay free of `HttpServletRequest` and `ResultSet` imports?', o: ['Java forbids web imports in services', 'So business rules can be unit-tested cleanly and reused by cron jobs or Kafka consumers without a web server!', 'It cuts RAM usage by 90%', 'It eliminates SQL injection automatically'], a: 1, ok: 'Yes! Domain-typed inputs make services portable and fast to test.', no: 'Keep web/SQL plumbing at the edges (Controller & Repository).' },
+        { q: 'Why is splitting a tangled monolith directly into 8 microservices usually a mistake?', o: ['REST cannot send JSON between services', 'Messy boundaries turn into a distributed ball of mud with network latency and partial failures added on top!', 'Java only runs 1 microservice per host', 'Databases forbid multiple clients'], a: 1, ok: 'Spot on! Clean up module boundaries inside a modular monolith first.', no: 'HLD splitting never repairs tangled internal LLD!' },
+        { q: 'Which layer is responsible for parsing JSON, checking HTTP shape, and returning `400 Bad Request`?', o: ['Repository', 'Controller', 'Database trigger', 'Domain entity'], a: 1, ok: 'Exact! Controllers act as the thin HTTP adapter at the edge.', no: 'Controllers translate HTTP ↔ typed Java DTOs.' },
+        { q: 'In real engineering docs, what is the smartest order to design a complex feature?', o: ['Pick 10 design patterns first, then ask what traffic looks like', 'Settle HLD boundaries & traffic first, then zoom into LLD for the trickiest module!', 'Skip both and code inside one file', 'Write Kubernetes YAML before naming domain classes'], a: 1, ok: 'Yes! City map first, then detailed room blueprint where complexity lives.', no: 'Always zoom from HLD (system) down to LLD (module) cleanly.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

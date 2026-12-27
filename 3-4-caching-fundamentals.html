@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 3.4: Caching Fundamentals (Reads &amp; Writes) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="34">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>3.4 Caching fundamentals</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 3: Horizontal Scaling</a><span>/</span><span>Lesson 3.4</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 3.4 · Phase 3 Horizontal Scaling &amp; Cache</div>
+          <h1>Caching fundamentals (reads &amp; writes)</h1>
+          <p class="hero-lead">Remember Phase 1.1: RAM is <strong>~500–1,000× faster</strong> than NVMe SSD! Placing a shared RAM cache like <strong>Redis</strong> in front of PostgreSQL turns 40 ms database queries into <strong>0.5 ms</strong> replies — once you choose the right read &amp; write strategy and handle stale data cleanly.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 26 minutes</span>
+            <span class="meta-pill">Builds on 1.1 &amp; 3.3</span>
+            <span class="meta-pill">Redis Docs &amp; RFC 9111</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Compare <strong>Cache OFF</strong>, <strong>Cache-Aside</strong>, <strong>Write-Through</strong>, and <strong>Write-Back</strong> honestly on both reads and writes!</li>
+            <li>Calculate DB load saved from a hit ratio (95% hit = <strong>20× less DB traffic!</strong>).</li>
+            <li>Explain why deleting cache keys on write beats overwriting them under concurrency.</li>
+            <li>Write clean Java Cache-Aside code with TTL safety nets and safe cold-cache fallback.</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="calc">
+        <h2 class="sec-h" data-toc="Hit-ratio & latency calc"><span class="sec-num">1</span>Interactive: watch cache hit ratio crush DB load</h2>
+        <div class="calc-card" aria-label="Cache hit ratio simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="chMode">Caching strategy</label><span id="vMode">Cache-Aside</span></div>
+              <select id="chMode">
+                <option value="off">Cache OFF (every read hits DB!)</option>
+                <option value="aside" selected>Cache-Aside (lazy fill + delete on write)</option>
+                <option value="wt">Write-Through (write cache + DB sync)</option>
+                <option value="wb">Write-Back (write cache fast, flush async!)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="chHit">Cache hit ratio (reads)</label><span id="vHit">95%</span></div>
+              <input type="range" id="chHit" min="0" max="99" step="1" value="95">
+            </div>
+            <div><div class="calc-row-top"><label for="chRps">Total read traffic</label><span id="vRps">10,000 req/s</span></div>
+              <input type="range" id="chRps" min="500" max="20000" step="500" value="10000">
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="chDb">500</div><div class="calc-big-lbl">read queries/sec actually hitting PostgreSQL!</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="chLat">2.5 ms</strong><span>avg read latency (0.5 ms hit / 40 ms miss)</span></div>
+              <div class="calc-sub"><strong id="chW">Safe (TTL+DEL)</strong><span>write durability / loss risk</span></div>
+            </div>
+            <div class="calc-note" id="chNote">95% hit rate slashes PostgreSQL read load by 20× (10,000 → 500 qps)!</div>
+            <p class="calc-disclaimer">Simplified model (0.5 ms Redis hit, 40 ms DB miss). Cache OFF sends 100% of traffic straight to Postgres.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Cache Hit / Miss</strong><p><strong>Hit:</strong> found hot copy in Redis (~0.5 ms). <strong>Miss:</strong> missing → read DB (~40 ms) and fill cache!</p><div class="v-ex">Going 90% → 98% hit rate cuts DB misses by <strong>5×</strong>!</div></div>
+          <div class="vocab-card"><strong>Cache invalidation</strong><p>Removing or refreshing cached data after the real DB row changes so readers don't see stale prices.</p><div class="v-ex">Pair explicit <code>DEL</code> on write + TTL safety net!</div></div>
+          <div class="vocab-card"><strong>Stale read</strong><p>Serving an old cached value briefly (seconds) after an update happened in PostgreSQL.</p><div class="v-ex">Fine for blog bios; dangerous for bank balances!</div></div>
+          <div class="vocab-card"><strong>Write amplification</strong><p>Extra write work caused when Write-Through updates both cache and DB even for data never read again.</p><div class="v-ex">Cache-Aside avoids wasting RAM on cold writes!</div></div>
+          <div class="vocab-card"><strong>Source of truth</strong><p>The durable primary database (PostgreSQL) — never Redis cache!</p><div class="v-ex">If Redis vanishes empty, you should always be able to rebuild from Postgres.</div></div>
+          <div class="vocab-card"><strong>Read-through</strong><p>Like Cache-Aside, except the cache library/proxy itself fetches from the DB automatically on miss.</p><div class="v-ex">App code stays tiny; Redis + DB logic lives in one wrapper!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="explorer">
+        <h2 class="sec-h" data-toc="Strategies up close"><span class="sec-num">3</span>Each caching strategy up close</h2>
+        <div id="cacheExplorer"></div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Delete vs. overwrite on write"><span class="sec-num">4</span>On write: DELETE is not overwrite!</h2>
+        <p>Imagine <strong>Maya</strong> and <strong>Rohan</strong> update product #42's price at the exact same millisecond (₹100 → ₹120 and ₹100 → ₹150). Overwriting Redis directly can interleave out of order — leaving stale ₹120 stuck inside Redis even though PostgreSQL holds ₹150! Deleting the key forces the next reader to pull the exact latest row cleanly.</p>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>✕ Overwrite cache directly (stale race!)</h3>
+            <svg viewBox="0 0 320 82" aria-label="Stale cache overwrite race">
+              <rect x="8" y="14" width="136" height="24" rx="5" fill="#f7eedc" stroke="#a87122" stroke-width="1.3"/><text x="76" y="29" text-anchor="middle" font-size="7.2" font-weight="700" fill="#7a4f12">T1: DB=120 → slow → SET 120!</text>
+              <rect x="8" y="46" width="136" height="24" rx="5" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.3"/><text x="76" y="61" text-anchor="middle" font-size="7.2" font-weight="700" fill="#22593a">T2: DB=150 → SET 150 ✓</text>
+              <line x1="144" y1="26" x2="200" y2="38" stroke="#9c3838" stroke-width="1.8"/>
+              <line x1="144" y1="58" x2="200" y2="48" stroke="#2b6848" stroke-width="1.4" stroke-dasharray="3 2"/>
+              <rect x="200" y="20" width="110" height="44" rx="7" fill="#f6e7e7" stroke="#9c3838" stroke-width="1.5"/><text x="255" y="39" text-anchor="middle" font-size="7.6" font-weight="800" fill="#8f2d2d">Redis: ₹120! ✕</text><text x="255" y="53" text-anchor="middle" font-size="6.8" fill="#8f2d2d">(DB says ₹150!)</text>
+            </svg>
+            <p>Slow thread T1 lands last and silently overwrites newer ₹150 with stale ₹120!</p>
+          </div>
+          <div class="cmp-card"><h3>✓ Update DB, then DELETE key</h3>
+            <svg viewBox="0 0 320 82" aria-label="Safe delete invalidation">
+              <rect x="10" y="22" width="110" height="40" rx="7" fill="#e6eff1" stroke="#245d6d" stroke-width="1.5"/><text x="65" y="39" text-anchor="middle" font-size="7.6" font-weight="800" fill="#1c2128">1. UPDATE DB</text><text x="65" y="52" text-anchor="middle" font-size="6.8" fill="#245d6d">commits ₹150 ✓</text>
+              <line x1="120" y1="42" x2="152" y2="42" stroke="#2b6848" stroke-width="1.8"/>
+              <rect x="152" y="22" width="76" height="40" rx="7" fill="#f7eedc" stroke="#a87122" stroke-width="1.5"/><text x="190" y="39" text-anchor="middle" font-size="7.6" font-weight="800" fill="#1c2128">2. DEL key</text><text x="190" y="52" text-anchor="middle" font-size="6.6" fill="#7a4f12">+ TTL net</text>
+              <line x1="228" y1="42" x2="250" y2="42" stroke="#2b6848" stroke-width="1.8"/>
+              <rect x="250" y="22" width="62" height="40" rx="7" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="281" y="39" text-anchor="middle" font-size="7.4" font-weight="800" fill="#22593a">Next GET</text><text x="281" y="52" text-anchor="middle" font-size="6.6" fill="#22593a">₹150 ✓</text>
+            </svg>
+            <p>Next reader misses once and loads the exact committed ₹150 — plus TTL heals any missed delete!</p>
+          </div>
+        </div>
+        <div class="code-cmp">
+          <div class="code-box good" style="grid-column:1 / -1;">
+            <div class="code-box-head"><span>Java 21 — Clean Cache-Aside with jittered TTL &amp; DB source of truth</span><span>ProductService.java</span></div>
+            <pre>public Product getProduct(String id) {
+  String key = "prod:" + id;
+  var cached = redis.get(key);
+  if (cached != null) return json.decode(cached);              // ~0.5 ms HIT!
+  Product p = repo.findById(id).orElseThrow();                 // ~40 ms MISS
+  int ttl = 300 + ThreadLocalRandom.current().nextInt(60);     // jittered TTL!
+  redis.setex(key, ttl, json.encode(p));
+  return p;
+}
+public void updatePrice(String id, long paise) {
+  repo.updatePrice(id, paise);                                 // 1. durable DB FIRST!
+  redis.del("prod:" + id);                                     // 2. invalidate key!
+}</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch all 4 modes"><span class="sec-num">5</span>Watch Cache OFF, Cache-Aside, Write-Through &amp; Write-Back</h2>
+        <div id="cachePlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">6</span>Failure lab: 3 real caching outages</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · NO TTL SAFETY NET</span><h4>Deleted product stays "for sale" on homepage for 3 weeks!</h4></div>
+            <p>A bulk SQL admin script updated prices directly without calling <code>redis.del(...)</code> — and the key had zero expiration.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always attach a sane <strong>TTL (+ jitter!)</strong> on every single key so missed invalidations self-heal automatically!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · WRITE-BACK FOR PAYMENTS</span><h4>Redis crashes before async flush — 200 paid orders vanish!</h4></div>
+            <p>Team chased "0.5 ms writes" by using Write-Back caching for financial checkout rows.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use Write-Back <strong>strictly for loss-tolerant metrics</strong> (view counts, likes) — never orders or balances!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · DELETE BEFORE DB COMMIT</span><h4>Stale old value gets re-cached right during a slow UPDATE</h4></div>
+            <p>Deleting the key before PostgreSQL finishes updating lets a concurrent reader load the old row and re-cache it.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always <strong>update DB first, commit, then delete</strong> the key (and keep TTL short enough to bound rare races!).</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">7</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Default to <strong>Cache-Aside</strong> with a jittered TTL safety net on every single key!</li>
+            <li>On writes, commit PostgreSQL first, then <strong><code>DEL</code></strong> (invalidate) the cache key.</li>
+            <li>Cache read-heavy data that tolerates brief staleness (catalogs, configs, profiles).</li>
+            <li>Reserve <strong>Write-Back</strong> strictly for loss-tolerant counters (views, likes).</li>
+            <li>Monitor hit ratio, eviction rate, memory headroom, and cold-cache DB load.</li>
+            <li>Treat PostgreSQL as the durable source of truth — Redis must be rebuildable!</li>
+            <li>Test what happens when Redis is completely empty or briefly unreachable!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't use Write-Back caching for payments, ledgers, or critical orders!</li>
+            <li>Don't store keys forever with zero TTL fallback.</li>
+            <li>Don't blindly cache huge one-off user queries (pollutes precious RAM!).</li>
+            <li>Don't overwrite cache directly on concurrent updates when <code>DEL</code> is safer.</li>
+            <li>Don't claim a cache is warm/filling when Cache is turned OFF!</li>
+            <li>Don't forget a sudden 100% cache flush dumps all traffic straight onto Postgres!</li>
+            <li>Don't cache private sensitive secrets unnecessarily in shared RAM namespaces.</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">8</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">9</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>A <strong>95% hit rate</strong> cuts database read load by <strong>20×</strong>!</li>
+          <li><strong>Cache-Aside</strong> (lazy fill + commit DB then <code>DEL</code> + jittered TTL) is the safest default.</li>
+          <li><strong>Write-Through</strong> keeps cache warm on writes (slower writes); <strong>Write-Back</strong> risks unflushed data loss!</li>
+          <li>Always treat PostgreSQL as source of truth and Redis as rebuildable acceleration.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A news site sees <code>10,000 reads/s</code> and <code>5 writes/s</code>. Compare DB load at <strong>90% vs. 99%</strong> hit rate — and pick the right caching strategy for (a) article HTML and (b) view-count increments!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>90% = <code>1,000 qps</code> hitting DB; 99% = <code>100 qps</code> (<strong>10× drop!</strong>). (a) <strong>Article HTML:</strong> Cache-Aside + <code>DEL</code> on edit + jittered TTL. (b) <strong>View counts:</strong> Write-Back / Redis <code>INCR</code> flushed periodically in batches (losing a few view counts on crash is totally acceptable!).</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://redis.io/docs/latest/" target="_blank" rel="noopener noreferrer"><strong>Redis Official Docs</strong><span>Core data structures, TTLs &amp; caching patterns.</span></a>
+          <a class="ref-card" href="https://www.rfc-editor.org/info/rfc9111" target="_blank" rel="noopener noreferrer"><strong>RFC 9111 — HTTP Caching</strong><span>Browser &amp; proxy cache semantics complementing Redis.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="3-3-stateless-vs-stateful.html">← 3.3 Stateless vs. stateful</a><a class="btn-solid" href="3-5-cache-eviction-stampedes.html">3.5 Eviction &amp; stampedes →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const mEl = document.getElementById('chMode'), hEl = document.getElementById('chHit'), rEl = document.getElementById('chRps');
+      function upd() {
+        const mode = mEl.value, rps = +rEl.value, hit = mode === 'off' ? 0 : +hEl.value;
+        hEl.disabled = mode === 'off';
+        const dbQps = Math.round(rps * (1 - hit / 100));
+        const lat = (hit / 100) * 0.5 + (1 - hit / 100) * 40;
+        const names = { off: 'Cache OFF', aside: 'Cache-Aside', wt: 'Write-Through', wb: 'Write-Back' };
+        const wRisk = { off: 'Exact (DB only)', aside: 'Safe (TTL+DEL)', wt: 'Safe (2× write)', wb: 'LOSS RISK! ✕' };
+        document.getElementById('vMode').textContent = names[mode];
+        document.getElementById('vHit').textContent = mode === 'off' ? '0% (OFF)' : `${hit}%`;
+        document.getElementById('vRps').textContent = `${rps.toLocaleString()} req/s`;
+        document.getElementById('chDb').textContent = dbQps.toLocaleString();
+        document.getElementById('chLat').textContent = `${lat.toFixed(1)} ms`;
+        document.getElementById('chW').textContent = wRisk[mode];
+        document.getElementById('chNote').textContent = mode === 'off'
+          ? `Cache is OFF — 100% of ${rps.toLocaleString()} reads hit PostgreSQL directly (40 ms avg)! Zero keys are written to Redis.`
+          : (mode === 'wb' ? `Ultra-fast writes, YET unflushed dirty writes vanish if Redis crashes before flushing to PostgreSQL!` : `${hit}% hit rate cuts PostgreSQL reads from ${rps.toLocaleString()} → ${dbQps.toLocaleString()} qps (${(rps / Math.max(1, dbQps)).toFixed(1)}× less load)!`);
+      }
+      [mEl, hEl, rEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      const STRATS = [
+        { label: 'Cache OFF', color: '#626872', title: 'Cache OFF (Baseline — DB only)',
+          plain: 'Every single read and write goes straight to PostgreSQL.',
+          everyday: 'Walking to the basement pantry for every single glass of water.',
+          technical: 'Zero staleness, zero Redis cost — yet DB absorbs 100% of read spikes!',
+          breaks: ['Hot viral reads peg DB CPU/IOPS at 100%.'],
+          fix: ['Add Cache-Aside once read latency or DB load justifies the extra component!'] },
+        { label: 'Cache-Aside', color: '#2b6848', title: 'Cache-Aside (Lazy Fill — Best Default)',
+          plain: 'App checks Redis; on miss loads DB and fills Redis. On write, commits DB then `DEL`s key.',
+          everyday: 'Keeping only the cookbooks you actually open on the kitchen counter.',
+          technical: 'Only frequently-read keys consume RAM; survives Redis restart cleanly!',
+          breaks: ['Forgetting TTL leaves missed invalidations stale forever.', 'Hot key expiry risks stampedes (Lesson 3.5!).'],
+          fix: ['Always set jittered TTL + Singleflight on viral keys!'] },
+        { label: 'Write-Through', color: '#245d6d', title: 'Write-Through (Sync Double Write)',
+          plain: 'Every write updates BOTH Redis and PostgreSQL before returning 200 OK.',
+          everyday: 'Writing every receipt in both your desk notebook AND the bank vault at once.',
+          technical: 'Reads stay fresh and warm immediately; zero data loss on cache crash.',
+          breaks: ['Pays 2× write latency; wastes RAM on write-once, read-never rows!'],
+          fix: ['Reserve for hot rows read immediately after creation.'] },
+        { label: 'Write-Back', color: '#9c3838', title: 'Write-Back (Async Batch Flush)',
+          plain: 'Writes hit Redis only, reply OK instantly, and flush to DB in background batches.',
+          everyday: 'Tallying café visitors on a whiteboard and copying totals to ledger every night.',
+          technical: 'Blazing write throughput for counters/telemetry.',
+          breaks: ['If Redis crashes before flushing, acknowledged writes disappear forever!'],
+          fix: ['NEVER use for money/orders — restrict to loss-tolerant metrics!'] },
+      ];
+      SDEngine.createExplorer('cacheExplorer', STRATS, (items, act) => {
+        const b = [[14, 18], [114, 18], [14, 110], [114, 110]];
+        let s = `<svg class="exp-svg" viewBox="0 0 220 202" aria-label="Caching strategies">`;
+        items.forEach((it, i) => {
+          const [x, y] = b[i], on = i === act;
+          s += `<rect class="exp-hit" data-exp="${i}" x="${x}" y="${y}" width="92" height="74" rx="10" fill="${it.color}" opacity="${on ? 1 : 0.45}" stroke="${on ? '#161d26' : '#fff'}" stroke-width="${on ? 2.5 : 1.5}"/>`;
+          s += `<text class="exp-hit" data-exp="${i}" x="${x + 46}" y="${y + 42}" text-anchor="middle" font-size="9.2" font-weight="800" fill="#fff">${it.label}</text>`;
+        });
+        return s + `</svg>`;
+      });
+
+      SDEngine.createSeqPlayer('cachePlayer', {
+        lanes: [
+          { icon: '☕', name: 'Java App', sub: 'API service' },
+          { icon: '⚡', name: 'Redis', sub: 'RAM (0.5 ms)' },
+          { icon: '🐘', name: 'Postgres', sub: 'Disk (40 ms)' },
+        ],
+        chapters: [
+          { label: 'Cache OFF (DB only)', steps: [
+            { from: 0, to: 2, pill: 'GET item:42 (bypass Redis)', states: [['Reading', 'info'], ['OFF (unused)', 'neutral'], ['40 ms query', 'warn']], title: 'Every read goes straight to Postgres', body: 'With cache disabled, Redis is completely bypassed — nothing is filled!', why: 'Simple baseline, zero stale reads, highest DB load.', wireTitle: 'Baseline', wire: 'SELECT * FROM items WHERE id=42 (40 ms)\n// Redis untouched!' },
+          ]},
+          { label: 'Cache-Aside (Read + Write)', steps: [
+            { from: 0, to: 1, pill: 'GET item:42 (MISS)', states: [['Reading', 'info'], ['MISS', 'warn'], ['Idle', 'neutral']], title: 'Read misses Redis first', body: 'On miss, app queries PostgreSQL and populates Redis with jittered TTL.', why: 'Only actually-read items occupy precious RAM.', wireTitle: 'Read path', wire: '1. GET item:42 -> nil\n2. SELECT DB -> SET item:42 EX 330' },
+            { from: 0, to: 2, pill: 'WRITE: UPDATE + DEL key', tone: 'ok', states: [['Updating', 'info'], ['DEL item:42 ✓', 'ok'], ['Updated ✓', 'ok']], title: 'Write commits DB then DELETES key', body: 'Avoids stale overwrite races completely!', why: 'Next reader pulls true committed value.', wireTitle: 'Write path', wire: 'UPDATE items SET price=150\nDEL item:42' },
+          ]},
+          { label: 'Write-Through (sync double)', steps: [
+            { from: 0, to: 1, pill: '1. Write Redis', states: [['Writing both', 'info'], ['Updated ✓', 'ok'], ['Next...', 'neutral']], title: 'Writes Redis AND DB synchronously', body: 'Replies OK only after both succeed.', why: 'Zero loss risk; slower writes & caches cold items.', wireTitle: 'Write-Through', wire: 'SET item:42 newVal -> OK\nUPDATE items -> OK' },
+            { from: 0, to: 2, pill: '2. Write DB sync', tone: 'ok', states: [['200 OK', 'ok'], ['Warm ✓', 'ok'], ['Durable ✓', 'ok']], title: 'Both durable and immediately warm', body: 'No cold miss on next read.', why: 'Good for immediately re-read data.', wireTitle: 'Result', wire: 'Fresh cache · 2× write latency' },
+          ]},
+          { label: 'Write-Back (fast + loss risk!)', steps: [
+            { from: 0, to: 1, pill: 'Write Redis ONLY (0.5 ms)', tone: 'warn', states: [['200 OK fast!', 'ok'], ['DIRTY! Unflushed', 'warn'], ['Stale!', 'warn']], title: 'Reply OK before DB even sees write!', body: 'If Redis crashes right now, acknowledged writes vanish forever!', why: 'Only for loss-tolerant view counts/likes!', wireTitle: 'Risk!', wire: 'SET views:42 1001 -> ACK (NOT on disk yet!)' },
+            { from: 1, to: 2, pill: 'Async batch flush', dashed: true, tone: 'bad', states: [['Done', 'ok'], ['Flushing...', 'warn'], ['Synced later', 'info']], title: 'Background worker flushes batch later', body: 'Absorbs massive write bursts cheaply.', why: 'Never use for money or order tables!', wireTitle: 'Flush', wire: 'flush_batch() -> UPDATE counters ...' },
+          ]},
+        ]
+      });
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'With 10,000 reads/s, how many queries hit PostgreSQL when cache hit rate climbs from 90% → 98%?', o: ['1,000 → 200 qps (5× LESS DB load!)', '9,000 → 9,800 qps', 'Same load', '1,000 → 800 qps'], a: 0, ok: 'Exact! Small improvements near 100% slash miss traffic dramatically!', no: 'Miss rate dropped from 10% (1,000) to 2% (200) — a 5× win!' },
+        { q: 'Which write strategy risks losing acknowledged writes if Redis crashes?', o: ['Cache OFF', 'Write-Back (async flush after replying OK!)', 'Write-Through', 'Cache-Aside'], a: 1, ok: 'Spot on! Unflushed dirty keys disappear on crash.', no: 'Restrict Write-Back to loss-tolerant counters.' },
+        { q: 'On a write in Cache-Aside, why is `DEL` safer than overwriting the cache key?', o: ['Redis forbids overwriting', 'Prevents concurrent update races from leaving an older value stuck in cache until TTL!', 'Zero bandwidth', 'Deletes DB row too'], a: 1, ok: 'Yes! Next reader reloads fresh committed DB truth.', no: 'Deleting avoids out-of-order stale overwrites.' },
+        { q: 'With Cache OFF, does a read fill Redis?', o: ['Yes automatically', 'No — 100% of reads go straight to PostgreSQL and Redis stays untouched!', 'Yes for GET only', 'Only on port 443'], a: 1, ok: 'Exact! Cache OFF bypasses Redis completely.', no: 'Zero caching means zero Redis writes.' },
+        { q: 'Why always add a jittered TTL even when explicitly calling `DEL` on writes?', o: ['Redis crashes without TTL', 'Self-heals missed invalidations AND prevents synchronized expiry waves!', 'Compresses JSON', 'Speeds up TCP'], a: 1, ok: 'Spot on! Bounds staleness permanently and smooths traffic.', no: 'TTL acts as your safety net against forgotten invalidation paths.' },
+        { q: 'In what order should Cache-Aside perform an update?', o: ['`DEL` cache → maybe update DB', 'Commit DB update first → then `DEL` cache key!', 'Overwrite cache only', 'Delete DB row'], a: 1, ok: 'Yes! Prevents a concurrent reader from re-caching old pre-commit data.', no: 'Always make the durable DB update first, then invalidate.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

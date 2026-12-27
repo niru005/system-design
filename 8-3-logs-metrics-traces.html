@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 8.3: The Three Pillars — Logs, Metrics &amp; Traces | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="83">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>8.3 Logs, metrics &amp; traces</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 8: Observability &amp; SRE</a><span>/</span><span>Lesson 8.3</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 8.3 · Phase 8 Observability, Capacity Math &amp; SRE</div>
+          <h1>Logs, metrics &amp; traces (OpenTelemetry)</h1>
+          <p class="hero-lead">Monitoring tells you <strong>"something is broken."</strong> Observability lets you ask <em>brand-new questions</em> about why an unexpected outage is happening — without deploying fresh debug prints! Together, <strong>Metrics</strong> (cheap trends &amp; alerts), <strong>Logs</strong> (rich event context), and <strong>Traces</strong> (request path timelines) form your OpenTelemetry diagnostic triangle.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">Builds on 7.1 &amp; 8.2</span>
+            <span class="meta-pill">OpenTelemetry Primer</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Pick the right pillar fast: <strong>Metrics</strong> (detect!), <strong>Traces</strong> (locate!), <strong>Logs</strong> (explain!).</li>
+            <li>Apply <strong>RED</strong> (services: Rate, Errors, Duration) and <strong>USE</strong> (resources: Utilization, Saturation, Errors).</li>
+            <li>Avoid the #1 Prometheus outage: <strong>high-cardinality metric labels</strong> (never put <code>user_id</code> or <code>order_id</code> in a label!).</li>
+            <li>Keep trace bills affordable with <strong>head vs. tail-based sampling</strong> (keep 100% of errors &amp; slow requests!).</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="explorer">
+        <h2 class="sec-h" data-toc="Explore the 3 pillars"><span class="sec-num">1</span>Click each observability pillar to see its exact superpower</h2>
+        <div id="ob3Explorer"></div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>RED metrics</strong><p>For request-driven services: <strong>R</strong>ate (req/s), <strong>E</strong>rrors (%), <strong>D</strong>uration (p50/p95/p99 histograms).</p><div class="v-ex">Start every API dashboard with RED!</div></div>
+          <div class="vocab-card"><strong>USE metrics</strong><p>For hardware/pools: <strong>U</strong>tilization (% busy), <strong>S</strong>aturation (queue depth waiting!), <strong>E</strong>rrors.</p><div class="v-ex">Great for CPU, disks, HikariCP &amp; Tomcat thread pools!</div></div>
+          <div class="vocab-card"><strong>High cardinality</strong><p>A metric label with millions of unique values (<code>user_id</code>, <code>order_id</code>, raw URL with IDs) creating millions of time series — crashing Prometheus RAM!</p><div class="v-ex">Use route template <code>/orders/{id}</code>, NOT <code>/orders/981231</code>!</div></div>
+          <div class="vocab-card"><strong>Tail-based sampling</strong><p>Deciding to keep a trace <em>after</em> it finishes so you store <strong>100% of errors &amp; slow requests</strong> and only ~1% of fast healthy ones!</p><div class="v-ex">Slashes tracing bill 95% without losing a single bug!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Metric label trap"><span class="sec-num">3</span>Code: cardinality bomb, structured logs &amp; PromQL</h2>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ CRASHES Prometheus RAM in hours!</span><span>BadMetric.java</span></div>
+            <pre>// Millions of unique userId &amp; raw URLs = millions of series!
+meter.counter("http_reqs",
+  "userId", user.id(),
+  "path", "/orders/" + orderId).increment();</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ Bounded low-cardinality labels + traceId in logs!</span><span>GoodMetric.java</span></div>
+            <pre>meter.counter("http_reqs",
+  "route", "/orders/{id}",  // Bounded template!
+  "status", "200").increment();
+// Put high-cardinality userId / orderId in LOGS &amp; TRACES!</pre>
+          </div>
+        </div>
+        <div class="code-cmp" style="margin-top:0.8rem;">
+          <div class="code-box good">
+            <div class="code-box-head"><span>Structured JSON log (correlated!)</span><span>app.log.json</span></div>
+            <pre>{"ts":"2026-12-27T02:14:09Z","lvl":"ERROR",
+ "svc":"checkout","traceId":"9f1c8a2e",
+ "orderId":91,"err":"HikariTimeout","ms":1502}</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>Real histogram p99 PromQL query</span><span>alerts.promql</span></div>
+            <pre>histogram_quantile(0.99,
+  sum by (le, route) (
+    rate(http_dur_seconds_bucket[5m])
+  ))</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Metrics → Traces → Logs"><span class="sec-num">4</span>Trace a real 2 AM investigation: Alert → Trace → Log!</h2>
+        <div id="ob3Player"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 observability mistakes</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · HIGH-CARDINALITY LABEL</span><h4>Tagged Prometheus metric with <code>order_id</code> → monitoring server ran OOM!</h4></div>
+            <p>Each unique order created a brand-new RAM time series forever.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Keep metric labels strictly bounded (<code>route</code>, <code>method</code>, <code>status_class</code>); put unique IDs inside <strong>Logs &amp; Traces</strong>!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · 1% HEAD SAMPLING LOST THE BUG</span><h4>Only 1% of traces recorded — missed the exact rare checkout crash!</h4></div>
+            <p>Head sampling drops 99% of traces at the Gateway <em>before</em> knowing whether the request failed!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Switch to <strong>tail-based sampling</strong> at the OTel Collector keeping 100% of <code>5xx</code>/exceptions/slow traces + 1% healthy baseline!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · LOGGING PII / SECRETS</span><h4>Printed full <code>Authorization: Bearer eyJ...</code> headers inside JSON logs!</h4></div>
+            <p>Anyone with log-viewer access can impersonate live production users!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Scrub/mask <code>Authorization</code>, passwords, cards &amp; tokens centrally in the logger/collector pipeline!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Use <strong>RED</strong> for APIs and <strong>USE</strong> for pools/CPU/disks on every dashboard.</li>
+            <li>Use <strong>OpenTelemetry (OTel)</strong> so you never get locked into a single vendor agent!</li>
+            <li>Emit <strong>structured JSON logs</strong> carrying <code>traceId</code> &amp; <code>spanId</code> for 1-click jump from trace → log!</li>
+            <li>Keep Prometheus/metric labels strictly <strong>low-cardinality</strong>!</li>
+            <li>Use <strong>tail-based trace sampling</strong> to capture 100% of failures cheaply.</li>
+            <li>Set explicit log retention tiers (hot 7–14 days, cold S3 archive).</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't put <code>userId</code>, <code>orderId</code>, <code>email</code>, or raw URLs in metric labels!</li>
+            <li>Don't log multi-line unstructured strings like <code>"oops failed"</code> with no IDs.</li>
+            <li>Don't log JWTs, passwords, API keys, or credit cards!</li>
+            <li>Don't store 100% of healthy fast traces at 50K req/s (massive bill!).</li>
+            <li>Don't build 200-panel dashboards nobody can read during an outage — keep top view calm &amp; RED-focused!</li>
+            <li>Don't forget monitoring <em>the monitoring pipeline itself</em> (dropped spans/logs!).</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>Metrics</strong> detect spikes &amp; trigger alerts; <strong>Traces</strong> pinpoint the slow/failing hop; <strong>Logs</strong> explain the exact error detail!</li>
+          <li><strong>RED</strong> monitors services; <strong>USE</strong> monitors CPU/memory/DB pools.</li>
+          <li>Keep metric labels strictly <strong>low-cardinality</strong> — put <code>userId</code>/<code>orderId</code> in logs &amp; traces!</li>
+          <li><strong>Tail-based sampling</strong> saves 95% of trace storage while capturing 100% of errors!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A developer wants to add <code>customer_email</code> as a Prometheus counter label so they can chart failed logins per user. Why will you reject that PR — and where should <code>customer_email</code> (or hashed user ID) live instead?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Putting <code>customer_email</code> inside a Prometheus label creates <strong>millions of unbounded time series</strong> (high-cardinality bomb → Prometheus OOM!) AND leaks PII into metrics! Keep the metric simple (<code>login_failures_total{reason="bad_password"}</code>) and record a hashed/safe <code>userId</code> inside structured <strong>Logs &amp; Traces</strong>!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://opentelemetry.io/docs/concepts/observability-primer/" target="_blank" rel="noopener noreferrer"><strong>OpenTelemetry — Observability Primer</strong><span>Official vendor-neutral guide to logs, metrics &amp; traces.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="8-2-latency-percentiles-tail.html">← 8.2 Latency percentiles &amp; tail</a><a class="btn-solid" href="8-4-slis-slos-error-budgets.html">8.4 SLIs, SLOs &amp; error budgets →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createExplorer('ob3Explorer', [
+        { label: 'Metrics', title: 'Metrics — cheap numbers over time (DETECT)', def: 'Aggregated counters, gauges & histograms sampled continuously for dashboards and alerts.', plain: 'Answers: "Is checkout error rate rising right now?"', everyday: ['Car dashboard speedometer & fuel gauge.'], technical: ['Prometheus / OTel RED metrics (`http_requests_total`, `p99`).'], breaks: ['High-cardinality labels (`userId`, raw URLs) blow up RAM!'], fix: ['Use low-cardinality route templates (`/orders/{id}`) & histogram buckets!'] },
+        { label: 'Traces', title: 'Traces — request timeline across hops (LOCATE)', def: 'Tree of timed spans sharing 1 `trace_id` tracking one user request end-to-end.', plain: 'Answers: "WHICH exact microservice or SQL query took 2.1 seconds?"', everyday: ['Courier tracking log showing warehouse → airport → hub timestamps!'], technical: ['Jaeger / Tempo / OpenTelemetry distributed spans.'], breaks: ['Storing 100% of traces at high QPS explodes storage cost!'], fix: ['Use tail-based sampling keeping 100% of errors/slow requests!'] },
+        { label: 'Logs', title: 'Logs — rich structured event detail (EXPLAIN)', def: 'Immutable timestamped JSON records emitted when specific events or errors occur.', plain: 'Answers: "EXACTLY why did Order #91 throw an exception?"', everyday: ['Black-box flight recorder printing every pilot action & alarm.'], technical: ['Structured JSON with `traceId`, `orderId`, error code & stack trace.'], breaks: ['Unstructured text or leaking secrets/JWTs/cards into log storage!'], fix: ['Emit JSON via SLF4J/MDC, attach `traceId`, and scrub PII centrally!'] },
+      ], (items, active) => {
+        const cols = ['#245d6d', '#464878', '#2b6848'];
+        const subs = ['DETECT (alerts)', 'LOCATE (spans)', 'EXPLAIN (detail)'];
+        return `<svg viewBox="0 0 320 106" aria-label="Three pillars of observability">
+          ${items.map((it, i) => {
+            const x = 12 + i * 102, sel = i === active;
+            return `<g data-exp="${i}" style="cursor:pointer">
+              <rect x="${x}" y="16" width="94" height="72" rx="9" fill="${sel ? '#ffffff' : '#faf9f5'}" stroke="${sel ? cols[i] : '#d8d2c6'}" stroke-width="${sel ? 2.4 : 1.2}"/>
+              <text x="${x + 47}" y="44" text-anchor="middle" font-size="8.4" font-weight="800" fill="${sel ? cols[i] : '#4a525d'}">${it.label}</text>
+              <text x="${x + 47}" y="62" text-anchor="middle" font-size="6.4" fill="#626872">${subs[i]}</text>
+              <rect x="${x + 16}" y="72" width="62" height="9" rx="4.5" fill="${sel ? cols[i] : '#e4e0d7'}"/>
+            </g>`;
+          }).join('')}
+        </svg>`;
+      });
+
+      SDEngine.createSeqPlayer('ob3Player', {
+        lanes: [
+          { icon: '📊', name: 'Metrics', sub: 'Alerts (RED)' },
+          { icon: '🧭', name: 'Traces', sub: 'Spans (OTel)' },
+          { icon: '📄', name: 'Logs', sub: 'JSON + traceId' },
+        ],
+        chapters: [
+          { label: 'Alert → Trace → Log in 2 minutes!', steps: [
+            { from: 0, to: 1, pill: 'Alert: /checkout 5xx = 8%!', tone: 'bad', states: [['RED spike detected!', 'bad'], ['Filter status=500', 'info'], ['Idle', 'neutral']], title: 'Step 1: Metric alert wakes on-call (DETECT)', body: 'Engineer opens a single exemplar trace linked from the spike!', why: 'Metrics catch broad trends cheaply.', wireTitle: 'Alert', wire: 'route=/checkout err_rate=8.1% (> 1% threshold)' },
+            { from: 1, to: 2, pill: 'Span: inventory-svc timeout!', tone: 'warn', states: [['Alerting', 'warn'], ['Culprit located ✓', 'ok'], ['Search trace=9f1c', 'info']], title: 'Step 2: Trace pinpoints failing hop (LOCATE)', body: 'Sees `inventory-svc` alone took 1,500 ms and failed.', why: 'Zero guessing across 20 unrelated services!', wireTitle: 'Trace', wire: 'trace=9f1c -> inventory-svc (1500 ms, DEADLINE_EXCEEDED)' },
+            { from: 2, to: 2, pill: 'Log: HikariCP pool exhausted!', tone: 'ok', states: [['Diagnosed ✓', 'ok'], ['Linked ✓', 'ok'], ['Root cause found ✓', 'ok']], title: 'Step 3: Structured log explains exact cause (EXPLAIN)', body: 'One click into logs for `trace=9f1c` shows `Connection is not available, request timed out after 1500ms`.', why: 'All 3 pillars working together cut MTTR from hours to minutes!', wireTitle: 'JSON Log', wire: '{"traceId":"9f1c","msg":"HikariPool-1 timeout","active":30}' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why should you NEVER put `user_id` or `order_id` as a Prometheus metric label?', o: ['Prometheus ignores numbers', 'High cardinality creates millions of unbounded time series, exhausting RAM & crashing monitoring!', 'It encrypts metrics', 'It drops HTTP status'], a: 1, ok: 'Exact! Keep metric labels strictly bounded (`route`, `status_class`); put IDs in logs/traces!', no: 'Every unique label combination allocates a separate time series in memory.' },
+        { q: 'Which metric framework tracks **R**ate, **E**rrors, and **D**uration for user-facing APIs?', o: ['CAP', 'RED!', 'ACID', 'FIFO'], a: 1, ok: 'Spot on! USE is for hardware/pools; RED is for request-driven services.', no: 'Rate, Errors, Duration = RED.' },
+        { q: 'Why does **tail-based trace sampling** beat naive 1% head-based sampling?', o: ['Uses more disk', 'Decides *after* a request finishes — keeping 100% of errors/slow traces while dropping ~99% of boring healthy ones!', 'Skips OpenTelemetry', 'Runs in the browser'], a: 1, ok: 'Yes! Never miss the rare crash you actually need to debug.', no: 'Head sampling drops requests before knowing whether they fail.' },
+        { q: 'In a 2 AM outage, what is the cleanest troubleshooting order across the 3 pillars?', o: ['Grep raw logs blindly', 'Metrics (detect spike) → Traces (locate failing hop) → Logs (explain exact error)!', 'Delete old traces first', 'Restart all pods immediately'], a: 1, ok: 'Exact! Narrows down 50 services to 1 exact line of context fast.', no: 'Each pillar plays a distinct role in narrowing root cause.' },
+        { q: 'What MUST you scrub from structured logs before shipping them to a shared log viewer?', o: ['Timestamps', 'JWTs, passwords, API keys, and raw payment card numbers!', 'HTTP status codes', 'Trace IDs'], a: 1, ok: 'Spot on! Shared logs must never expose credentials or sensitive PII.', no: 'Mask secrets centrally in your logger/OTel collector.' },
+        { q: 'Why adopt **OpenTelemetry (OTel)** instead of hardcoding a proprietary vendor SDK everywhere?', o: ['Vendor-neutral standard — switch backends (Jaeger/Datadog/Grafana) via config without rewriting Java app code!', 'Skips network calls', 'Replaces PostgreSQL', 'Only works in Java 8'], a: 0, ok: 'Yes! Standard instrumentation protects you from vendor lock-in.', no: 'OTel separates instrumentation from whichever backend you choose.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

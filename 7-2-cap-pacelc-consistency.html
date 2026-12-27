@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 7.2: CAP, PACELC &amp; Consistency Models | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="72">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>7.2 CAP, PACELC &amp; consistency</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 7: Distributed Systems</a><span>/</span><span>Lesson 7.2</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 7.2 · Phase 7 Distributed Systems Core</div>
+          <h1>CAP, PACELC &amp; consistency models</h1>
+          <p class="hero-lead">Forget the sloppy slogan "pick any 2 of 3!" In real networks, <strong>partitions (P) happen whether you like it or not</strong>. So the true CAP choice is: <em>when a fiber cable cuts your 5-node cluster into a <strong>3-node majority</strong> and a <strong>2-node minority</strong>, does the minority side <strong>refuse writes (CP)</strong> to stay consistent, or <strong>keep accepting writes (AP)</strong> and risk conflicting data?</em></p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 24 minutes</span>
+            <span class="meta-pill">Builds on 4.3 &amp; 7.1</span>
+            <span class="meta-pill">DDIA Ch. 5 &amp; 9 · PACELC</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Demonstrate <strong>minority (2 nodes) vs. majority (3 nodes)</strong> behavior cleanly during a real network partition!</li>
+            <li>Use <strong>PACELC</strong> to explain trade-offs even when the network is <em>healthy</em> (Latency vs. Consistency!).</li>
+            <li>Distinguish <strong>Linearizable (strongest)</strong>, <strong>Sequential</strong>, <strong>Causal</strong>, and <strong>Eventual</strong> consistency models.</li>
+            <li>Pick <strong>CP</strong> (bank balances, seat bookings) vs. <strong>AP</strong> (shopping carts, view counts, DNS) confidently!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="sim">
+        <h2 class="sec-h" data-toc="CAP minority vs. majority lab"><span class="sec-num">1</span>Interactive: cut the 5-node cluster into 3 (majority) | 2 (minority)!</h2>
+        <p>Toggle the network partition below and watch <strong>both sides</strong> separately! Press <em>Reset Network (Heal)</em> anytime to restore the healthy 5-node state accurately matching the toggle label:</p>
+        <div class="calc-card" aria-label="CAP minority vs majority partition simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="cpPart">Network state (5-node cluster)</label><span id="vCpP">Healthy (5 connected)</span></div>
+              <select id="cpPart">
+                <option value="ok" selected>Healthy — all 5 nodes talk freely</option>
+                <option value="cut">PARTITIONED — [3 Majority] | [2 Minority]!</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="cpMode">System choice during partition</label><span id="vCpM">CP (Consistency)</span></div>
+              <select id="cpMode">
+                <option value="cp" selected>CP — Sacrifice minority availability (refuse stale writes!)</option>
+                <option value="ap">AP — Sacrifice consistency (both sides keep writing!)</option>
+              </select>
+            </div>
+            <button type="button" class="btn-out" id="btnCpReset" style="align-self:flex-start;">Reset Network (Heal Partition)</button>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="cpHeadline">Both C &amp; A ✓</div><div class="calc-big-lbl">No partition right now (PACELC evaluates L vs C!)</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="cpMaj">Write OK ✓</strong><span>Majority side (3 nodes)</span></div>
+              <div class="calc-sub"><strong id="cpMin">Write OK ✓</strong><span>Minority side (2 nodes)</span></div>
+              <div class="calc-sub"><strong id="cpDiv">None (in sync)</strong><span>Conflicting data risk</span></div>
+              <div class="calc-sub"><strong id="cpEx">Raft / Postgres</strong><span>Typical systems</span></div>
+            </div>
+            <div class="calc-note" id="cpNote">All 5 nodes see each other! Even when healthy, PACELC asks: do you wait for sync acks (higher latency, stronger C) or reply fast async (lower latency, weaker C)?</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Network partition (P)</strong><p>Nodes are alive yet cannot exchange packets across a broken cable, firewall rule, or switch.</p><div class="v-ex">You cannot "choose not to have P" on a real WAN!</div></div>
+          <div class="vocab-card"><strong>Majority quorum</strong><p>More than half of nodes (<code>floor(N/2) + 1</code>). In 5 nodes, only <strong>ONE</strong> side can ever hold ≥3 nodes!</p><div class="v-ex">Mathematically prevents two conflicting leaders in the same term!</div></div>
+          <div class="vocab-card"><strong>PACELC</strong><p><em>If <strong>P</strong>artition:</em> choose <strong>A</strong> vs. <strong>C</strong>. <em><strong>E</strong>lse (normal healthy day!):</em> choose <strong>L</strong>atency vs. <strong>C</strong>onsistency!</p><div class="v-ex">Explains why apps pick fast async reads even with zero outage!</div></div>
+          <div class="vocab-card"><strong>Linearizability</strong><p>Strongest single-object guarantee: once a write finishes, EVERY future read anywhere sees that write (or newer) — behaves like 1 single copy!</p><div class="v-ex">Required for locks, unique usernames &amp; bank checks!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="explorer">
+        <h2 class="sec-h" data-toc="4 consistency models"><span class="sec-num">3</span>Minority vs. majority split &amp; 4 consistency models</h2>
+        <div class="cmp-grid" style="margin-bottom:0.9rem;">
+          <div class="cmp-card"><h3>CP Partition: [3 Majority] | [2 Minority]</h3>
+            <svg viewBox="0 0 320 88" aria-label="CP partition minority blocks writes">
+              <rect x="10" y="14" width="142" height="58" rx="7" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.6"/>
+              <text x="81" y="34" text-anchor="middle" font-size="7.4" font-weight="800" fill="#22593a">N1 · N2 · N3 (3/5)</text>
+              <text x="81" y="50" text-anchor="middle" font-size="6.8" fill="#22593a">Quorum ✓ · Writes OK!</text>
+              <line x1="160" y1="8" x2="160" y2="76" stroke="#9c3838" stroke-width="2" stroke-dasharray="4 3"/>
+              <rect x="168" y="14" width="142" height="58" rx="7" fill="#f6e5e5" stroke="#9c3838" stroke-width="1.6"/>
+              <text x="239" y="34" text-anchor="middle" font-size="7.4" font-weight="800" fill="#8f2d2d">N4 · N5 (2/5)</text>
+              <text x="239" y="50" text-anchor="middle" font-size="6.8" fill="#8f2d2d">503 Refused (safe!)</text>
+            </svg>
+          </div>
+          <div class="cmp-card"><h3>AP Partition: [3 Majority] | [2 Minority]</h3>
+            <svg viewBox="0 0 320 88" aria-label="AP partition both sides accept writes">
+              <rect x="10" y="14" width="142" height="58" rx="7" fill="#f7eedc" stroke="#a87122" stroke-width="1.6"/>
+              <text x="81" y="34" text-anchor="middle" font-size="7.4" font-weight="800" fill="#7a4f12">N1 · N2 · N3</text>
+              <text x="81" y="50" text-anchor="middle" font-size="6.8" fill="#7a4f12">Accepts x = "laptop"</text>
+              <line x1="160" y1="8" x2="160" y2="76" stroke="#9c3838" stroke-width="2" stroke-dasharray="4 3"/>
+              <rect x="168" y="14" width="142" height="58" rx="7" fill="#f7eedc" stroke="#a87122" stroke-width="1.6"/>
+              <text x="239" y="34" text-anchor="middle" font-size="7.4" font-weight="800" fill="#7a4f12">N4 · N5</text>
+              <text x="239" y="50" text-anchor="middle" font-size="6.8" fill="#7a4f12">Accepts x = "phone" (merge!)</text>
+            </svg>
+          </div>
+        </div>
+        <div id="conExplorer"></div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch CP vs AP under partition"><span class="sec-num">4</span>Watch a 3|2 split under CP (safe block) vs. AP (conflict!)</h2>
+        <div id="capPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 CAP &amp; consistency myths</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · "WE PICKED CA!"</span><h4>Architect says "Our Postgres cluster across 2 cities is CA — no partitions!"</h4></div>
+            <p>Networks between cities (and even inside 1 rack!) inevitably drop packets. During a cut, a "CA" cluster still behaves as either CP (blocks) or AP (diverges)!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>A single-node DB is trivially "CA" only because it isn't partitioned against itself — any replicated system MUST pick CP or AP behavior when links break!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · AP FOR BANK BALANCES</span><h4>Allowed both sides of a partition to spend the same ₹5,000 wallet balance!</h4></div>
+            <p>When the partition heals, ₹10,000 was spent from a ₹5,000 account — impossible to auto-merge cleanly!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Money, inventory &amp; unique handles require <strong>CP / Linearizable</strong> semantics (refuse minority writes cleanly with <code>503</code>).</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · FORGETTING HEALING MERGE</span><h4>Used AP without conflict-resolution rules (LWW silently wiped valid user edits)!</h4></div>
+            <p>Last-Write-Wins (LWW) based on wall-clock timestamps silently discards concurrent writes when clocks skew slightly.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>For AP stores, use CRDTs (counters/sets), shopping-cart union merge, or vector-clock conflict prompts (Lesson 7.5)!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Frame CAP around <strong>minority vs. majority partitions</strong> — never claim "we chose CA"!</li>
+            <li>Use <strong>PACELC</strong> to evaluate normal-day Latency vs. Consistency trade-offs too.</li>
+            <li>Match consistency per feature: <strong>Linearizable</strong> for payments/locks; <strong>Causal</strong> for comments; <strong>Eventual</strong> for view counts!</li>
+            <li>Place cluster nodes in odd counts (<strong>3 or 5 across 3 AZs</strong>) so majority quorums stay crisp.</li>
+            <li>Plan how <strong>AP</strong> conflicting writes merge after the partition heals (CRDTs / union / manual prompt).</li>
+            <li>Tell users honestly when a minority CP node rejects a write ("temporarily unavailable, retry shortly").</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't use AP + Last-Write-Wins for bank balances, seat bookings, or stock counts!</li>
+            <li>Don't pay global linearizable cross-continent latency on trivial "like count" reads!</li>
+            <li>Don't deploy a 2-node cluster expecting automatic split-brain-free failover (needs ≥3 nodes for quorum!).</li>
+            <li>Don't confuse <strong>Strong (Linearizable)</strong> with <strong>Causal</strong> (a reply never appears before its parent!).</li>
+            <li>Don't ignore read-your-own-writes UX even on eventually consistent feeds!</li>
+            <li>Don't treat CAP labels as all-or-nothing — one product often uses CP for Checkout and AP for Catalog Cache!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>Partitions (<strong>P</strong>) happen inevitably — CAP chooses <strong>CP</strong> (minority blocks writes!) vs. <strong>AP</strong> (minority accepts writes &amp; diverges!).</li>
+          <li><strong>Majority quorum</strong> (3 of 5) guarantees only ONE side keeps making consistent progress.</li>
+          <li><strong>PACELC</strong> reminds you that even with zero partition, you trade <strong>Latency vs. Consistency</strong> daily!</li>
+          <li>Consistency is a spectrum: <strong>Eventual → Causal → Sequential → Linearizable</strong>.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Your social media app runs across Mumbai and Singapore. Pick <strong>CP or AP</strong> (and the exact consistency model!) for (a) <strong>Wallet withdrawal</strong>, (b) <strong>Comment thread replies</strong>, and (c) <strong>Post view counter</strong>!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><strong>(a) Wallet withdrawal:</strong> CP / Linearizable — never allow double-spending across regions! <strong>(b) Comment replies:</strong> Causal consistency — replies must never appear before the comment they answer, yet don't need global lock latency. <strong>(c) Post view counter:</strong> AP / Eventual (e.g., CRDT G-Counter) — blazingly fast, harmless if two regions lag briefly by a few views!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://dataintensive.net/" target="_blank" rel="noopener noreferrer"><strong>Designing Data-Intensive Applications</strong><span>Chapter 9 — Linearizability, CAP myth-busting &amp; causal ordering.</span></a>
+          <a class="ref-card" href="https://raft.github.io/" target="_blank" rel="noopener noreferrer"><strong>Raft Consensus Visualization</strong><span>How CP majority quorums elect leaders safely.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="7-1-partial-failures-observability.html">← 7.1 Partial failures &amp; observability</a><a class="btn-solid" href="7-3-replication-quorum-math.html">7.3 Replication &amp; quorum math →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const pEl = document.getElementById('cpPart'), mEl = document.getElementById('cpMode');
+      function upd() {
+        const cut = pEl.value === 'cut', cp = mEl.value === 'cp';
+        document.getElementById('vCpP').textContent = cut ? 'PARTITIONED (3 | 2)' : 'Healthy (5 connected)';
+        document.getElementById('vCpM').textContent = cp ? 'CP (Consistency)' : 'AP (Availability)';
+        if (!cut) {
+          document.getElementById('cpHeadline').textContent = 'Both C & A ✓';
+          document.getElementById('cpMaj').textContent = 'Write OK ✓';
+          document.getElementById('cpMin').textContent = 'Write OK ✓';
+          document.getElementById('cpDiv').textContent = 'None (in sync)';
+          document.getElementById('cpEx').textContent = cp ? 'Raft / etcd / PG' : 'DynamoDB / Cassandra';
+          document.getElementById('cpNote').textContent = 'All 5 nodes connected! No CAP sacrifice needed right now — PACELC asks whether you pay extra latency for sync consensus (PC/EC) or answer fast (PA/EL).';
+        } else if (cp) {
+          document.getElementById('cpHeadline').textContent = 'CP: Minority Blocked';
+          document.getElementById('cpMaj').textContent = 'Write OK (3/5) ✓';
+          document.getElementById('cpMin').textContent = '503 Refused (2/5) ✕';
+          document.getElementById('cpDiv').textContent = 'ZERO conflict ✓';
+          document.getElementById('cpEx').textContent = 'Raft / etcd / ZK';
+          document.getElementById('cpNote').textContent = 'Partition cut [3 | 2]! Majority (3 nodes) keeps serving safely. Minority (2 nodes) MUST sacrifice Availability and refuse writes so NO conflicting split history is created!';
+        } else {
+          document.getElementById('cpHeadline').textContent = 'AP: Both Sides Write!';
+          document.getElementById('cpMaj').textContent = 'Write OK (3/5) ✓';
+          document.getElementById('cpMin').textContent = 'Write OK (2/5) ⚠️';
+          document.getElementById('cpDiv').textContent = 'CONFLICT / STALE! ✕';
+          document.getElementById('cpEx').textContent = 'Cassandra / Dynamo';
+          document.getElementById('cpNote').textContent = 'Partition cut [3 | 2]! AP keeps BOTH sides writable (100% Availability!) — sacrificing Consistency. Readers see stale/divergent values until the link heals and conflicts merge!';
+        }
+      }
+      [pEl, mEl].forEach(el => el.addEventListener('change', upd));
+      document.getElementById('btnCpReset').addEventListener('click', () => { pEl.value = 'ok'; upd(); });
+      upd();
+
+      SDEngine.createExplorer('conExplorer', [
+        { label: 'Eventual', title: 'Eventual consistency (weakest, fastest!)', def: 'If no new writes happen, all replicas *eventually* converge to the same value — zero ordering promise in the meantime.', plain: 'Blazingly fast local reads/writes across continents; users may briefly see old counts or out-of-order updates.', everyday: ['Bulletin boards in two buildings updated by a courier every few minutes.'], technical: ['DNS propagation, CDN caches, post view counts.'], breaks: ['Users refresh right after editing their profile and see the OLD value!'], fix: ['Layer read-your-own-writes routing or sticky primary reads where UX cares.'] },
+        { label: 'Causal', title: 'Causal consistency (respects cause → effect!)', def: 'If Event B depended on Event A ("reply to post"), EVERY node sees A before B — unrelated concurrent events can appear in any order!', plain: 'Strongest model still achievable *with availability during partitions*!', everyday: ['Never seeing a comment answer before the question it replies to!'], technical: ['Chat threads, social reply trees (tracked via version/vector clocks).'], breaks: ['Cannot stop two people claiming the exact same unique username concurrently!'], fix: ['Use Linearizable CP for global uniqueness constraints.'] },
+        { label: 'Sequential', title: 'Sequential consistency (one global order)', def: 'All nodes observe all operations in one shared logical order respecting each client\'s own program order — without strict real-time wall clock binding.', plain: 'Easier than linearizability while keeping global order coherent.', everyday: ['Everyone reads the same newspaper issue order, even if Mumbai reads it 5 minutes after London.'], technical: ['Some replicated logs & ordered message topics.'], breaks: ['Can still briefly read a slightly stale value across real-world time!'], fix: ['Move to Linearizable if real-time freshness is required.'] },
+        { label: 'Linearizable', title: 'Linearizable / Strong (behaves like 1 copy!)', def: 'Once a write completes at time T, *every* read starting after T anywhere in the world MUST see that write (or a newer one).', plain: 'Easiest for programmers to reason about — highest latency & blocks minority nodes during partitions!', everyday: ['One single physical bank ledger book locked behind one teller window.'], technical: ['Distributed locks, leader election (Raft/etcd), account withdrawals, unique usernames.'], breaks: ['Slow cross-region round trips & rejects writes on minority partitioned nodes!'], fix: ['Reserve strictly for small critical invariants (locks, money, usernames).'] },
+      ], (items, active) => {
+        const cols = ['#a87122', '#245d6d', '#464878', '#2b6848'];
+        const subs = ['Fastest · stale OK', 'Cause before effect', 'Shared order', '1-copy illusion!'];
+        return `<svg viewBox="0 0 320 104" aria-label="Consistency spectrum">
+          ${items.map((it, i) => {
+            const x = 8 + i * 78, sel = i === active;
+            return `<g data-exp="${i}" style="cursor:pointer">
+              <rect x="${x}" y="14" width="70" height="72" rx="8" fill="${sel ? '#ffffff' : '#faf9f5'}" stroke="${sel ? cols[i] : '#d8d2c6'}" stroke-width="${sel ? 2.4 : 1.2}"/>
+              <text x="${x + 35}" y="42" text-anchor="middle" font-size="7.5" font-weight="800" fill="${sel ? cols[i] : '#4a525d'}">${it.label}</text>
+              <text x="${x + 35}" y="60" text-anchor="middle" font-size="5.9" fill="#626872">${subs[i]}</text>
+              <rect x="${x + 12}" y="70" width="46" height="7" rx="3.5" fill="${sel ? cols[i] : '#e4e0d7'}"/>
+            </g>`;
+          }).join('')}
+        </svg>`;
+      });
+
+      SDEngine.createSeqPlayer('capPlayer', {
+        lanes: [
+          { icon: '📱', name: 'Client (Min)', sub: 'Hits minority side' },
+          { icon: '🟦', name: 'Minority (2)', sub: 'N4, N5 (cut off!)' },
+          { icon: '⚡', name: 'Partition', sub: 'Fiber cut!' },
+          { icon: '🟩', name: 'Majority (3)', sub: 'N1, N2, N3' },
+        ],
+        chapters: [
+          { label: 'CP: minority safely rejects write', steps: [
+            { from: 0, to: 1, pill: 'SET balance = 0', tone: 'warn', states: [['Waiting', 'info'], ['Only 2/5 nodes!', 'warn'], ['LINK CUT ✕', 'bad'], ['3/5 quorum ✓', 'ok']], title: 'Step 1: Write hits isolated 2-node minority', body: 'Nodes N4 & N5 cannot reach N1–N3 to confirm majority.', why: 'CP refuses to guess whether N1–N3 already changed the balance!', wireTitle: 'Quorum check', wire: 'visibleNodes=2 < requiredMajority=3 -> BLOCK!' },
+            { from: 1, to: 0, pill: '503 Unavailable (CP safe!)', tone: 'ok', dashed: true, states: [['Retries Maj ✓', 'ok'], ['Protected C! ✓', 'ok'], ['LINK CUT ✕', 'bad'], ['Serving writes ✓', 'ok']], title: 'Step 2: Minority rejects write — zero split history!', body: 'Client gets honest `503` (or routes to the 3-node majority side).', why: 'Sacrificed Availability on the minority side to guarantee Consistency!', wireTitle: 'Response', wire: '503 Service Unavailable (no quorum)' },
+          ]},
+          { label: 'AP: both sides accept → conflict!', steps: [
+            { from: 0, to: 1, pill: 'SET cart = "phone"', tone: 'warn', states: [['200 OK!', 'ok'], ['Wrote "phone"', 'warn'], ['LINK CUT ✕', 'bad'], ['Wrote "laptop"!', 'warn']], title: 'Step 1: Minority accepts write locally!', body: 'Meanwhile another client writes `"laptop"` to the 3-node majority!', why: 'High Availability preserved — zero error shown to either user!', wireTitle: 'Divergence', wire: 'Minority: cart="phone" | Majority: cart="laptop"' },
+            { from: 1, to: 3, pill: 'Link heals → MERGE conflict!', tone: 'info', states: [['Sees merged!', 'ok'], ['Syncing...', 'info'], ['Healed ✓', 'ok'], ['Union/CRDT merge', 'ok']], title: 'Step 2: Heal requires explicit conflict resolution', body: 'Shopping carts safely union both items (`["phone", "laptop"]`); bank balances could NOT!', why: 'Only choose AP when concurrent conflicts have a safe merge rule.', wireTitle: 'Merge', wire: 'merge("phone", "laptop") -> ["phone", "laptop"]' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'During a network cut splitting 5 nodes into [3 | 2], what MUST a **CP** system do on the 2-node minority side?', o: ['Keep accepting all writes normally', 'Refuse writes (`503`) to prevent creating conflicting state with the 3-node majority!', 'Delete its database', 'Elect a second leader in the same term'], a: 1, ok: 'Exact! Minority sacrifices Availability to preserve Consistency!', no: 'Only the side with a majority quorum (3/5) may advance CP writes.' },
+        { q: 'Why is the slogan "We chose CA, so we don\'t worry about partitions!" wrong for distributed systems?', o: ['Databases cannot be consistent', 'Network partitions happen involuntarily in real life — any replicated system must choose CP or AP behavior when links break!', 'Only Java uses P', 'CP always fails'], a: 1, ok: 'Spot on! P is a physical reality, not an optional checkbox.', no: 'Only a single un-replicated node avoids network partitions altogether.' },
+        { q: 'What extra question does **PACELC** add beyond CAP?', o: ['Whether to encrypt disks', 'What you trade when there is **NO partition** — Latency (L) vs. Consistency (C)!', 'How many backups to store', 'Whether to use gRPC'], a: 1, ok: 'Yes! Explains fast async vs. slower sync replication on normal healthy days.', no: 'E = Else (no partition): choose L or C.' },
+        { q: 'Which consistency model ensures a comment reply NEVER appears before the parent question, without paying global lock latency?', o: ['Eventual consistency', 'No consistency', 'Causal consistency!', 'Raw UDP'], a: 2, ok: 'Exact! Causal preserves cause-before-effect while remaining highly available.', no: 'Eventual can reorder replies before parents; Causal prevents that.' },
+        { q: 'Which real workload strictly requires **CP / Linearizable** consistency instead of AP?', o: ['Bank account withdrawal / unique username signup!', 'Blog post view counter', 'Typing indicator', 'Public weather cache'], a: 0, ok: 'Spot on! Double-spends or duplicate usernames cannot be safely auto-merged later.', no: 'Choose AP only when conflicting concurrent writes have safe merges.' },
+        { q: 'Why do production consensus clusters normally use **3 or 5 nodes** instead of 2 or 4?', o: ['Odd counts guarantee one side strictly exceeds half (`2/3` or `3/5`) during a clean split — and tolerate 1 or 2 dead nodes!', 'Even numbers crash Linux', 'Faster JSON parsing', 'Required by HTTP'], a: 0, ok: 'Yes! Adding a 4th node to 3 doesn\'t even improve fault tolerance (still tolerates only 1 failure!).', no: 'Odd counts maximize fault tolerance per node while avoiding 50/50 ties.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

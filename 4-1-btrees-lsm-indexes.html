@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 4.1: B-Trees, LSM-Trees &amp; Indexes | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="41">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>4.1 B-Trees, LSM &amp; indexes</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 4: Data Storage</a><span>/</span><span>Lesson 4.1</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 4.1 · Phase 4 Data Storage at Scale</div>
+          <h1>B-Trees, LSM-Trees &amp; indexes</h1>
+          <p class="hero-lead">Why does a <code>SELECT</code> on 10 million rows finish in <strong>3 ms</strong> with an index yet crawl for <strong>8 seconds</strong> without one? Understand the two engines powering almost every database on Earth — <strong>B-Trees</strong> (PostgreSQL/MySQL) and <strong>LSM-Trees</strong> (Cassandra/RocksDB) — and why indexes aren't free!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 24 minutes</span>
+            <span class="meta-pill">Builds on Phase 1.5</span>
+            <span class="meta-pill">PostgreSQL &amp; DDIA Ch. 3</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Calculate why a B-Tree reads 10M rows in just <strong>~3–4 page hops</strong> instead of scanning millions!</li>
+            <li>Compare <strong>B-Tree (read-balanced, update-in-place)</strong> vs. <strong>LSM-Tree (append-only, blazing writes!)</strong>.</li>
+            <li>Order columns correctly in a <strong>composite index</strong> (leftmost-prefix rule!).</li>
+            <li>Explain why blindly indexing every column slows down <code>INSERT</code>/<code>UPDATE</code> writes.</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="calc">
+        <h2 class="sec-h" data-toc="Index vs. full scan math"><span class="sec-num">1</span>Interactive: full table scan vs. B-Tree index</h2>
+        <div class="calc-card" aria-label="B-Tree vs full table scan simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="ixRows">Rows inside table</label><span id="vRows">10,000,000 rows</span></div>
+              <select id="ixRows">
+                <option value="10000">10,000 rows (small table)</option>
+                <option value="1000000">1,000,000 rows (growing app)</option>
+                <option value="10000000" selected>10,000,000 rows (production)</option>
+                <option value="100000000">100,000,000 rows (large scale!)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="ixOn">B-Tree index on lookup column?</label><span id="vIxOn">Index ON</span></div>
+              <select id="ixOn">
+                <option value="0">NO index (Full Sequential Scan!)</option>
+                <option value="1" selected>YES — B-Tree index (fanout ~500/page)</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="ixHops">~3–4 hops</div><div class="calc-big-lbl">estimated page reads to locate 1 exact row!</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="ixTime">~2 ms</strong><span>typical point-lookup time</span></div>
+              <div class="calc-sub"><strong id="ixCost">Small write tax</strong><span>extra cost on INSERT / UPDATE</span></div>
+            </div>
+            <div class="calc-note" id="ixNote">With fanout ~500 keys per 8 KB page, even 100 million rows fits in just 4 levels of B-Tree!</div>
+            <p class="calc-disclaimer">Illustrative order-of-magnitude model showing O(log N) B-Tree scaling vs. O(N) full scan.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>B-Tree (B+Tree)</strong><p>Balanced sorted tree storing keys on fixed disk pages (e.g., 8 KB). Updates pages <em>in place</em> — king of reads &amp; ranges!</p><div class="v-ex">PostgreSQL, MySQL InnoDB, Oracle, SQLite.</div></div>
+          <div class="vocab-card"><strong>LSM-Tree</strong><p>Log-Structured Merge-Tree: appends writes sequentially into RAM MemTable + WAL, flushes immutable SSTables, merges in background!</p><div class="v-ex">Cassandra, RocksDB, ScyllaDB — huge write throughput!</div></div>
+          <div class="vocab-card"><strong>Write amplification</strong><p>Extra disk writes triggered by updating indexes or compacting SSTables behind the scenes.</p><div class="v-ex">12 indexes on 1 table = 13 updates per single INSERT!</div></div>
+          <div class="vocab-card"><strong>Leftmost-prefix rule</strong><p>A composite index on <code>(a, b)</code> speeds up queries filtering <code>a</code> or <code>a AND b</code> — <em>not</em> <code>b</code> alone!</p><div class="v-ex">Phonebook sorted by (Last, First): fast for Last name, slow for First name alone!</div></div>
+          <div class="vocab-card"><strong>Covering index</strong><p>Includes all selected columns directly inside the index leaf so Postgres skips reading the main table heap!</p><div class="v-ex"><code>CREATE INDEX ... ON orders(user_id) INCLUDE (total_paise)</code>.</div></div>
+          <div class="vocab-card"><strong>Compaction</strong><p>Background LSM job merging sorted SSTable files and discarding overwritten/deleted keys.</p><div class="v-ex">Can briefly spike SSD I/O if under-provisioned!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="B-Tree is not LSM-Tree"><span class="sec-num">3</span>B-Tree is not LSM-Tree</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>B-Tree (PostgreSQL / MySQL)</h3>
+            <svg viewBox="0 0 320 92" aria-label="Balanced B-Tree structure">
+              <rect x="116" y="8" width="88" height="24" rx="6" fill="#e6eff1" stroke="#245d6d" stroke-width="1.5"/><text x="160" y="23" text-anchor="middle" font-size="7.8" font-weight="800" fill="#1c2128">Root [100 | 500]</text>
+              <line x1="138" y1="32" x2="62" y2="56" stroke="#245d6d" stroke-width="1.4"/>
+              <line x1="160" y1="32" x2="160" y2="56" stroke="#245d6d" stroke-width="1.4"/>
+              <line x1="182" y1="32" x2="258" y2="56" stroke="#245d6d" stroke-width="1.4"/>
+              <rect x="14" y="56" width="94" height="26" rx="5" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.3"/><text x="61" y="72" text-anchor="middle" font-size="7.2" font-weight="700" fill="#22593a">1..99</text>
+              <rect x="113" y="56" width="94" height="26" rx="5" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.3"/><text x="160" y="72" text-anchor="middle" font-size="7.2" font-weight="700" fill="#22593a">100..499</text>
+              <rect x="212" y="56" width="94" height="26" rx="5" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.3"/><text x="259" y="72" text-anchor="middle" font-size="7.2" font-weight="700" fill="#22593a">500..999</text>
+            </svg>
+            <p><strong>Predictable fast reads &amp; ranges!</strong> Updates rewrite 8 KB pages in place (more random write I/O).</p>
+          </div>
+          <div class="cmp-card"><h3>LSM-Tree (Cassandra / RocksDB)</h3>
+            <svg viewBox="0 0 320 92" aria-label="LSM append-only write path">
+              <rect x="10" y="26" width="76" height="36" rx="6" fill="#f7eedc" stroke="#a87122" stroke-width="1.5"/><text x="48" y="43" text-anchor="middle" font-size="7.6" font-weight="800" fill="#7a4f12">MemTable</text><text x="48" y="54" text-anchor="middle" font-size="6.4" fill="#7a4f12">RAM sorted</text>
+              <line x1="86" y1="44" x2="116" y2="44" stroke="#a87122" stroke-width="1.8"/>
+              <rect x="116" y="16" width="84" height="24" rx="5" fill="#eaebf3" stroke="#464878" stroke-width="1.3"/><text x="158" y="31" text-anchor="middle" font-size="7" font-weight="700" fill="#1c2128">SSTable L0</text>
+              <rect x="116" y="48" width="84" height="24" rx="5" fill="#eaebf3" stroke="#464878" stroke-width="1.3"/><text x="158" y="63" text-anchor="middle" font-size="7" font-weight="700" fill="#1c2128">SSTable L1</text>
+              <line x1="200" y1="44" x2="228" y2="44" stroke="#2b6848" stroke-width="1.5" stroke-dasharray="3 2"/>
+              <rect x="228" y="24" width="82" height="40" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.4"/><text x="269" y="42" text-anchor="middle" font-size="7.4" font-weight="800" fill="#22593a">Compaction</text><text x="269" y="54" text-anchor="middle" font-size="6.4" fill="#22593a">async merge</text>
+            </svg>
+            <p><strong>Ultra-fast sequential writes!</strong> Reads check MemTable + several SSTables (uses Bloom Filters!).</p>
+          </div>
+        </div>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Slow — Breaks index use!</span><span>bad.sql</span></div>
+            <pre>-- Function hides column from B-Tree!
+SELECT * FROM users WHERE LOWER(email) = 'a@b.com';
+-- Filters ONLY 2nd column of (user_id, created_at):
+SELECT * FROM orders WHERE created_at &gt; '2026-01-01';</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ Fast — Uses B-Tree cleanly!</span><span>good.sql</span></div>
+            <pre>CREATE INDEX idx_orders_user_ts
+  ON orders (user_id, created_at DESC);
+-- Matches leftmost prefix cleanly (~2 ms!):
+SELECT id, total_paise FROM orders
+  WHERE user_id = 42 ORDER BY created_at DESC LIMIT 20;</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch B-Tree vs. LSM"><span class="sec-num">4</span>Watch a write &amp; read inside both engines</h2>
+        <div id="ixPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 indexing mistakes</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · OVER-INDEXING</span><h4>14 indexes make writes 10× slower!</h4></div>
+            <p>Every <code>INSERT</code>/<code>UPDATE</code> must keep all 14 B-Trees sorted — exhausting SSD IOPS and RAM cache!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Index only columns used in real hot <code>WHERE</code>, <code>JOIN</code>, and <code>ORDER BY</code> queries; drop unused indexes found via <code>pg_stat_user_indexes</code>!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · MISSING FK INDEX</span><h4>Deleting 1 parent row triggers 5-second table scan!</h4></div>
+            <p>PostgreSQL automatically indexes <code>PRIMARY KEY</code> and <code>UNIQUE</code> — it does <strong>NOT</strong> automatically index <code>FOREIGN KEY</code> columns!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Explicitly add <code>CREATE INDEX</code> on foreign-key columns used in joins or cascading deletes!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · LIKE '%term%'</span><h4>Leading wildcard forces full table scan!</h4></div>
+            <p>A normal B-Tree sorts left-to-right, so <code>LIKE '%phone%'</code> cannot jump into the tree.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use a Search Engine / inverted index (Lesson 4.8!) or PostgreSQL <code>GIN</code> trigram/FTS index for substring or keyword search!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Put <strong>equality filters first</strong>, then range/sort columns in composite indexes!</li>
+            <li>Always check real queries with <code>EXPLAIN ANALYZE</code> before guessing.</li>
+            <li>Explicitly index hot <code>FOREIGN KEY</code> columns in PostgreSQL!</li>
+            <li>Choose <strong>B-Tree</strong> for general OLTP reads/ranges; <strong>LSM-Tree</strong> for massive write-heavy logs/time-series.</li>
+            <li>Use <code>CREATE INDEX CONCURRENTLY</code> in production Postgres so writes aren't blocked!</li>
+            <li>Periodically audit and remove unused indexes hurting write speed.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't blindly index every column in a table ("just in case").</li>
+            <li>Don't wrap indexed columns in functions (<code>LOWER(col)</code>) unless you build a matching expression index!</li>
+            <li>Don't expect <code>LIKE '%word%'</code> to use a normal B-Tree index.</li>
+            <li>Don't forget index build locks writes unless run with <code>CONCURRENTLY</code>!</li>
+            <li>Don't assume PostgreSQL auto-indexes foreign keys.</li>
+            <li>Don't ignore LSM compaction I/O spikes during heavy deletes/updates.</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>A <strong>B-Tree</strong> finds 1 row out of 100 million in ~<strong>4 page hops</strong> — balanced reads &amp; ranges!</li>
+          <li>An <strong>LSM-Tree</strong> appends sequentially (huge write throughput!), merging SSTables in the background.</li>
+          <li>Follow the <strong>leftmost-prefix rule</strong>: equality columns first, range/sort column last.</li>
+          <li>Every extra index speeds reads while taxing <strong>writes, RAM, and disk</strong>!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Your hot query is <code>SELECT * FROM orders WHERE tenant_id = ? AND status = 'OPEN' ORDER BY created_at DESC LIMIT 20</code>. Write the exact best composite index column order and explain why!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><code>CREATE INDEX idx_orders_tenant_status_ts ON orders (tenant_id, status, created_at DESC);</code> Put equality columns (<code>tenant_id</code>, <code>status</code>) first so the B-Tree jumps straight to that exact slice — already pre-sorted by <code>created_at DESC</code> for instant top-20 pagination!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://www.postgresql.org/docs/current/indexes-types.html" target="_blank" rel="noopener noreferrer"><strong>PostgreSQL — Index Types</strong><span>B-Tree, Hash, GIN &amp; GiST official docs.</span></a>
+          <a class="ref-card" href="https://cassandra.apache.org/doc/latest/cassandra/architecture/storage_engine.html" target="_blank" rel="noopener noreferrer"><strong>Apache Cassandra — Storage Engine</strong><span>MemTables, SSTables, Bloom Filters &amp; compaction.</span></a>
+          <a class="ref-card" href="https://dataintensive.net/" target="_blank" rel="noopener noreferrer"><strong>Designing Data-Intensive Applications</strong><span>Chapter 3 — the gold-standard B-Tree vs. LSM explanation.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="3-mp-news-platform.html">← Phase 3: News Platform</a><a class="btn-solid" href="4-2-transactions-isolation.html">4.2 Transactions &amp; isolation →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const rEl = document.getElementById('ixRows'), onEl = document.getElementById('ixOn');
+      function upd() {
+        const rows = +rEl.value, on = onEl.value === '1';
+        const hops = on ? Math.max(2, Math.ceil(Math.log(rows) / Math.log(500)) + 1) : Math.round(rows / 100);
+        document.getElementById('vRows').textContent = `${rows.toLocaleString()} rows`;
+        document.getElementById('vIxOn').textContent = on ? 'Index ON' : 'Index OFF (Scan!)';
+        document.getElementById('ixHops').textContent = on ? `~${hops} hops` : `${hops.toLocaleString()} pages!`;
+        document.getElementById('ixTime').textContent = on ? `~${Math.max(1, hops * 0.6).toFixed(1)} ms` : `~${Math.max(15, Math.round(rows / 2500)).toLocaleString()} ms`;
+        document.getElementById('ixCost').textContent = on ? 'Extra B-Tree write' : 'Fastest writes';
+        document.getElementById('ixNote').textContent = on
+          ? `With fanout ~500 keys/page, ${rows.toLocaleString()} rows need only ~${hops} B-Tree hops!`
+          : `Without an index, PostgreSQL reads ALL ${rows.toLocaleString()} rows sequentially from disk!`;
+      }
+      [rEl, onEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createSeqPlayer('ixPlayer', {
+        lanes: [
+          { icon: '☕', name: 'App', sub: 'Query / Write' },
+          { icon: '🌳', name: 'B-Tree', sub: 'Postgres' },
+          { icon: '📚', name: 'LSM-Tree', sub: 'Cassandra' },
+        ],
+        chapters: [
+          { label: 'B-Tree point read (3 hops)', steps: [
+            { from: 0, to: 1, pill: 'Find order_id=420', states: [['Waiting', 'info'], ['Root → Branch → Leaf', 'ok'], ['Idle', 'neutral']], title: 'Jumps cleanly in ~3–4 hops', body: 'Each 8 KB node narrows the search by ~500×!', why: 'Predictable millisecond latency even on 100M rows.', wireTitle: 'EXPLAIN', wire: 'Index Scan using orders_pkey (actual time=0.04 ms)' },
+          ]},
+          { label: 'LSM-Tree fast write + merge', steps: [
+            { from: 0, to: 2, pill: 'INSERT metric event', tone: 'ok', states: [['ACK fast!', 'ok'], ['Idle', 'neutral'], ['Append WAL+RAM', 'ok']], title: 'Sequential append — zero random disk seek!', body: 'Writes land in MemTable (RAM) + sequential WAL immediately.', why: 'Absorbs massive write-heavy telemetry/chat ingestion!', wireTitle: 'Write path', wire: 'WAL append + MemTable insert -> ACK (<1 ms!)' },
+            { from: 2, to: 2, pill: 'Flush SSTable + Compact', tone: 'warn', states: [['Done', 'ok'], ['Idle', 'neutral'], ['Merging files...', 'warn']], title: 'Background compaction merges SSTables', body: 'Keeps read file counts bounded and drops old deleted tombstones.', why: 'Trades background CPU/IO compaction for blistering write speed!', wireTitle: 'Compaction', wire: 'merge(SST_L0, SST_L1) -> SST_L1_new' },
+          ]},
+        ]
+      });
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why does a composite index on `(user_id, created_at DESC)` help `WHERE user_id = 42 ORDER BY created_at DESC`?', o: ['It compresses strings', 'Leftmost-prefix rule: equality jumps straight to user 42, already sorted by `created_at DESC`!', 'It disables WAL', 'It skips ACID'], a: 1, ok: 'Exact! Put equality columns first, range/sort columns last.', no: 'B-Tree keys sort left-to-right across index columns.' },
+        { q: 'Why is an LSM-Tree usually faster than a B-Tree for massive append-only write workloads?', o: ['LSM skips disk forever', 'LSM turns random writes into sequential RAM + WAL appends, flushing sorted SSTables later!', 'B-Trees forbid inserts', 'LSM deletes old rows instantly'], a: 1, ok: 'Spot on! Sequential I/O vastly outpaces random page rewrites.', no: 'LSM avoids random in-place disk updates on every write.' },
+        { q: 'What is the hidden downside of adding 14 indexes onto a single busy PostgreSQL table?', o: ['SELECT stops working', 'Every `INSERT`/`UPDATE` must update all 14 indexes — slowing writes and eating RAM/disk!', 'Primary keys break', 'TLS expires'], a: 1, ok: 'Yes! Indexes always trade write cost & space for faster reads.', no: 'Only index columns that actually serve real hot queries!' },
+        { q: 'Which query prevents PostgreSQL from using a plain B-Tree index on `email`?', o: ['`WHERE email = \'a@b.com\'`', '`WHERE LOWER(email) = \'a@b.com\'` (without a matching expression index!)', '`WHERE email LIKE \'priya%\'`', '`ORDER BY email LIMIT 10`'], a: 1, ok: 'Exact! Wrapping the column hides it from the sorted index.', no: 'Functions or leading `%` wildcards bypass standard B-Tree lookups!' },
+        { q: 'Does PostgreSQL automatically create an index on `FOREIGN KEY` columns?', o: ['Yes always', 'No! It auto-indexes `PRIMARY KEY` and `UNIQUE`, NOT foreign keys — add them yourself!', 'Only on integers', 'Only on replicas'], a: 1, ok: 'Spot on! Missing FK indexes cause slow joins & cascading delete scans.', no: 'Explicitly create indexes on frequently joined FK columns.' },
+        { q: 'How do you build a new index on a live busy PostgreSQL table without blocking writes?', o: ['`CREATE INDEX CONCURRENTLY`', 'Drop the table first', 'Disable WAL', 'Run inside `BEGIN...COMMIT`'], a: 0, ok: 'Yes! `CONCURRENTLY` avoids holding write-blocking locks during build.', no: 'Plain `CREATE INDEX` locks writes until the whole index finishes!' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

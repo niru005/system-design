@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 0.2: IP Addresses &amp; Ports | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="02">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>0.2 IP addresses &amp; ports</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 0: Foundations</a><span>/</span><span>Lesson 0.2</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 0.2 · Phase 0 How the Internet Talks</div>
+          <h1>IP addresses &amp; ports</h1>
+          <p class="hero-lead">How does a packet find the exact right computer on Earth — and then the exact right program running <em>inside</em> that computer? One pair of numbers does both jobs: <strong>IP address + port</strong>.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">Builds on 0.1</span>
+            <span class="meta-pill">RFC 791, RFC 8200 &amp; RFC 5737</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Explain why IP addresses alone aren't enough and why ports exist.</li>
+            <li>Tell IPv4, IPv6, public IPs, and private IPs (<code>10.x</code>, <code>127.0.0.1</code>) apart.</li>
+            <li>Recognize the 6 everyday ports (<code>53</code>, <code>80</code>, <code>443</code>, <code>5432</code>, <code>6379</code>, <code>8080</code>).</li>
+            <li>Debug <code>Address already in use</code> and <code>Connection refused</code> errors instantly!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="analogy">
+        <h2 class="sec-h" data-toc="Street & apartment"><span class="sec-num">1</span>The problem this solves</h2>
+        <p>Imagine an apartment building hosting a bakery (HTTP), a secure bank vault (HTTPS), a Java office (Spring Boot), and a file room (PostgreSQL) — all on the exact same physical server. If a parcel only had the street address, the mail carrier wouldn't know which door to knock on!</p>
+        <p>An <strong>IP address</strong> gets the packet to the right machine (the building). The <strong>port number (0–65535)</strong> is the apartment number telling the operating system <em>which running program</em> should receive it.</p>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>IPv4</strong><p>32-bit address written as 4 numbers (0–255). Gives ~4.3 billion addresses — almost completely exhausted globally!</p><div class="v-ex"><code>198.51.100.42</code> (documentation range from RFC 5737).</div></div>
+          <div class="vocab-card"><strong>IPv6</strong><p>128-bit address using hex groups — gives 3.4 × 10^38 addresses (practically unlimited!).</p><div class="v-ex"><code>2001:db8::42</code> (documentation prefix).</div></div>
+          <div class="vocab-card"><strong>Loopback (<code>127.0.0.1</code>)</strong><p>Special "talk to myself" address (<code>localhost</code>) that never leaves your computer's network stack.</p><div class="v-ex">Only programs on the same machine can reach it!</div></div>
+          <div class="vocab-card"><strong>Private IP</strong><p>Addresses reserved for home Wi-Fi or cloud VPCs (<code>10.x</code>, <code>172.16–31.x</code>, <code>192.168.x</code>).</p><div class="v-ex">Keep databases &amp; Redis on private IPs only!</div></div>
+          <div class="vocab-card"><strong>Port (0–65535)</strong><p>16-bit number picking one listening program inside a machine. Ports 0–1023 are well-known system ports.</p><div class="v-ex"><code>443</code> HTTPS · <code>5432</code> PostgreSQL · <code>6379</code> Redis.</div></div>
+          <div class="vocab-card"><strong>Bind address (<code>0.0.0.0</code>)</strong><p>Tells a server to listen on <em>all</em> network interfaces — vs. <code>127.0.0.1</code> which stays local-only!</p><div class="v-ex">Docker containers often need <code>0.0.0.0</code> to accept external traffic.</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="IPv4 vs. IPv6 & Public vs. Private"><span class="sec-num">3</span>IPv4 vs. IPv6 &amp; public vs. private</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>Public IP (internet-reachable)</h3>
+            <p>Unique across the whole internet — like a building's real street address. Load balancers &amp; reverse proxies expose public IPs on port <code>443</code>.</p>
+          </div>
+          <div class="cmp-card"><h3>Private / Loopback IP (internal only)</h3>
+            <p><code>10.x.x.x</code>, <code>192.168.x.x</code>, and <code>127.0.0.1</code> cannot be reached directly from the public internet — ideal for PostgreSQL, Redis, and internal Java APIs!</p>
+          </div>
+        </div>
+        <div class="tbl-wrap"><table class="ed-tbl">
+          <thead><tr><th>Port</th><th>Usual Service</th><th>Public or Private?</th></tr></thead>
+          <tbody>
+            <tr><td><code>53</code></td><td>DNS (domain name lookup)</td><td>Public resolvers / internal VPC DNS</td></tr>
+            <tr><td><code>80</code></td><td>HTTP (unencrypted web — usually redirects to 443)</td><td>Public edge (redirect only!)</td></tr>
+            <tr><td><code>443</code></td><td>HTTPS (TLS-encrypted web &amp; APIs)</td><td>Public front door!</td></tr>
+            <tr><td><code>8080</code></td><td>Java Spring Boot / app server</td><td><strong>Private only</strong> (behind Nginx/LB)</td></tr>
+            <tr><td><code>5432</code></td><td>PostgreSQL database</td><td><strong>Private only!</strong> Never expose!</td></tr>
+            <tr><td><code>6379</code></td><td>Redis in-memory cache</td><td><strong>Private only!</strong> Never expose!</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section class="sec" id="classify">
+        <h2 class="sec-h" data-toc="Match the port"><span class="sec-num">4</span>Practice: which port does this traffic knock on?</h2>
+        <div id="portClassifier"></div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch port routing"><span class="sec-num">5</span>Watch the OS route packets by port number</h2>
+        <div id="portPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">6</span>Failure lab: 3 everyday IP &amp; port errors</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">ERROR 1 · BIND EXCEPTION</span><h4><code>Address already in use (:8080)</code></h4></div>
+            <p>Starting your Java server crashes immediately before serving a single request.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Another process (often a forgotten previous run!) is already listening on port <code>8080</code>. Two programs cannot own the exact same IP:port simultaneously. Stop the old process or pick another port.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">ERROR 2 · CONNECTION REFUSED</span><h4>Instant rejection hitting <code>:5432</code></h4></div>
+            <p>Your app immediately gets <code>Connection refused</code> — no 5-second timeout wait!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>The machine itself is reachable, yet <strong>no program is listening</strong> on port <code>5432</code> (or it bound only to <code>127.0.0.1</code> while you connected over another IP!). Start PostgreSQL and check its bind address.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">ERROR 3 · DOCKER LOCALHOST</span><h4>Container app works inside container, unreachable outside!</h4></div>
+            <p>A server bound to <code>127.0.0.1:8080</code> inside Docker refuses requests forwarded from the host machine.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Inside a container, <code>127.0.0.1</code> means only <em>that container itself</em>! Bind to <code>0.0.0.0:8080</code> inside the container and restrict exposure with Docker/firewall rules on the host.</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">7</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Memorize the 6 everyday ports (<code>53</code>, <code>80</code>, <code>443</code>, <code>5432</code>, <code>6379</code>, <code>8080</code>).</li>
+            <li>Expose <strong>only <code>443</code></strong> (plus redirect <code>80</code>) publicly through a hardened proxy or load balancer.</li>
+            <li>Bind databases and caches strictly to private VPC/internal IPs.</li>
+            <li>Notice <em>refused</em> (instant error: nothing listening) vs. <em>timeout</em> (firewall drop / dead host!).</li>
+            <li>Read documentation IPs cleanly (<code>198.51.100.x</code> / <code>2001:db8::</code>) without hardcoding real IPs in apps!</li>
+            <li>Use DNS names instead of raw IPs so servers can be replaced freely.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't expose PostgreSQL (<code>5432</code>) or Redis (<code>6379</code>) directly to <code>0.0.0.0</code> on the open internet!</li>
+            <li>Don't hardcode server IP addresses inside mobile apps or config files (use DNS!).</li>
+            <li>Don't expect two apps to listen on the exact same IP + port at the same time.</li>
+            <li>Don't confuse private home IP <code>192.168.1.5</code> with your public internet IP.</li>
+            <li>Don't forget IPv6 exists — accept dual-stack traffic cleanly on modern cloud LBs!</li>
+            <li>Don't mix up <code>127.0.0.1</code> inside a container with the host laptop's <code>127.0.0.1</code>.</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">8</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">9</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>IP address</strong> = building (machine); <strong>Port (0–65535)</strong> = apartment (program).</li>
+          <li><strong>IPv4</strong> (~4.3B) is tiny; <strong>IPv6</strong> (128-bit) gives practically unlimited addresses.</li>
+          <li>Keep databases (<code>5432</code>) and Redis (<code>6379</code>) strictly on private IPs — never exposed publicly!</li>
+          <li><strong>Connection refused</strong> = instant reply (nothing listening); <strong>Timeout</strong> = silence (dropped/dead host).</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A teammate launches a new app exposing <code>:80</code>, <code>:443</code>, <code>:8080</code>, <code>:5432</code>, and <code>:6379</code> on a public IP. Which ports should be closed publicly — and why?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Close <strong><code>:8080</code></strong> (Java app), <strong><code>:5432</code></strong> (PostgreSQL), and <strong><code>:6379</code></strong> (Redis) publicly immediately! Keep only <code>:443</code> (and <code>:80</code> solely redirecting to HTTPS) open at the reverse proxy/LB. Leaving Redis or Postgres open invites automated bots to wipe or ransom data within minutes.</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://datatracker.ietf.org/doc/html/rfc791" target="_blank" rel="noopener noreferrer"><strong>RFC 791 — IPv4</strong><span>Original internet addressing specification.</span></a>
+          <a class="ref-card" href="https://datatracker.ietf.org/doc/html/rfc8200" target="_blank" rel="noopener noreferrer"><strong>RFC 8200 — IPv6</strong><span>Modern 128-bit addressing standard.</span></a>
+          <a class="ref-card" href="https://datatracker.ietf.org/doc/html/rfc5737" target="_blank" rel="noopener noreferrer"><strong>RFC 5737 — Documentation IPs</strong><span>Reserved example IP ranges like <code>198.51.100.0/24</code>.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="0-1-client-server.html">← 0.1 Client, server &amp; network</a><a class="btn-solid" href="0-3-dns.html">0.3 DNS: internet phonebook →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createClassifier('portClassifier', 'Which port number?', ['53', '80', '443', '5432', '6379'], [
+        { title: 'Encrypted website API call (HTTPS)', desc: 'Protected with TLS 1.3.', ans: '443', why: 'Standard HTTPS port for all modern secure web traffic.' },
+        { title: 'DNS domain lookup (`shop.example → IP`)', desc: 'Translating a human name.', ans: '53', why: 'DNS resolvers listen on port 53 (usually UDP, TCP for large replies).' },
+        { title: 'PostgreSQL database query', desc: 'Should stay private inside VPC!', ans: '5432', why: 'PostgreSQL default port — never expose publicly.' },
+        { title: 'Redis in-memory cache lookup', desc: 'Super-fast internal key/value.', ans: '6379', why: 'Redis default port — keep strictly on private network.' },
+        { title: 'Plain unencrypted HTTP redirect', desc: 'Sends users straight to HTTPS.', ans: '80', why: 'Plain HTTP defaults to port 80 (modern sites just redirect to 443).' },
+      ]);
+      SDEngine.createSeqPlayer('portPlayer', {
+        lanes: [
+          { icon: '💻', name: 'Client', sub: 'Sends to IP:port' },
+          { icon: '🖧', name: 'OS Kernel', sub: 'Reads port #' },
+          { icon: '🛡', name: 'Nginx :443', sub: 'Public HTTPS' },
+          { icon: '🐘', name: 'Postgres :5432', sub: 'Private only!' },
+        ],
+        chapters: [
+          { label: 'Public HTTPS (:443 OK)', steps: [
+            { from: 0, to: 1, pill: '198.51.100.42:443', states: [['Calling', 'info'], ['Checking table', 'info'], ['Listening ✓', 'ok'], ['Private only', 'neutral']], title: 'Packet arrives at host IP', body: 'OS inspects destination port `443` and checks which process owns it.', why: 'One IP hosts dozens of distinct programs cleanly!', wireTitle: 'Socket table', wire: '0.0.0.0:443     -> nginx (PID 812)\n127.0.0.1:5432  -> postgres (PID 904)' },
+            { from: 1, to: 2, pill: 'Delivered to Nginx', tone: 'ok', states: [['Connected ✓', 'ok'], ['Routed ✓', 'ok'], ['TLS OK ✓', 'ok'], ['Protected ✓', 'ok']], title: 'Routed straight to Nginx', body: 'TLS decrypts safely at the edge; Postgres isn\'t even exposed.', why: 'Clean security boundary!', wireTitle: 'Result', wire: 'HTTP/2 200 OK via :443' },
+          ]},
+          { label: 'Blocked DB (:5432 rejected)', steps: [
+            { from: 0, to: 1, pill: '198.51.100.42:5432', tone: 'bad', dropAt: 0.8, states: [['Blocked ✕', 'bad'], ['Private bind!', 'bad'], ['Unaffected', 'ok'], ['Safe ✓', 'ok']], title: 'External access to :5432 blocked!', body: 'Because Postgres bound only to `127.0.0.1` (and firewall blocks `:5432`), outsiders get rejected instantly!', why: 'Never expose internal databases publicly.', wireTitle: 'Error', wire: 'Connection refused (or firewall drop)' },
+          ]},
+        ]
+      });
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why do servers need port numbers in addition to IP addresses?', o: ['IPs only allow 1 website per country', 'One server runs multiple programs (web, DB, cache) — ports let the OS hand each packet to the exact right program!', 'Ports encrypt HTTP payloads', 'IPs work only on Wi-Fi'], a: 1, ok: 'Exact! IP = building address; port = apartment/door number.', no: 'Ports distinguish multiple services sharing one single IP address.' },
+        { q: 'What does `127.0.0.1` (`localhost`) mean?', o: ['Google\'s primary DNS server', 'The local loopback address — traffic never leaves the current machine!', 'An invalid IP address', 'Your Wi-Fi router\'s public IP'], a: 1, ok: 'Spot on! Only processes on that same machine can reach `127.0.0.1`.', no: '`127.0.0.1` always loops straight back to the current OS.' },
+        { q: 'Your Java app crashes on startup with `Address already in use: 8080`. What happened?', o: ['Port 8080 is forbidden in Java', 'Another running process is already bound to port 8080 on that machine', 'DNS expired', 'The database is empty'], a: 1, ok: 'Yes! Stop the earlier process or switch ports.', no: 'Two processes cannot bind the exact same IP + port together.' },
+        { q: 'How does `Connection refused` usually differ from a `Timeout`?', o: ['They are identical', 'Refused = fast active rejection (nothing listening); Timeout = silence (host down or firewall dropping packets)', 'Refused happens only on HTTPS', 'Timeouts happen only locally'], a: 1, ok: 'Exact! Instant refusal vs. long silence tells you immediately where to look!', no: 'Active RST/refusal returns instantly; dropped packets time out slowly.' },
+        { q: 'Why must a server inside Docker bind to `0.0.0.0:8080` instead of `127.0.0.1:8080` to accept host traffic?', o: ['Docker removes port 8080 otherwise', 'Inside a container, `127.0.0.1` accepts connections only from inside that container itself!', '`0.0.0.0` encrypts HTTP', 'Docker only speaks IPv6'], a: 1, ok: 'Spot on! Classic Docker debugging win.', no: 'Container loopback is isolated from the host machine.' },
+        { q: 'Which pair of ports should NEVER be open directly to the public internet?', o: ['`80` and `443`', '`5432` (PostgreSQL) and `6379` (Redis)', '`443` and `53`', '`443` and `80`'], a: 1, ok: 'Yes! Keep databases and caches strictly on private VPC networks.', no: 'Exposing DB/cache ports publicly invites instant automated attacks.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

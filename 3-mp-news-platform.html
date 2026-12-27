@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Phase 3 Mini Project: News &amp; Blog Platform (100K Readers) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="3mp">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>Mini Project: News Platform</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 3</a><span>/</span><span>Mini project</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Phase 3 Mini Project · Putting 3.1–3.7 Together</div>
+          <h1>News &amp; Blog Platform (100K readers/day)</h1>
+          <p class="hero-lead"><strong>First rule of capacity math:</strong> 100,000 daily readers averages just <strong>~1.2 readers/sec!</strong> The real engineering challenge is surviving a <strong>100×–300× viral breaking-news spike</strong> without melting PostgreSQL — while letting editors fix typos globally within seconds.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 28 minutes</span>
+            <span class="meta-pill">Phase 3 Capstone</span>
+            <span class="meta-pill">CDN + LB + N+1 + Redis + 429</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>Architecture goals</h3>
+          <ul class="goals-list">
+            <li>Serve viral articles worldwide in <strong>&lt;50 ms</strong> at CDN edge PoPs.</li>
+            <li>Protect PostgreSQL with <strong>Redis Cache-Aside + Singleflight + TTL jitter</strong>.</li>
+            <li>Scale stateless Java pods behind redundant L7 LB with <strong>N+1 headroom</strong>.</li>
+            <li>Push editor typo fixes live in ~10 seconds via <strong>targeted Redis DEL + CDN purge</strong>!</li>
+            <li>Stop aggressive scraper floods politely with <strong>429 + Retry-After</strong>.</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="calc">
+        <h2 class="sec-h" data-toc="Capacity math & viral spike"><span class="sec-num">1</span>Capacity math: survive the breaking-news spike!</h2>
+        <p>Drag <strong>Viral Spike Multiplier</strong> upward to watch calm daily traffic explode — then toggle <strong>CDN</strong>, adjust <strong>Redis hit rate</strong>, and scale <strong>Java pods</strong> to keep both pods and PostgreSQL safely healthy!</p>
+        <div class="calc-card" aria-label="News platform viral spike simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="npDaily">Daily readers</label><span id="vDaily">100,000 / day</span></div>
+              <input type="range" id="npDaily" min="50000" max="1000000" step="50000" value="100000">
+            </div>
+            <div><div class="calc-row-top"><label for="npSpike">Viral spike multiplier</label><span id="vSpike">50×</span></div>
+              <input type="range" id="npSpike" min="1" max="300" step="5" value="50">
+            </div>
+            <div><div class="calc-row-top"><label for="npCdn">CDN edge cache (absorbs 90% public reads!)</label><span id="vCdn">ON</span></div>
+              <select id="npCdn">
+                <option value="0">OFF (all reads hit origin!)</option>
+                <option value="1" selected>ON (90% served at edge PoPs!)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="npPods">Stateless Java pods (250 req/s each)</label><span id="vPods">3 pods</span></div>
+              <input type="range" id="npPods" min="1" max="10" step="1" value="3">
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="npPeak">29 req/s</div><div class="calc-big-lbl">spike req/s reaching Java pods (avg total: <span id="npAvg">5.8</span> req/s!)</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="npPodLoad">4%</strong><span>load per Java pod</span></div>
+              <div class="calc-sub"><strong id="npDb">2 qps</strong><span>reaching Postgres (95% Redis hit)</span></div>
+            </div>
+            <div class="calc-note" id="npNote">With CDN ON + Redis 95% hit, even a 50× viral spike barely tickles PostgreSQL! Try turning CDN OFF!</div>
+            <p class="calc-disclaimer">Math: 100K daily readers ≈ 1.16 readers/s avg (~5 HTTP reqs/visit = 5.8 req/s avg). Simplified illustration — not guaranteed benchmarks.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Peak-to-average ratio</strong><p>How many times busier the worst minute is compared to the calm 24-hour average.</p><div class="v-ex">News sites easily jump <strong>50×–300×</strong> on breaking stories!</div></div>
+          <div class="vocab-card"><strong>Targeted purge</strong><p>Clearing <em>one specific article URL</em> on CDN + Redis instead of flushing the entire global cache.</p><div class="v-ex">Fixes typos in seconds with zero origin stampede!</div></div>
+          <div class="vocab-card"><strong>Multi-layer caching</strong><p>Stacking Browser → CDN Edge → Redis → PostgreSQL so each layer absorbs ~90%+ of misses!</p><div class="v-ex">10,000 req/s → 1,000 → 50 qps hitting Postgres!</div></div>
+          <div class="vocab-card"><strong>Read-heavy workload</strong><p>1,000+ reads for every 1 write — the exact dream scenario for aggressive caching &amp; CDNs!</p><div class="v-ex">News, blogs, Wikipedia, product catalogs!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="arch">
+        <h2 class="sec-h" data-toc="Full Phase 3 blueprint"><span class="sec-num">3</span>Complete Phase 3 architecture</h2>
+        <div class="cmp-card" style="margin-bottom:0.9rem;">
+          <h3>From browser → edge → fleet → cache → DB</h3>
+          <svg viewBox="0 0 640 116" aria-label="News platform Phase 3 architecture">
+            <rect x="10" y="34" width="84" height="44" rx="7" fill="#e6eff1" stroke="#245d6d" stroke-width="1.5"/><text x="52" y="54" text-anchor="middle" font-size="8.6" font-weight="800" fill="#1c2128">Readers</text><text x="52" y="67" text-anchor="middle" font-size="6.8" fill="#245d6d">Global web</text>
+            <line x1="94" y1="56" x2="122" y2="56" stroke="#245d6d" stroke-width="1.8"/>
+            <rect x="122" y="28" width="94" height="56" rx="8" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.6"/><text x="169" y="51" text-anchor="middle" font-size="8.8" font-weight="800" fill="#1c2128">CDN + WAF</text><text x="169" y="66" text-anchor="middle" font-size="6.8" fill="#22593a">90% edge hit!</text>
+            <line x1="216" y1="56" x2="246" y2="56" stroke="#2b6848" stroke-width="1.8"/>
+            <rect x="246" y="28" width="94" height="56" rx="8" fill="#f7eedc" stroke="#a87122" stroke-width="1.6"/><text x="293" y="51" text-anchor="middle" font-size="8.6" font-weight="800" fill="#1c2128">L7 LB + 429</text><text x="293" y="66" text-anchor="middle" font-size="6.8" fill="#7a4f12">Active-active</text>
+            <line x1="340" y1="56" x2="372" y2="56" stroke="#a87122" stroke-width="1.8"/>
+            <rect x="372" y="28" width="102" height="56" rx="8" fill="#eaebf3" stroke="#464878" stroke-width="1.6"/><text x="423" y="51" text-anchor="middle" font-size="8.6" font-weight="800" fill="#1c2128">3+ Java Pods</text><text x="423" y="66" text-anchor="middle" font-size="6.8" fill="#464878">Stateless N+1</text>
+            <line x1="474" y1="44" x2="512" y2="30" stroke="#2b6848" stroke-width="1.6"/>
+            <line x1="474" y1="68" x2="512" y2="82" stroke="#245d6d" stroke-width="1.6"/>
+            <rect x="512" y="10" width="114" height="38" rx="7" fill="#f7eedc" stroke="#a87122" stroke-width="1.5"/><text x="569" y="28" text-anchor="middle" font-size="8.2" font-weight="800" fill="#1c2128">Redis (95% hit)</text><text x="569" y="40" text-anchor="middle" font-size="6.6" fill="#7a4f12">LRU + Jitter</text>
+            <rect x="512" y="64" width="114" height="38" rx="7" fill="#e6eff1" stroke="#245d6d" stroke-width="1.5"/><text x="569" y="82" text-anchor="middle" font-size="8.2" font-weight="800" fill="#1c2128">PostgreSQL</text><text x="569" y="94" text-anchor="middle" font-size="6.6" fill="#245d6d">Source of truth</text>
+          </svg>
+        </div>
+      </section>
+
+      <section class="sec" id="mindset">
+        <h2 class="sec-h" data-toc="Think like an operator"><span class="sec-num">4</span>Breaking news hits #1 on social media — what breaks?</h2>
+        <div class="mindset-card">
+          <div class="mock-browser">
+            <div class="mock-bar">https://dailynews.example/breaking/eclipse</div>
+            <div class="mock-page">
+              <strong>ALERT: Traffic ×250!</strong>
+              <div>Readers: <code>18,000 concurrent</code></div>
+              <div style="margin-top:0.25rem;">Editor clicks: <code>Publish typo fix</code></div>
+              <span class="mock-btn">Check Every Layer</span>
+            </div>
+            <p class="mock-cap">Every single Phase 3 layer earns its keep right during this 10-minute surge!</p>
+          </div>
+          <div class="q-acc">
+            <details><summary>What stops 18,000 readers hitting Java pods?</summary><p><strong>CDN Edge Cache (3.6)!</strong> Public article HTML &amp; hashed images serve locally in ~18 ms — cutting origin traffic by ~90%!</p></details>
+            <details><summary>What if the CDN TTL expires right at peak?</summary><p><strong>Singleflight / origin shield + Redis Cache-Aside (3.4 &amp; 3.5)</strong> ensures only 1 request hits PostgreSQL instead of 2,000 identical SQL queries!</p></details>
+            <details><summary>How do readers see an editor's typo fix within ~10 seconds?</summary><p>Commit DB → <code>DEL article:eclipse</code> in Redis → call CDN <strong>targeted purge</strong> API for just that URL (never flush the entire CDN!).</p></details>
+            <details><summary>What happens if a subscriber logs in while Pod #1 deploys?</summary><p><strong>Stateless pods + Redis sessions (3.3) + N+1 rolling deploy (3.1)</strong> keep every subscriber signed in with zero 502s!</p></details>
+            <details><summary>What if a competitor's scraper fires 3,000 req/s?</summary><p><strong>Token Bucket rate limiter (3.7)</strong> returns <code>429 + Retry-After</code> at the edge before scrapers touch Redis or Postgres.</p></details>
+            <details><summary>What if a private subscriber page accidentally matches CDN rules?</summary><p>Prevent it permanently: mark authenticated endpoints <code>Cache-Control: private, no-store</code>!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch all 3 scenarios"><span class="sec-num">5</span>Watch: viral read, typo fix &amp; scraper flood!</h2>
+        <div id="mp3Player"></div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Phase 3 checklist"><span class="sec-num">6</span>Phase 3 production checklist</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Protected for spikes</h3><ul>
+            <li>CDN serving public articles &amp; hashed images/CSS/JS worldwide.</li>
+            <li>Active-active L7 LB wired to <code>/health/ready</code> with graceful draining.</li>
+            <li>Stateless Java pods with N+1 headroom across 2+ AZs.</li>
+            <li>Redis Cache-Aside + Singleflight + TTL jitter protecting Postgres.</li>
+            <li>Cluster-wide Redis Token Bucket returning <code>429 + Retry-After</code>.</li>
+            <li>Targeted CDN purge + Redis <code>DEL</code> on editor article updates!</li>
+            <li><code>private, no-store</code> on every subscriber-only endpoint!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Viral-spike killers</h3><ul>
+            <li>Sizing servers for 24h <em>average</em> req/s instead of peak viral bursts!</li>
+            <li>Keeping login sessions or uploaded photos on local pod disk.</li>
+            <li>Caching authenticated subscriber APIs on the public CDN!</li>
+            <li>Synchronized non-jittered TTLs causing midnight stampedes.</li>
+            <li>Purging the <em>entire</em> CDN cache on a single typo edit.</li>
+            <li>Running 2 pods at 90% CPU with zero N+1 headroom.</li>
+            <li>Unlimited scraping hammering PostgreSQL directly!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="done">
+        <h2 class="sec-h" data-toc="Phase 3 complete"><span class="sec-num">8</span>Phase 3 complete &amp; reading</h2>
+        <div class="takeaways"><h3>What you mastered in Phase 3</h3><ul>
+          <li>N+1 horizontal scaling, L4 vs. L7 load balancing, stateless sessions &amp; Redis vs. JWT trade-offs.</li>
+          <li>Cache-Aside/Write-Through/Write-Back, LRU vs. LFU eviction, Singleflight + jitter, CDNs &amp; Token Bucket rate limiting!</li>
+          <li>Next up: <strong>Phase 4 — Data Storage at Scale (B-Trees, LSM, ACID Isolation, Replicas, Sharding, Consistent Hashing &amp; NoSQL)!</strong></li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Explain first (before checking): you run 100K daily readers on 3 pods + Redis + CDN. A breaking article suddenly jumps to <strong>300× traffic</strong> AND the editor fixes a typo in the headline. Name the 3 steps in exact order that fix the headline safely without taking down PostgreSQL!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>1) Commit updated headline inside <strong>PostgreSQL</strong> first. 2) Execute <strong><code>DEL article:{slug}</code> in Redis</strong> so origin rebuilds fresh copy (with Singleflight preventing stampedes!). 3) Call the <strong>targeted CDN purge API</strong> for that exact URL only — leaving the other 99.9% of cached articles warm!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://www.cloudflare.com/learning/cdn/what-is-a-cdn/" target="_blank" rel="noopener noreferrer"><strong>Cloudflare — CDN Architecture</strong><span>How edge caching shields viral news origins.</span></a>
+          <a class="ref-card" href="https://redis.io/docs/latest/develop/reference/eviction/" target="_blank" rel="noopener noreferrer"><strong>Redis — Eviction &amp; Caching</strong><span>Keeping hot reads in RAM safely.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="3-7-rate-limiting.html">← 3.7 Rate limiting</a><a class="btn-solid" href="4-1-btrees-lsm-indexes.html">Continue to 4.1 (B-Trees, LSM &amp; indexes) →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const dEl = document.getElementById('npDaily'), sEl = document.getElementById('npSpike'), cEl = document.getElementById('npCdn'), pEl = document.getElementById('npPods');
+      function upd() {
+        const daily = +dEl.value, spike = +sEl.value, cdnOn = cEl.value === '1', pods = +pEl.value;
+        const avgReq = (daily * 5) / 86400;
+        const peakTotal = avgReq * spike;
+        const originReq = cdnOn ? peakTotal * 0.1 : peakTotal;
+        const podLoad = Math.round((originReq / (pods * 250)) * 100);
+        const dbQps = Math.max(1, Math.round(originReq * 0.05));
+        document.getElementById('vDaily').textContent = `${daily.toLocaleString()} / day`;
+        document.getElementById('vSpike').textContent = `${spike}×`;
+        document.getElementById('vCdn').textContent = cdnOn ? 'ON' : 'OFF';
+        document.getElementById('vPods').textContent = `${pods} pod${pods > 1 ? 's' : ''}`;
+        document.getElementById('npAvg').textContent = avgReq.toFixed(1);
+        document.getElementById('npPeak').textContent = `${Math.round(originReq).toLocaleString()} req/s`;
+        document.getElementById('npPodLoad').textContent = podLoad > 100 ? `${podLoad}% ✕` : `${podLoad}%`;
+        document.getElementById('npDb').textContent = `${dbQps.toLocaleString()} qps`;
+        document.getElementById('npNote').textContent = podLoad > 100
+          ? `OVERLOADED! Origin receives ${Math.round(originReq).toLocaleString()} req/s across ${pods} pod(s). Turn CDN ON or add pods!`
+          : `Smooth sailing! Avg is only ${avgReq.toFixed(1)} req/s, and even this ${spike}× viral spike stays safely inside capacity!`;
+      }
+      [dEl, sEl, cEl, pEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createSeqPlayer('mp3Player', {
+        lanes: [
+          { icon: '👥', name: 'Readers / Bot', sub: 'Global traffic' },
+          { icon: '🌍', name: 'CDN Edge', sub: '90% hit · 429' },
+          { icon: '☕', name: 'Java + Redis', sub: 'N+1 · 95% hit' },
+          { icon: '🐘', name: 'PostgreSQL', sub: 'Source of truth' },
+        ],
+        chapters: [
+          { label: 'Breaking story (CDN HIT)', steps: [
+            { from: 0, to: 1, pill: 'GET /breaking/eclipse', tone: 'ok', states: [['18 ms ✓', 'ok'], ['Edge HIT!', 'ok'], ['0 work! ✓', 'ok'], ['0 work! ✓', 'ok']], title: 'Served straight from local city edge!', body: '90% of breaking-news traffic never even touches your origin cloud!', why: 'Huge cost & latency win during viral surges.', wireTitle: 'Edge reply', wire: 'cf-cache-status: HIT (18 ms)' },
+          ]},
+          { label: 'Editor typo fix (targeted purge)', steps: [
+            { from: 2, to: 3, pill: '1. UPDATE article SQL', states: [['Reading old', 'neutral'], ['Cached v1', 'neutral'], ['Saving...', 'info'], ['Updated v2 ✓', 'ok']], title: 'Commit new headline in PostgreSQL first', body: 'Durable source of truth always updates first!', why: 'Prevents caching uncommitted/stale text.', wireTitle: 'SQL', wire: 'UPDATE articles SET title=... WHERE slug=\'eclipse\'' },
+            { from: 2, to: 1, pill: '2. DEL Redis + Purge URL', tone: 'ok', states: [['Next gets v2 ✓', 'ok'], ['Purged 1 URL ✓', 'ok'], ['Redis DEL ✓', 'ok'], ['Calm ✓', 'ok']], title: 'Targeted purge refreshes just 1 story!', body: 'Other 99.9% of cached articles remain warm — zero origin stampede!', why: 'Instant editorial control without losing cache protection.', wireTitle: 'Purge API', wire: 'REDIS DEL article:eclipse\nCDN PURGE /breaking/eclipse' },
+          ]},
+          { label: 'Scraper flood (429 blocked)', steps: [
+            { from: 0, to: 1, pill: '3,000 req/s scraper!', tone: 'bad', states: [['429 STOP ✕', 'bad'], ['Rate limited!', 'bad'], ['Protected ✓', 'ok'], ['Protected ✓', 'ok']], title: 'Blocked politely at the edge!', body: 'Token Bucket returns `429 + Retry-After` — real readers stay fast!', why: 'Defense in depth at the outermost layer.', wireTitle: 'Blocked', wire: 'HTTP/2 429 Too Many Requests\nRetry-After: 10' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: '100,000 daily readers averages roughly how many readers per second?', o: ['1,000/sec', '~1.15/sec (average is tiny — viral spikes dominate sizing!)', '100/sec', '50,000/sec'], a: 1, ok: 'Exact! Always size for viral bursts, never sleepy 24h averages!', no: '`100,000 / 86,400 s ≈ 1.15 readers/sec`.' },
+        { q: 'Which single layer absorbs ~90% of public breaking-news read spikes globally?', o: ['A bigger SQL column', 'CDN edge caching!', 'Removing TLS', 'Fixed Window'], a: 1, ok: 'Spot on! Shields both Java pods and PostgreSQL.', no: 'CDNs serve public reads closest to users worldwide.' },
+        { q: 'Safest way to push an editor\'s typo fix live without causing a global origin stampede?', o: ['Purge the entire CDN', 'Commit DB → DEL Redis key → targeted CDN purge of that 1 URL only!', 'Disable caching forever', 'Restart Postgres'], a: 1, ok: 'Yes! Keeps the other 99.9% of cached articles hot.', no: 'Targeted invalidation beats nuking the entire cache.' },
+        { q: 'Which defense prevents 4,000 misses from hammering DB simultaneously when a hot article expires?', o: ['Disabling DNS', 'Singleflight coalescing + jittered TTL!', 'Sticky sessions', 'Write-Back'], a: 1, ok: 'Exact! Stops thundering-herd stampedes.', no: 'Only 1 leader rebuilds while other misses share it.' },
+        { q: 'Why keep a rate limiter (`429`) in front of public news APIs?', o: ['To slow human readers', 'To stop aggressive bots/scrapers from starving real readers & origin servers!', 'To encrypt HTML', 'To compress JPEGs'], a: 1, ok: 'Spot on! Fair capacity for legitimate traffic.', no: 'Throttling blocks abusive floods cheaply.' },
+        { q: 'Even with CDN ON, why run at least 2–3 stateless Java pods across AZs?', o: ['CDN requires 3 pods for TLS', 'So dynamic routes, cache misses & deploys survive 1 pod or AZ outage cleanly!', 'Compresses PNGs', 'Required by RFC 9111'], a: 1, ok: 'Yes! N+1 eliminates single points of failure.', no: 'Redundant origin pods keep uncached & dynamic requests resilient.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Phase 6 Mini Project: Thread-Safe Ride Dispatch Engine | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="6mp">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>Mini project: Ride dispatch</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 6: LLD &amp; Concurrency</a><span>/</span><span>Mini Project</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Phase 6 Capstone · Concurrency + Clean Java LLD</div>
+          <h1>Mini project: Ride-Matching &amp; Dispatch Engine</h1>
+          <p class="hero-lead">Combine <strong>every single Phase 6 tool</strong> into one realistic Java engine: a clean <strong><code>RideState</code> state machine</strong>, atomic <strong><code>compareAndSet</code></strong> so 2 drivers can NEVER accept the same ride simultaneously, a bounded <strong><code>ArrayBlockingQueue</code></strong> offer pipeline, parallel <strong><code>CompletableFuture</code> ETA lookups</strong> with timeouts, and <strong>Java 21 Virtual Threads</strong> for I/O waiting!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 25 minutes</span>
+            <span class="meta-pill">Combines 6.1–6.8</span>
+            <span class="meta-pill">CAS + Queue + CF + FSM</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Arbitrate simultaneous driver acceptances cleanly with <strong><code>AtomicReference.compareAndSet()</code></strong> (zero double-assign!).</li>
+            <li>Prevent memory blowups under rush-hour bursts using a <strong>bounded <code>ArrayBlockingQueue</code></strong>.</li>
+            <li>Fan out parallel ETA lookups cleanly with <strong><code>CompletableFuture</code> + timeout fallback</strong>.</li>
+            <li>Handle offer timeouts cleanly so an unresponsive driver never traps a rider forever!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="arch">
+        <h2 class="sec-h" data-toc="Dispatch architecture"><span class="sec-num">1</span>Inside the thread-safe dispatch engine</h2>
+        <div class="cmp-card">
+          <svg viewBox="0 0 640 122" aria-label="Ride dispatch concurrency architecture">
+            <rect x="10" y="34" width="112" height="54" rx="7" fill="#e6eff1" stroke="#245d6d" stroke-width="1.6"/><text x="66" y="55" text-anchor="middle" font-size="8.4" font-weight="800" fill="#1a4c59">Rider App</text><text x="66" y="69" text-anchor="middle" font-size="6.7" fill="#245d6d">RequestRide(loc)</text>
+            <line x1="122" y1="61" x2="154" y2="61" stroke="#245d6d" stroke-width="1.8"/>
+            <rect x="154" y="28" width="132" height="66" rx="7" fill="#f7eedc" stroke="#a87122" stroke-width="1.6"/><text x="220" y="49" text-anchor="middle" font-size="8.2" font-weight="800" fill="#7a4f12">ArrayBlockingQueue</text><text x="220" y="64" text-anchor="middle" font-size="6.7" fill="#7a4f12">Bounded (cap=500)</text><text x="220" y="78" text-anchor="middle" font-size="6.3" fill="#7a5b2b">Backpressure ✓</text>
+            <line x1="286" y1="61" x2="318" y2="61" stroke="#2b6848" stroke-width="1.8"/>
+            <rect x="318" y="20" width="144" height="82" rx="7" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.8"/><text x="390" y="41" text-anchor="middle" font-size="8.2" font-weight="800" fill="#22593a">Dispatcher Worker</text><text x="390" y="57" text-anchor="middle" font-size="6.6" fill="#22593a">CF fan-out ETA (timeout!)</text><text x="390" y="71" text-anchor="middle" font-size="6.6" fill="#22593a">Virtual Threads for I/O</text><text x="390" y="85" text-anchor="middle" font-size="6.5" font-weight="700" fill="#2b6848">Scheduled 15s timeout</text>
+            <line x1="462" y1="45" x2="494" y2="34" stroke="#464878" stroke-width="1.6"/>
+            <line x1="462" y1="77" x2="494" y2="88" stroke="#9c3838" stroke-width="1.6"/>
+            <rect x="494" y="14" width="136" height="40" rx="7" fill="#eaebf3" stroke="#464878" stroke-width="1.6"/><text x="562" y="32" text-anchor="middle" font-size="7.8" font-weight="800" fill="#464878">Driver A: accept()</text><text x="562" y="45" text-anchor="middle" font-size="6.4" fill="#464878">CAS OFFERED→ACCEPTED</text>
+            <rect x="494" y="68" width="136" height="40" rx="7" fill="#f6e5e5" stroke="#9c3838" stroke-width="1.6"/><text x="562" y="86" text-anchor="middle" font-size="7.8" font-weight="800" fill="#8f2d2d">Driver B: accept()</text><text x="562" y="99" text-anchor="middle" font-size="6.4" fill="#8f2d2d">Sees ACCEPTED → lost!</text>
+          </svg>
+        </div>
+      </section>
+
+      <section class="sec" id="sim">
+        <h2 class="sec-h" data-toc="Driver accept race simulator"><span class="sec-num">2</span>Interactive: race 2 drivers claiming the exact same ride!</h2>
+        <div class="calc-card" aria-label="Ride acceptance CAS race simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="rdMode">Acceptance arbitration</label><span id="vRdMd">CAS (SAFE ✓)</span></div>
+              <select id="rdMode">
+                <option value="unsafe">Check-then-set (if state==OFFERED set ACCEPTED — BUG!)</option>
+                <option value="cas" selected>AtomicReference.compareAndSet(OFFERED, ACCEPTED) ✓</option>
+              </select>
+            </div>
+            <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+              <button type="button" class="btn-solid" id="btnRdRace">Fire Driver A &amp; B simultaneously!</button>
+              <button type="button" class="btn-out" id="btnRdTimeout">Simulate 15s Offer Timeout</button>
+              <button type="button" class="btn-out" id="btnRdReset">Reset Ride</button>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="rdState">OFFERED</div><div class="calc-big-lbl">Authoritative Ride #42 state</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="rdDriver">None yet</strong><span>Assigned driver</span></div>
+              <div class="calc-sub"><strong id="rdDupes">0 double-assigns</strong><span>Both told "you won"?</span></div>
+            </div>
+            <div class="calc-note" id="rdNote">Click "Fire Driver A &amp; B simultaneously!" — compare safe CAS vs. broken check-then-set!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Atomic Java accept code"><span class="sec-num">3</span>Java: atomic driver acceptance + immutable state record</h2>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Two drivers both arrive at Priya's pin!</span><span>BadRide.java</span></div>
+            <pre>if (ride.status == OFFERED) { // Both pass!
+  ride.status = ACCEPTED;
+  ride.driverId = driverId;   // Silent overwrite!
+  return true;
+}</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ Immutable snapshot + atomic CAS!</span><span>SafeRide.java</span></div>
+            <pre>record RideSnap(State state, String driverId) {}
+private final AtomicReference&lt;RideSnap&gt; ref =
+    new AtomicReference&lt;&gt;(new RideSnap(OFFERED, null));
+
+public boolean tryAccept(String driverId) {
+  RideSnap cur = ref.get();
+  if (cur.state() != OFFERED) return false;
+  return ref.compareAndSet(cur, new RideSnap(ACCEPTED, driverId));
+}</pre>
+          </div>
+        </div>
+        <div class="callout"><strong class="cl">JUnit stress-test pattern · Prove concurrency safety in 10 lines!</strong>Create <code>var gate = new CountDownLatch(1); var done = new CountDownLatch(20); var wins = new AtomicInteger();</code>. Spawn 20 threads calling <code>gate.await(); if (ride.tryAccept("D" + i)) wins.incrementAndGet();</code> — then call <code>gate.countDown(); done.await(); assertEquals(1, wins.get());</code>!</div>
+      </section>
+
+      <section class="sec" id="mindset">
+        <h2 class="sec-h" data-toc="Think like an operator"><span class="sec-num">4</span>Think like an operator: Rainstorm surge!</h2>
+        <div class="mindset-card">
+          <div class="mindset-head">
+            <span class="mh-dot" style="background:#9c3838"></span><span class="mh-dot" style="background:#a87122"></span><span class="mh-dot" style="background:#2b6848"></span>
+            <span class="mh-url">prod-ops · Bengaluru Rainstorm · Dispatch Health</span>
+          </div>
+          <div class="mindset-mock">
+            <div class="mm-box"><strong>Offer Queue</strong><span>488 / 500 full ⚠️ · Backpressure ready</span></div>
+            <div class="mm-box"><strong>ETA Fan-Out</strong><span>CF timeout 180 ms · Fallback = Haversine</span></div>
+            <div class="mm-box"><strong>CAS Collisions</strong><span>42 rejected losers · 0 double-assigns ✓</span></div>
+            <div class="mm-box"><strong>Offer Timeouts</strong><span>19 re-dispatched cleanly after 15s</span></div>
+          </div>
+          <div class="q-acc">
+            <details><summary>Offer queue hits 500/500 during sudden monsoon — why is returning <code>503</code> better than using an unbounded queue?</summary><p>Unbounded queues fill JVM heap until the ENTIRE dispatch pod crashes with OOM (dropping even already-matched rides!). Bounded backpressure rejects excess requests fast while keeping active rides alive.</p></details>
+            <details><summary>External Maps ETA API stalls to 2 seconds — does dispatch freeze?</summary><p>No! Each branch has <code>.completeOnTimeout(estimateHaversine(), 180, MILLISECONDS)</code> so ranking completes inside 180 ms using straight-line distance fallback!</p></details>
+            <details><summary>Across 6 Kubernetes dispatch pods, is JVM <code>AtomicReference.compareAndSet</code> enough alone?</summary><p><strong>NO!</strong> Just like BookMyShow (Lesson 6.7), JVM CAS guards threads inside <em>one</em> pod. Across 6 pods, back acceptance with PostgreSQL conditional <code>UPDATE ... WHERE status='OFFERED'</code> (or Redis atomic Lua)!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch full dispatch lifecycle"><span class="sec-num">5</span>Trace Driver A &amp; B racing — plus 15s timeout re-dispatch</h2>
+        <div id="rdPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">6</span>Failure lab: 3 dispatch bugs</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · MUTABLE Ride + SEPARATE DRIVER FIELD</span><h4>Set <code>state=ACCEPTED</code> with CAS, then wrote <code>this.driverId</code> on next line!</h4></div>
+            <p>A reader can observe <code>state == ACCEPTED</code> with <code>driverId == null</code>!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Pack <code>state</code> + <code>driverId</code> together inside one immutable <strong><code>record RideSnap(state, driverId)</code></strong> swapped atomically by <code>AtomicReference.compareAndSet</code>!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · MISSING OFFER TIMEOUT</span><h4>Driver A's phone lost signal — rider Priya waited 40 minutes in <code>OFFERED</code>!</h4></div>
+            <p>Without a scheduled timeout transitioning back to <code>REQUESTED</code>, the ride never re-offers.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Schedule a 15-second expiry check calling <code>compareAndSet(OFFERED, RETRYING)</code> so accepted rides stay safe while silent offers re-dispatch!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · USING synchronized ON VIRTUAL THREADS (JAVA 21)</span><h4>Heavy ETA socket calls inside <code>synchronized</code> pinned carrier threads!</h4></div>
+            <p>Throughput stalled even though Virtual Threads were enabled.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Keep all network I/O strictly <em>outside</em> locks — use immutable snapshots + CAS or <code>ReentrantLock</code> when needed!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Capstone checklist"><span class="sec-num">7</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Combine coupled fields (<code>state</code> + <code>driverId</code>) inside one immutable <code>record</code> with <code>AtomicReference</code> CAS!</li>
+            <li>Bound every internal queue (<code>ArrayBlockingQueue</code>) for real backpressure.</li>
+            <li>Attach timeouts + Haversine fallbacks to parallel <code>CompletableFuture</code> ETA calls.</li>
+            <li>Use a <strong>Strategy interface</strong> for matching (nearest ETA vs. highest-rated vs. EV-preferred).</li>
+            <li>Upgrade to shared PostgreSQL conditional <code>UPDATE</code> / Redis Lua when scaling past 1 JVM pod!</li>
+            <li>Stress-test <code>tryAccept()</code> with 20 threads + a <code>CountDownLatch</code> start gate proving exactly <strong>1 winner</strong>!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't mutate <code>state</code> and <code>driverId</code> in two separate non-atomic writes!</li>
+            <li>Don't assume single-JVM CAS replaces multi-pod database locking!</li>
+            <li>Don't run blocking HTTP/Maps calls inside locks or on <code>commonPool()</code>!</li>
+            <li>Don't forget a scheduled offer-timeout transition for silent/offline drivers.</li>
+            <li>Don't use unbounded queues or <code>Thread.sleep()</code> polling loops!</li>
+            <li>Don't forget to handle rider cancellations racing with driver acceptance (<code>CAS</code> handles both!).</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">8</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="done">
+        <h2 class="sec-h" data-toc="Phase 6 complete"><span class="sec-num">9</span>Phase 6 complete!</h2>
+        <div class="takeaways"><h3>Everything you built in Phase 6</h3><ul>
+          <li>6 Java thread states, JMM visibility vs. atomicity, happens-before &amp; CAS (6.1).</li>
+          <li>Coffman deadlocks, canonical lock order, <code>ReentrantLock</code>, bounded <code>BlockingQueue</code>, <code>CountDownLatch</code> &amp; <code>Semaphore</code> (6.2).</li>
+          <li>Bounded <code>ThreadPoolExecutor</code>, parallel <code>CompletableFuture</code> &amp; Java 21 Virtual Threads (6.3).</li>
+          <li>Full thread-safe Java LLDs: <strong>Rate Limiter, O(1) LRU Cache, Elevator LOOK, BookMyShow, Splitwise &amp; Ride Dispatch!</strong></li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A rider presses <strong>Cancel</strong> at the exact same millisecond Driver A presses <strong>Accept</strong>. How does your <code>RideSnap</code> <code>AtomicReference.compareAndSet()</code> resolve it cleanly — and what must the loser see on their screen?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Both transitions execute <code>ref.compareAndSet(cur, next)</code> expecting <code>cur.state() == OFFERED</code>! Whichever thread wins first flips state atomically to <code>ACCEPTED</code> or <code>CANCELLED</code>; the loser receives <code>false</code>, re-reads the winning state, and sees an honest message ("Ride was just cancelled" for Driver A, OR "Driver A already accepted — confirm cancel?" for Rider)! Zero ghost rides!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CompletableFuture.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 — CompletableFuture</strong><span>Parallel fan-out, timeouts &amp; recovery.</span></a>
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 — java.util.concurrent.atomic</strong><span>Lock-free CAS primitives for clean Java state machines.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="6-8-lld-expense-splitter-splitwise.html">← 6.8 LLD: Expense Splitter</a><a class="btn-solid" href="7-1-partial-failures-observability.html">Continue to 7.1 (Partial failures &amp; tracing) →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      let state = 'OFFERED', driver = 'None yet', dupes = 0;
+      function paint(msg) {
+        document.getElementById('rdState').textContent = state;
+        document.getElementById('rdDriver').textContent = driver;
+        document.getElementById('rdDupes').textContent = `${dupes} double-assign${dupes === 1 ? '' : 's'}`;
+        document.getElementById('vRdMd').textContent = document.getElementById('rdMode').value === 'cas' ? 'CAS (SAFE ✓)' : 'Check-then-set (BUG!)';
+        if (msg) document.getElementById('rdNote').textContent = msg;
+      }
+      document.getElementById('rdMode').addEventListener('change', () => paint());
+      document.getElementById('btnRdRace').addEventListener('click', () => {
+        if (state === 'ACCEPTED') { paint(`Ride already ACCEPTED by ${driver} — both new taps rejected cleanly!`); return; }
+        if (document.getElementById('rdMode').value === 'unsafe') {
+          state = 'CONFLICT!'; driver = 'Driver A AND B!'; dupes++;
+          paint('RACE BUG: Both threads saw state == OFFERED simultaneously! Two cabs drive to Priya!');
+        } else {
+          state = 'ACCEPTED'; driver = 'Driver A ✓';
+          paint('CAS WINNER: Driver A flipped OFFERED → ACCEPTED atomically! Driver B saw ACCEPTED and cleanly got false (offered next rider!).');
+        }
+      });
+      document.getElementById('btnRdTimeout').addEventListener('click', () => {
+        if (state === 'ACCEPTED') { paint(`Safe! Timeout checked CAS(OFFERED → RETRYING) which failed harmlessly because ${driver} already accepted!`); }
+        else { state = 'OFFERED'; driver = 'Re-offered to Driver C!'; paint('15s elapsed with no accept -> safely transitioned & re-offered to next nearest driver!'); }
+      });
+      document.getElementById('btnRdReset').addEventListener('click', () => { state = 'OFFERED'; driver = 'None yet'; dupes = 0; paint('Ride #42 reset to OFFERED.'); });
+
+      SDEngine.createSeqPlayer('rdPlayer', {
+        lanes: [
+          { icon: '🚗', name: 'Driver A', sub: 'Accepts @ t=1s' },
+          { icon: '🧠', name: 'RideSnap CAS', sub: 'AtomicReference' },
+          { icon: '🚗', name: 'Driver B', sub: 'Accepts @ t=1s' },
+          { icon: '⏱️', name: 'Timeout Job', sub: '15s timer' },
+        ],
+        chapters: [
+          { label: 'Two drivers race — exactly 1 wins!', steps: [
+            { from: 0, to: 1, pill: 'CAS(OFFERED → ACCEPTED, A)', tone: 'ok', states: [['WINNER ✓', 'ok'], ['ACCEPTED by A ✓', 'ok'], ['Racing...', 'info'], ['Timer set', 'neutral']], title: 'Step 1: Driver A wins atomic CAS!', body: 'State AND driverId flip together inside one immutable `RideSnap` record!', why: 'No reader ever sees `ACCEPTED` with `driverId == null`.', wireTitle: 'CAS #1', wire: 'compareAndSet(OFFERED, ACCEPTED/A) -> TRUE ✓' },
+            { from: 2, to: 1, pill: 'CAS(OFFERED → ACCEPTED, B)', tone: 'warn', states: [['En route ✓', 'ok'], ['ACCEPTED by A ✓', 'ok'], ['false (lost cleanly)', 'warn'], ['Timer set', 'neutral']], title: 'Step 2: Driver B loses cleanly (no double-assign!)', body: 'Expected `OFFERED`, found `ACCEPTED` — returns `false` instantly!', why: 'Driver B stays available for the next rider.', wireTitle: 'CAS #2', wire: 'compareAndSet(OFFERED, ACCEPTED/B) -> FALSE' },
+            { from: 3, to: 1, pill: 't=15s: CAS(OFFERED → RETRY)', tone: 'info', states: [['En route ✓', 'ok'], ['Still ACCEPTED/A ✓', 'ok'], ['Free', 'ok'], ['No-op safe ✓', 'ok']], title: 'Step 3: Late timer fires harmlessly!', body: 'Because the timer ALSO uses CAS expecting `OFFERED`, it cannot accidentally cancel Driver A\'s valid ride!', why: 'Race-free even against timers & cancellations!', wireTitle: 'Timeout CAS', wire: 'compareAndSet(OFFERED, RETRYING) -> FALSE (no-op!)' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why pack `state` and `driverId` inside one immutable `record RideSnap(state, driverId)` swapped with `AtomicReference`?', o: ['Saves 8 bytes', 'Guarantees both fields change *together* atomically so no thread ever observes `ACCEPTED` with `driverId == null`!', 'Replaces Kafka', 'Disables GC'], a: 1, ok: 'Exact! Immutable snapshots + CAS make multi-field transitions atomic and visible.', no: 'Two separate volatile writes still leave a torn-state window.' },
+        { q: 'When the 15-second offer timer wakes up, how does it avoid accidentally canceling a ride Driver A just accepted 1 ms earlier?', o: ['Use `Thread.sleep()`', 'Run `compareAndSet(OFFERED, RETRYING)` — which safely no-ops if state is already `ACCEPTED`!', 'Lock the whole JVM', 'Drop all rides'], a: 1, ok: 'Spot on! Timer + acceptance + cancellation all arbitrate cleanly via the exact same CAS.', no: 'Only transition if the state is still strictly `OFFERED`.' },
+        { q: 'How do you write a deterministic JUnit concurrency test proving `tryAccept()` lets EXACTLY 1 of 20 drivers win?', o: ['Use `CountDownLatch` start gate so all 20 threads hit `tryAccept()` simultaneously, then assert `winners == 1`!', 'Run sequentially in a for-loop', 'Sleep 5 seconds before each thread', 'Test with 1 thread only'], a: 0, ok: 'Yes! Classic Phase 6.2 start-gate testing pattern!', no: 'A start latch forces maximum real contention right on the same millisecond.' },
+        { q: 'Why keep an external Maps ETA call outside locks with `completeOnTimeout(haversine, 180, ms)`?', o: ['Maps requires UDP', 'So a slow/dead Maps API never blocks rider matching or pins Virtual/Platform worker threads!', 'To skip DNS', 'To compress PNGs'], a: 1, ok: 'Exact! Graceful fallback + fast bounded latency.', no: 'Never perform network I/O while holding locks or without timeouts.' },
+        { q: 'If the dispatch service scales out to 5 Kubernetes pods, what MUST replace the single-JVM `AtomicReference`?', o: ['Static global variable', 'A shared atomic store — e.g., PostgreSQL `UPDATE ... WHERE status=\'OFFERED\'` or Redis Lua!', 'A bigger `ArrayBlockingQueue`', 'More `volatile` fields'], a: 1, ok: 'Spot on! JVM atomics only coordinate threads inside ONE single pod.', no: 'Cross-pod exclusivity requires a shared database or Redis.' },
+        { q: 'Why bound the internal `ArrayBlockingQueue` to e.g. 500 pending ride requests during a monsoon surge?', o: ['To hide errors', 'To engage backpressure (`503` / retry) instead of filling heap until `OutOfMemoryError` crashes the whole pod!', 'To speed up `Math.sqrt`', 'To avoid HTTP/2'], a: 1, ok: 'Yes! Bounded queues protect active rides from cascading heap death.', no: 'Always cap in-memory queue sizes!' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

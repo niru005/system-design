@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 1.2: Web Servers, App Servers &amp; Reverse Proxies | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="12">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>1.2 Web &amp; reverse proxies</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 1</a><span>/</span><span>Lesson 1.2</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 1.2 · Phase 1 Single Server</div>
+          <h1>Web servers, app servers &amp; reverse proxies</h1>
+          <p class="hero-lead">In production, Java Spring Boot rarely faces the open internet alone. Engineers place a fast front desk — a <strong>reverse proxy</strong> like <strong>Nginx</strong> — right in front of it to handle TLS, static files, compression, timeouts, and slow mobile clients.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">Builds on 1.1</span>
+            <span class="meta-pill">NGINX &amp; MDN HTTP Intermediaries</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Tell a <strong>web server</strong> (static files) apart from an <strong>app server</strong> (Java business logic).</li>
+            <li>Tell a <strong>forward proxy</strong> (protects clients) apart from a <strong>reverse proxy</strong> (protects servers).</li>
+            <li>Configure Nginx's 4 core chores: TLS termination, compression, buffering &amp; timeouts.</li>
+            <li>Preserve real client IPs safely with trusted <code>X-Forwarded-For</code> headers!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Reverse proxy</strong><p>Sits in front of your backend servers, accepting public HTTPS and forwarding dynamic requests internally.</p><div class="v-ex">Nginx, Caddy, HAProxy, Envoy.</div></div>
+          <div class="vocab-card"><strong>Forward proxy</strong><p>Sits in front of <em>clients</em> (corporate network or VPN), hiding user IPs and filtering outbound sites.</p><div class="v-ex">Same middleman shape, opposite side of the internet!</div></div>
+          <div class="vocab-card"><strong>TLS termination</strong><p>Decrypting HTTPS once at Nginx so internal loopback HTTP to Java stays fast and certs live in one place.</p><div class="v-ex">Simplifies certificate rotation across many backend pods!</div></div>
+          <div class="vocab-card"><strong><code>X-Forwarded-For</code></strong><p>HTTP header carrying the user's real client IP because Java only sees <code>127.0.0.1</code> (Nginx!).</p><div class="v-ex">Trust it <em>only</em> when set by your own proxy!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Forward vs. reverse proxy"><span class="sec-num">2</span>Why Spring Boot doesn't face the open internet alone</h2>
+        <div class="callout"><strong class="cl">Analogy · Reception desk at an office</strong>Visitors never wander straight onto the 5th floor to tap engineers on the shoulder. They stop at the <strong>reception desk (reverse proxy)</strong>, which checks ID badges (TLS/auth), hands out brochures immediately (static files), and sends real questions upstairs to the right specialist (Java app server)!</div>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>Without reverse proxy</h3>
+            <svg viewBox="0 0 320 90" aria-label="Direct to Java">
+              <rect x="16" y="26" width="80" height="38" rx="7" fill="#e6eff1" stroke="#245d6d" stroke-width="1.5"/><text x="56" y="49" text-anchor="middle" font-size="9.5" font-weight="800" fill="#1c2128">Clients</text>
+              <line x1="96" y1="45" x2="210" y2="45" stroke="#9c3838" stroke-width="2" stroke-dasharray="4 3"/>
+              <text x="153" y="34" text-anchor="middle" font-size="7.8" font-weight="700" fill="#9c3838">Slow 2G + TLS + CSS</text>
+              <rect x="210" y="22" width="96" height="46" rx="7" fill="#f6e7e7" stroke="#9c3838" stroke-width="1.5"/><text x="258" y="43" text-anchor="middle" font-size="9.5" font-weight="800" fill="#1c2128">Java :8080</text><text x="258" y="56" text-anchor="middle" font-size="7.5" fill="#8f2d2d">Exposed &amp; busy!</text>
+            </svg>
+            <p>Slow mobile uploads tie up precious Java worker threads, and internal ports stay exposed directly to attackers.</p>
+          </div>
+          <div class="cmp-card"><h3>With Nginx reverse proxy</h3>
+            <svg viewBox="0 0 320 90" aria-label="Behind Nginx">
+              <rect x="10" y="26" width="66" height="38" rx="7" fill="#e6eff1" stroke="#245d6d" stroke-width="1.5"/><text x="43" y="49" text-anchor="middle" font-size="9" font-weight="800" fill="#1c2128">Clients</text>
+              <line x1="76" y1="45" x2="118" y2="45" stroke="#2b6848" stroke-width="2"/>
+              <rect x="118" y="22" width="84" height="46" rx="7" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="160" y="43" text-anchor="middle" font-size="9.2" font-weight="800" fill="#1c2128">Nginx :443</text><text x="160" y="56" text-anchor="middle" font-size="7.3" fill="#2b6848">TLS + static</text>
+              <line x1="202" y1="45" x2="238" y2="45" stroke="#245d6d" stroke-width="2"/>
+              <rect x="238" y="22" width="72" height="46" rx="7" fill="#ffffff" stroke="#245d6d" stroke-width="1.5"/><text x="274" y="43" text-anchor="middle" font-size="9" font-weight="800" fill="#1c2128">Java</text><text x="274" y="56" text-anchor="middle" font-size="7.3" fill="#626872">Private :8080</text>
+            </svg>
+            <p>Nginx absorbs TLS, serves CSS/images directly, buffers slow uploads, and keeps Java focused purely on fast API logic!</p>
+          </div>
+        </div>
+        <p>The two work together. If Nginx stops, users get connection errors even if Java is healthy. If Java crashes, Nginx stays up and can return a friendly <code>503</code> maintenance page instead of a blank timeout.</p>
+        <h3 style="font-size:0.94rem;font-weight:800;margin:0.95rem 0 0.3rem;color:var(--text);">What happens on the very first request</h3>
+        <p>Suppose Maya opens <code>https://acme-shop.example/checkout</code> from her phone on shaky 3G. Her browser completes TLS 1.3 with <strong>Nginx</strong> (port <code>443</code>). Nginx buffers her request body so the slow radio link never ties up a Java thread, then forwards plain HTTP over private loopback (<code>127.0.0.1:8080</code>) to Spring Boot — attaching <code>X-Forwarded-For</code> and <code>X-Forwarded-Proto: https</code>.</p>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch Nginx route"><span class="sec-num">3</span>Watch Nginx handle static vs. dynamic requests</h2>
+        <div id="proxyPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">4</span>Failure lab: 3 reverse-proxy misconfigurations</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">BUG 1 · RATE-LIMITING 127.0.0.1!</span><h4>One spammer accidentally rate-limits ALL users together!</h4></div>
+            <p>Spring Boot reads <code>req.getRemoteAddr()</code> behind Nginx and sees <code>127.0.0.1</code> for every visitor on Earth — locking out everyone when 1 bot hits the limit!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Have Nginx overwrite/set <code>X-Forwarded-For</code> and configure Spring Boot to trust forwarded headers <strong>only</strong> from your own proxy IP.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">BUG 2 · SPOOFED HEADER BYPASS</span><h4>Attacker bypasses IP rate limit by sending fake <code>X-Forwarded-For</code>!</h4></div>
+            <p>App blindly trusts the leftmost IP inside <code>X-Forwarded-For</code> — letting attackers invent a brand-new fake IP on every single request!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Only trust the IP appended by <em>your own</em> edge proxy (never user-supplied leftmost entries), and firewall <code>:8080</code> so nobody bypasses Nginx!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">BUG 3 · TOO-SHORT PROXY TIMEOUT</span><h4>Valid 12-second PDF report returns <code>504 Gateway Timeout</code></h4></div>
+            <p>Nginx cuts off a slow endpoint after 5 seconds even though Java finishes it cleanly — triggering duplicate retries!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Set sensible per-route timeouts (and move slow 12-second reports <strong>async</strong> — Lesson 1.4!).</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">5</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Terminate <strong>TLS 1.3</strong>, Brotli/gzip compression, and body-size caps at Nginx.</li>
+            <li>Serve static CSS/JS/images directly from Nginx (or a CDN) to spare Java threads!</li>
+            <li>Firewall internal app port (<code>8080</code>) so traffic arrives <em>only</em> from the proxy.</li>
+            <li>Pass trusted <code>X-Forwarded-For</code> &amp; <code>X-Forwarded-Proto</code> headers safely.</li>
+            <li>Set explicit upstream timeouts so hung Java workers fail cleanly with <code>504</code>.</li>
+            <li>Reuse the exact same Nginx config pattern when scaling to 5+ servers (Phase 3 LB!).</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't waste JVM worker threads reading static PNG/CSS files off disk.</li>
+            <li>Don't confuse a forward proxy (client side) with a reverse proxy (server side).</li>
+            <li>Don't blindly trust client-spoofed <code>X-Forwarded-For</code> headers!</li>
+            <li>Don't leave <code>:8080</code> open publicly bypassing Nginx's TLS and rate limits.</li>
+            <li>Don't rate-limit <code>127.0.0.1</code> by mistake behind a reverse proxy!</li>
+            <li>Don't forget Nginx itself needs redundancy later (no single point of failure!).</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">6</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">7</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>Reverse proxy (Nginx)</strong> handles TLS, static files, compression, buffering &amp; timeouts at the edge.</li>
+          <li><strong>App server (Spring Boot)</strong> stays private on <code>:8080</code>, focused purely on business logic.</li>
+          <li><strong>Forward proxy</strong> protects clients; <strong>reverse proxy</strong> protects servers.</li>
+          <li>Always trust <code>X-Forwarded-For</code> strictly from your own proxy to preserve real client IPs!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>70% of traffic requests <code>/assets/logo.png</code> and <code>/app.css</code>, while 30% hits <code>/api/checkout</code>. Explain why putting Nginx in front helps checkout stay fast — even on the exact same machine!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Nginx uses event-driven I/O + OS <code>sendfile</code> to serve static assets in microseconds without consuming Java worker threads or JVM heap memory. That keeps 100% of your bounded Java thread pool dedicated to <code>/api/checkout</code>!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://nginx.org/" target="_blank" rel="noopener noreferrer"><strong>NGINX Official Docs</strong><span>Reverse proxy, TLS termination &amp; static file serving.</span></a>
+          <a class="ref-card" href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview" target="_blank" rel="noopener noreferrer"><strong>MDN — HTTP Overview</strong><span>How proxies sit cleanly between clients and origins.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="1-1-inside-a-server.html">← 1.1 Inside a server</a><a class="btn-solid" href="1-3-processes-threads.html">1.3 Threads &amp; pools (Java) →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createSeqPlayer('proxyPlayer', {
+        lanes: [
+          { icon: '📱', name: 'Browser', sub: 'Public HTTPS' },
+          { icon: '🛡', name: 'Nginx :443', sub: 'Reverse proxy' },
+          { icon: '☕', name: 'Java :8080', sub: 'Private only' },
+        ],
+        chapters: [
+          { label: 'Static asset (/logo.png)', steps: [
+            { from: 0, to: 1, pill: 'GET /static/logo.png', states: [['Loading', 'info'], ['Serving file!', 'ok'], ['0 work! ✓', 'ok']], title: 'Nginx serves static files directly', body: 'Nginx decrypts TLS and streams `/static/logo.png` right from disk/cache — never waking Java!', why: 'Keeps Java worker threads 100% free for API calls and SQL.', wireTitle: 'nginx.conf', wire: 'location /static/ {\n  root /var/www/public;\n  expires 30d;\n}' },
+            { from: 1, to: 0, pill: '200 OK (cached 30d)', dashed: true, tone: 'ok', states: [['Painted ✓', 'ok'], ['Idle', 'neutral'], ['Idle', 'neutral']], title: 'Fast reply with zero JVM load', body: 'Compressed asset delivered in milliseconds.', why: 'One tiny Nginx process serves thousands of static files effortlessly.', wireTitle: 'Response', wire: 'HTTP/2 200 OK\nCache-Control: max-age=2592000' },
+          ]},
+          { label: 'Dynamic API (/api/orders)', steps: [
+            { from: 0, to: 1, pill: 'POST /api/orders (TLS)', states: [['Sending', 'info'], ['TLS decrypt + buf', 'info'], ['Waiting', 'neutral']], title: 'Nginx buffers slow mobile upload', body: 'Absorbs slow 3G upload before handing it rapidly over localhost to Java.', why: 'Stops slow-client attacks from holding Java threads hostage!', wireTitle: 'Proxy pass rule', wire: 'location /api/ {\n  proxy_pass http://127.0.0.1:8080;\n  proxy_read_timeout 5s;\n}' },
+            { from: 1, to: 2, pill: 'Fast local HTTP', states: [['Waiting', 'warn'], ['Proxying', 'info'], ['Business logic', 'info']], title: 'Java executes order logic cleanly', body: 'Forwards `X-Forwarded-For` so Spring sees the real user IP.', why: 'Same config later adds 2, 5, or 50 Java servers for load balancing!', wireTitle: 'Forward headers', wire: 'X-Forwarded-For: 198.51.100.14\nX-Forwarded-Proto: https' },
+            { from: 2, to: 0, pill: '201 Created (TLS)', dashed: true, tone: 'ok', states: [['Done ✓', 'ok'], ['Brotli + TLS ✓', 'ok'], ['Thread free ✓', 'ok']], title: 'Compressed JSON returned over TLS', body: 'Clean separation of networking chores vs. Java domain code!', why: 'Easy to secure, observe, and scale horizontally.', wireTitle: 'Outcome', wire: 'HTTP/2 201 Created\nContent-Encoding: br' },
+          ]},
+        ]
+      });
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Which request can a reverse proxy normally answer WITHOUT waking up the Java app server?', o: ['POST /api/checkout', 'GET /static/app.css (unchanged stylesheet)', 'GET /api/me/orders (private SQL)', 'DELETE /api/orders/42'], a: 1, ok: 'Exact! Static files need zero business logic.', no: 'Dynamic private endpoints need Java; static assets can be served straight by Nginx.' },
+        { q: 'How does a forward proxy differ from a reverse proxy?', o: ['Forward proxy runs only on Windows', 'Forward proxy sits in front of *clients* (e.g., office/VPN); reverse proxy sits in front of *servers*!', 'Reverse proxy disables TLS', 'They are identical'], a: 1, ok: 'Spot on! Same middleman, opposite sides of the internet.', no: 'Reverse proxy protects your servers; forward proxy acts for clients.' },
+        { q: 'Why does Spring Boot see `127.0.0.1` as every user\'s IP behind a local Nginx proxy?', o: ['IPv6 bug', 'Because Nginx opens the localhost TCP connection to Java — read trusted `X-Forwarded-For` instead!', 'Browsers hide IPs from Java', 'DNS strips IPs'], a: 1, ok: 'Exact! Without trusted forwarded headers, IP rate-limiting breaks everyone together.', no: 'Java only sees the immediate TCP peer (Nginx) unless forwarded headers are configured.' },
+        { q: 'Why must port `:8080` be firewalled when Nginx runs in front on `:443`?', o: ['Java rejects HTTPS on 8080', 'So attackers cannot bypass Nginx\'s TLS, rate limits, and header sanitization!', 'Nginx needs port 8080 for DNS', 'Saves RAM'], a: 1, ok: 'Yes! Keep internal ports strictly private.', no: 'Direct access to `:8080` lets attackers spoof `X-Forwarded-For` freely!' },
+        { q: 'Which extra benefit does Nginx buffering provide for slow 2G/3G mobile uploads?', o: ['Skips JSON parsing', 'Prevents slow mobile clients from tying up expensive Java worker threads while uploading!', 'Doubles CPU speed', 'Replaces PostgreSQL indexes'], a: 1, ok: 'Spot on! Protects bounded JVM pools from slow-client exhaustion.', no: 'Event-driven Nginx absorbs slow uploads cheaply before handing fast bytes to Java.' },
+        { q: 'What happens if the Java app crashes briefly while Nginx stays alive?', o: ['Users see nothing forever', 'Nginx can return a clean friendly `503` maintenance page instead of a raw connection drop!', 'Nginx automatically rewrites Java', 'Ports switch to UDP'], a: 1, ok: 'Yes! Independent failure handling improves user experience cleanly.', no: 'Nginx stays up and shields users gracefully.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

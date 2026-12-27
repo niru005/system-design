@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 2.7: Structural Design Patterns (All 4 in Java) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="27">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>2.7 Structural patterns</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 2: LLD (Java)</a><span>/</span><span>Lesson 2.7</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 2.7 · Phase 2 LLD Foundations (Java)</div>
+          <h1>Structural design patterns (all 4 in Java)</h1>
+          <p class="hero-lead">Structural patterns describe <strong>how you plug and wrap objects together</strong>. On a whiteboard, all four look suspiciously similar — one box wrapping another! Learn the exact <strong>intent</strong> and real Java code separating <strong>Adapter, Decorator, Facade, and Proxy</strong>.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 25 minutes</span>
+            <span class="meta-pill">Builds on 2.2 &amp; 2.6</span>
+            <span class="meta-pill">Refactoring.Guru · Java I/O</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Distinguish <strong>Adapter</strong> (translate), <strong>Decorator</strong> (stack), <strong>Facade</strong> (simplify), and <strong>Proxy</strong> (gate/cache) immediately.</li>
+            <li>Write real Java code for all four patterns — not just memorize boxes!</li>
+            <li>Spot the classic Spring self-invocation bug when frameworks rely on runtime Proxies.</li>
+            <li>Avoid reversing Decorator order (e.g., encrypting before compressing!).</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Wrapper</strong><p>An outer object that holds a reference to an inner object and delegates work to it.</p><div class="v-ex">Adapter, Decorator, Facade, and Proxy are all wrappers with different <em>jobs</em>!</div></div>
+          <div class="vocab-card"><strong>Adapter</strong><p>Translates an incompatible third-party interface into the interface your app expects.</p><div class="v-ex">Wrapping Stripe's SDK to match your <code>PaymentGateway</code> interface.</div></div>
+          <div class="vocab-card"><strong>Decorator</strong><p>Layers optional extra features dynamically while keeping the <em>exact same interface</em>.</p><div class="v-ex"><code>BufferedInputStream(GzipInputStream(FileInputStream))</code>.</div></div>
+          <div class="vocab-card"><strong>Facade</strong><p>Offers one clean front-door method orchestrating several noisy subsystems.</p><div class="v-ex"><code>CheckoutFacade.placeOrder()</code> calling Stock, Tax, Fraud, Pay &amp; Email.</div></div>
+          <div class="vocab-card"><strong>Proxy</strong><p>Stands in front of a real object transparently to cache, authorize, or lazy-load it.</p><div class="v-ex">Spring <code>@Transactional</code> &amp; <code>@Cacheable</code> runtime proxies!</div></div>
+          <div class="vocab-card"><strong>Self-invocation trap</strong><p>Calling <code>this.method()</code> inside a class bypasses any Proxy wrapping that object from outside.</p><div class="v-ex">Causes <code>@Cacheable</code> or <code>@Transactional</code> to silently stop working!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="explorer">
+        <h2 class="sec-h" data-toc="The 4 wrappers up close"><span class="sec-num">2</span>Interactive explorer: 4 wrappers, 4 jobs</h2>
+        <div id="structExplorer"></div>
+      </section>
+
+      <section class="sec" id="walkthroughs">
+        <h2 class="sec-h" data-toc="All 4 in real Java"><span class="sec-num">3</span>All 4 structural patterns in real Java</h2>
+
+        <div class="prin-card">
+          <div class="prin-head"><span class="prin-badge" style="background:#245d6d;">1</span><div><h3>Adapter — Translate an incompatible plug</h3><span>Same job, mismatched method names &amp; DTOs.</span></div></div>
+          <p><strong>Neha</strong> wants her clean checkout service to call <code>pay(orderId, paise)</code> — yet a third-party payment SDK expects <code>createIntent(amountCents, metadataMap)</code>. Instead of leaking that vendor SDK into 30 classes, she writes a tiny <strong>Adapter</strong>.</p>
+          <div class="code-cmp">
+            <div class="code-box good" style="grid-column:1 / -1;">
+              <div class="code-box-head"><span>Adapter — Isolates third-party vendor SDK completely</span><span>StripeAdapter.java</span></div>
+              <pre>public final class StripeAdapter implements PaymentGateway {
+  private final StripeSdkClient sdk; // messy third-party SDK stays trapped here!
+  public StripeAdapter(StripeSdkClient sdk) { this.sdk = sdk; }
+
+  @Override
+  public PaymentResult charge(String orderId, long paise) {
+    var resp = sdk.createIntent(paise, Map.of("order_id", orderId));
+    return resp.ok() ? PaymentResult.PAID : PaymentResult.FAILED;
+  }
+}</pre>
+            </div>
+          </div>
+        </div>
+
+        <div class="prin-card">
+          <div class="prin-head"><span class="prin-badge" style="background:#2b6848;">2</span><div><h3>Decorator — Stack optional powers like onion layers</h3><span>Exact same interface in &amp; out — caller picks the stack!</span></div></div>
+          <p>When you need compression, encryption, and logging in different combinations, subclassing explodes (<code>2^N</code>!). Decorators wrap one <code>DataStore</code> around another dynamically — and <strong>order matters</strong>: always <em>compress before encrypting</em> because random encrypted bytes cannot shrink!</p>
+          <div class="code-cmp">
+            <div class="code-box good" style="grid-column:1 / -1;">
+              <div class="code-box-head"><span>Decorator — Composable layers sharing FileStore</span><span>EncryptDecorator.java</span></div>
+              <pre>public interface FileStore { void write(String name, byte[] data); }
+
+public final class GzipStore implements FileStore {
+  private final FileStore next;
+  public GzipStore(FileStore next) { this.next = next; }
+  public void write(String n, byte[] d) { next.write(n, gzip(d)); }
+}
+
+public final class EncryptStore implements FileStore {
+  private final FileStore next;
+  public EncryptStore(FileStore next) { this.next = next; }
+  public void write(String n, byte[] d) { next.write(n, encryptAes(d)); }
+}
+// Stack cleanly: compress FIRST, encrypt SECOND!
+FileStore store = new GzipStore(new EncryptStore(new S3Store()));</pre>
+            </div>
+          </div>
+        </div>
+
+        <div class="prin-card">
+          <div class="prin-head"><span class="prin-badge" style="background:#a87122;">3</span><div><h3>Facade — One calm front door over 5 subsystems</h3><span>Simplify noisy orchestration without hiding testable pieces.</span></div></div>
+          <div class="code-cmp">
+            <div class="code-box good" style="grid-column:1 / -1;">
+              <div class="code-box-head"><span>Facade — Thin coordinator keeping subsystems clean</span><span>CheckoutFacade.java</span></div>
+              <pre>public final class CheckoutFacade {
+  private final InventoryClient stock; private final FraudClient fraud;
+  private final PaymentGateway pay;    private final ReceiptMailer mail;
+
+  public OrderReceipt checkout(OrderReq req) {
+    stock.reserve(req.items());
+    fraud.verify(req.userId(), req.totalPaise());
+    pay.charge(req.orderId(), req.totalPaise());
+    mail.sendAsync(req.email(), req.orderId());
+    return new OrderReceipt(req.orderId(), "CONFIRMED");
+  }
+}</pre>
+            </div>
+          </div>
+        </div>
+
+        <div class="prin-card">
+          <div class="prin-head"><span class="prin-badge" style="background:#464878;">4</span><div><h3>Proxy — Transparent gatekeeper (cache, auth, lazy load)</h3><span>Caller thinks it holds the real object!</span></div></div>
+          <div class="code-cmp">
+            <div class="code-box good" style="grid-column:1 / -1;">
+              <div class="code-box-head"><span>Caching Proxy — Accelerates reads invisibly</span><span>CachingProductProxy.java</span></div>
+              <pre>public final class CachingProductProxy implements ProductRepo {
+  private final ProductRepo real;
+  private final Map&lt;String, Product&gt; cache = new ConcurrentHashMap&lt;&gt;();
+  public CachingProductProxy(ProductRepo real) { this.real = real; }
+
+  @Override
+  public Product findById(String id) {
+    return cache.computeIfAbsent(id, real::findById); // miss hits DB once!
+  }
+}</pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Decorator is not Proxy"><span class="sec-num">4</span>Decorator is not Proxy</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>Decorator (caller stacks behaviors!)</h3>
+            <svg viewBox="0 0 320 84" aria-label="Stacked decorators">
+              <rect x="10" y="24" width="60" height="36" rx="6" fill="#e6eff1" stroke="#245d6d" stroke-width="1.4"/><text x="40" y="45" text-anchor="middle" font-size="7.6" font-weight="800" fill="#1c2128">Caller</text>
+              <line x1="70" y1="42" x2="90" y2="42" stroke="#2b6848" stroke-width="1.6"/>
+              <rect x="90" y="10" width="218" height="64" rx="10" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/>
+              <text x="199" y="25" text-anchor="middle" font-size="7.2" font-weight="800" fill="#22593a">GzipStore (+compress)</text>
+              <rect x="112" y="30" width="174" height="36" rx="7" fill="#f7eedc" stroke="#a87122" stroke-width="1.4"/>
+              <text x="199" y="46" text-anchor="middle" font-size="7.2" font-weight="800" fill="#7a4f12">EncryptStore (+AES)</text>
+              <text x="199" y="59" text-anchor="middle" font-size="6.8" fill="#1c2128">wrapping S3Store</text>
+            </svg>
+            <p>Caller deliberately picks &amp; orders layers dynamically.</p>
+          </div>
+          <div class="cmp-card"><h3>Proxy (transparent gatekeeper)</h3>
+            <svg viewBox="0 0 320 84" aria-label="Caching proxy gatekeeper">
+              <rect x="10" y="24" width="62" height="36" rx="6" fill="#e6eff1" stroke="#245d6d" stroke-width="1.4"/><text x="41" y="45" text-anchor="middle" font-size="7.6" font-weight="800" fill="#1c2128">Caller</text>
+              <line x1="72" y1="42" x2="104" y2="42" stroke="#464878" stroke-width="1.8"/>
+              <rect x="104" y="20" width="96" height="44" rx="7" fill="#eaebf3" stroke="#464878" stroke-width="1.6"/><text x="152" y="39" text-anchor="middle" font-size="8" font-weight="800" fill="#1c2128">CacheProxy</text><text x="152" y="52" text-anchor="middle" font-size="6.8" fill="#464878">Auth / Rate / Cache</text>
+              <line x1="200" y1="42" x2="232" y2="42" stroke="#464878" stroke-width="1.6" stroke-dasharray="3 2"/>
+              <rect x="232" y="24" width="76" height="36" rx="6" fill="#fff" stroke="#464878" stroke-width="1.4"/><text x="270" y="45" text-anchor="middle" font-size="7.8" font-weight="800" fill="#1c2128">RealRepo</text>
+            </svg>
+            <p>Controls access, caching, or lifecycle invisibly behind the exact same contract.</p>
+          </div>
+        </div>
+        <div class="tbl-wrap"><table class="ed-tbl">
+          <thead><tr><th>Pattern</th><th>One-word job</th><th>Interface changes?</th><th>Classic real example</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Adapter</strong></td><td>Translate</td><td><strong>Yes</strong> (old shape → expected shape)</td><td>Wrapping Stripe/AWS SDK</td></tr>
+            <tr><td><strong>Decorator</strong></td><td>Stack</td><td>No (same interface)</td><td>Java <code>BufferedInputStream</code></td></tr>
+            <tr><td><strong>Facade</strong></td><td>Simplify</td><td><strong>Yes</strong> (many APIs → 1 method)</td><td><code>CheckoutFacade</code>, SLF4J</td></tr>
+            <tr><td><strong>Proxy</strong></td><td>Control / Cache</td><td>No (same interface)</td><td>Spring <code>@Transactional</code>, Nginx</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch Proxy cache hit"><span class="sec-num">5</span>Watch a Caching Proxy protect PostgreSQL</h2>
+        <div id="proxyPatPlayer"></div>
+      </section>
+
+      <section class="sec" id="classify">
+        <h2 class="sec-h" data-toc="Pick the pattern"><span class="sec-num">6</span>Practice: which structural pattern fits?</h2>
+        <div id="structClassifier"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">7</span>Failure lab: 3 structural pattern traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · SPRING PROXY BYPASS</span><h4><code>@Cacheable</code> silently stops caching!</h4></div>
+            <p>Method <code>A()</code> calls <code>this.getUser(id)</code> (annotated <code>@Cacheable</code>) inside the exact same Spring service — yet PostgreSQL runs on every single request!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p><strong>Self-invocation bypasses the Spring Proxy!</strong> Only external calls entering through the proxy hit caching/transactions. Move <code>getUser()</code> into a separate injected bean.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · BACKWARDS DECORATOR ORDER</span><h4>Encrypted files fail to compress at all</h4></div>
+            <p>Wrapping <code>new EncryptStore(new GzipStore(s3))</code> leaves uploaded files almost the exact same size (0% savings!).</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>High-entropy ciphertext looks random and cannot be compressed! Always put <strong>Gzip outer → Encrypt inner → S3</strong> so plaintext shrinks <em>before</em> encryption.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · UNBOUNDED CACHE PROXY</span><h4>CachingProxy causes JVM <code>OutOfMemoryError</code></h4></div>
+            <p>The tiny <code>ConcurrentHashMap</code> proxy above caches every product ID ever queried — with zero max size or TTL eviction!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always bound caches with <strong>TTL + LRU max size</strong> (Phase 3.5 &amp; Phase 6 LRU Cache!) — never store unbounded maps in Heap RAM.</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">8</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Quarantine every external SDK behind a small <strong>Adapter</strong> returning domain types.</li>
+            <li>Document <strong>Decorator order</strong> clearly (compress before encrypt; retry around timeout carefully!).</li>
+            <li>Keep <strong>Facade</strong> classes thin — pure orchestration over cohesive, testable subsystems.</li>
+            <li>Bound every <strong>Caching Proxy</strong> with max size and TTL expiration!</li>
+            <li>Remember Spring's <code>@Transactional</code>/<code>@Cacheable</code> rely on external calls hitting a Proxy.</li>
+            <li>Pick the pattern by <em>intent</em> (translate, stack, simplify, control), not diagram shape.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't let messy third-party SDK DTOs leak across domain classes.</li>
+            <li>Don't turn a Facade into a 2,000-line God Class doing business math directly.</li>
+            <li>Don't call <code>this.cachedMethod()</code> inside the same Spring bean expecting the Proxy to intercept it.</li>
+            <li>Don't nest 8 unnecessary Decorators where stack traces become unreadable.</li>
+            <li>Don't build an unbounded <code>Map</code> inside a caching Proxy in production!</li>
+            <li>Don't confuse Adapter (changes interface) with Decorator/Proxy (keeps interface).</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">9</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">10</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember all 4 jobs</h3><ul>
+          <li><strong>Adapter</strong> = translate mismatched interface · <strong>Decorator</strong> = stack optional layers.</li>
+          <li><strong>Facade</strong> = simplify many subsystems into 1 door · <strong>Proxy</strong> = control/cache access invisibly.</li>
+          <li>Always watch <strong>Decorator ordering</strong>, <strong>unbounded Proxy caches</strong>, and <strong>Spring self-invocation</strong>!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Your checkout calls <code>InventoryClient</code>, <code>TaxClient</code>, <code>FraudClient</code>, <code>PaymentClient</code>, and <code>EmailClient</code> from 3 controllers, AND you want to swap <code>PaymentClient</code> from Stripe to Razorpay safely. Which <strong>two</strong> structural patterns solve both problems together?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>1) Use a <strong>Facade</strong> (<code>CheckoutFacade.completeOrder(req)</code>) so all 3 controllers share one clean orchestration call. 2) Wrap Stripe and Razorpay inside <strong>Adapters</strong> implementing a shared <code>PaymentGateway</code> interface so swapping providers never touches the Facade!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://refactoring.guru/design-patterns/structural-patterns" target="_blank" rel="noopener noreferrer"><strong>Refactoring.Guru — Structural Patterns</strong><span>Visual guide to Adapter, Decorator, Facade &amp; Proxy.</span></a>
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 — Collections Wrappers</strong><span>Built-in JDK wrapper methods like <code>unmodifiableList</code>.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="2-6-creational-patterns.html">← 2.6 Creational patterns</a><a class="btn-solid" href="2-8-strategy-observer.html">2.8 Strategy &amp; Observer →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const STRUCT = [
+        { label: 'Adapter', color: '#245d6d', title: 'Adapter — Translate incompatible interfaces',
+          def: 'Converts the interface of a class into another interface clients expect.',
+          plain: 'Wraps a quirky vendor SDK so it fits your clean domain contract.',
+          everyday: 'An EU-to-India travel plug adapter fitting your laptop into a foreign wall socket.',
+          technical: '`StripeAdapter implements PaymentGateway` translating method names & DTOs.',
+          breaks: ['Leaking vendor types across 40 files makes SDK upgrades brutal.'],
+          fix: ['Quarantine every third-party SDK behind one focused Adapter!'] },
+        { label: 'Decorator', color: '#2b6848', title: 'Decorator — Stack optional behaviors dynamically',
+          def: 'Attaches additional responsibilities to an object dynamically while preserving its interface.',
+          plain: 'Wraps same-interface objects like onion layers to mix features without subclasses.',
+          everyday: 'Adding milk, caramel, and whipped cream to coffee without creating 32 menu items.',
+          technical: '`new GzipStore(new EncryptStore(new S3Store()))` and Java I/O streams.',
+          breaks: ['Wrong layer ordering (encrypt before compress!) breaks savings.', 'Too many tiny layers hurt debugging.'],
+          fix: ['Document safe stacking order explicitly.'] },
+        { label: 'Facade', color: '#a87122', title: 'Facade — One simple front door',
+          def: 'Provides a unified higher-level interface to a set of interfaces in a subsystem.',
+          plain: 'Gives callers 1 convenient method coordinating 5 noisy clients.',
+          everyday: 'A hotel concierge booking your cab, dinner, and tour from one desk.',
+          technical: '`CheckoutFacade` coordinating stock, fraud, payment, and receipt.',
+          breaks: ['Stuffing domain math directly inside the Facade turns it into a God Object.'],
+          fix: ['Keep Facades thin — pure orchestration delegating to real services.'] },
+        { label: 'Proxy', color: '#464878', title: 'Proxy — Gatekeeper with the exact same interface',
+          def: 'Provides a surrogate or placeholder for another object to control access to it.',
+          plain: 'Adds caching, auth checks, or lazy loading invisibly behind the same interface.',
+          everyday: 'A security desk checking badges before letting visitors reach an executive floor.',
+          technical: 'Spring `@Transactional` and `@Cacheable` runtime proxies.',
+          breaks: ['Self-invocation (`this.method()`) bypasses Spring proxies silently!', 'Unbounded cache maps cause OOM.'],
+          fix: ['Route proxied calls through separate beans and bound caches with TTL/LRU!'] },
+      ];
+      SDEngine.createExplorer('structExplorer', STRUCT, (items, act) => {
+        const b = [[14, 18], [114, 18], [14, 110], [114, 110]];
+        let s = `<svg class="exp-svg" viewBox="0 0 220 202" aria-label="Four structural patterns">`;
+        items.forEach((it, i) => {
+          const [x, y] = b[i], on = i === act;
+          s += `<rect class="exp-hit" data-exp="${i}" x="${x}" y="${y}" width="92" height="74" rx="10" fill="${it.color}" opacity="${on ? 1 : 0.45}" stroke="${on ? '#161d26' : '#fff'}" stroke-width="${on ? 2.5 : 1.5}"/>`;
+          s += `<text class="exp-hit" data-exp="${i}" x="${x + 46}" y="${y + 42}" text-anchor="middle" font-size="10.2" font-weight="800" fill="#fff">${it.label}</text>`;
+        });
+        return s + `</svg>`;
+      });
+
+      SDEngine.createSeqPlayer('proxyPatPlayer', {
+        lanes: [
+          { icon: '🧠', name: 'Service', sub: 'Calls ProductRepo' },
+          { icon: '🛡', name: 'CacheProxy', sub: 'Same interface!' },
+          { icon: '🐘', name: 'PostgresRepo', sub: '40 ms query' },
+        ],
+        chapters: [
+          { label: '1st call (Miss → Cache)', steps: [
+            { from: 0, to: 1, pill: 'findById("p-42")', states: [['Waiting', 'info'], ['MISS', 'warn'], ['Idle', 'neutral']], title: 'Service doesn\'t know a Proxy is there', body: 'Proxy checks its bounded map — key `p-42` is missing.', why: 'Zero changes required inside `Service`!', wireTitle: 'CacheProxy', wire: 'if (cache.get("p-42") != null) return hit;\n// MISS -> call real PostgresRepo' },
+            { from: 1, to: 2, pill: 'SELECT p-42 (40 ms)', states: [['Waiting', 'warn'], ['Fetching', 'info'], ['Scanning DB', 'info']], title: 'Proxy forwards to real DB repo', body: 'Loads row `p-42`, stores with TTL, and returns.', why: 'Next callers skip PostgreSQL completely!', wireTitle: 'Stored', wire: 'cache.put("p-42", product, ttl=60s)' },
+          ]},
+          { label: '2nd call (Instant Hit!)', steps: [
+            { from: 0, to: 1, pill: 'findById("p-42")', states: [['Requesting', 'info'], ['HIT! (<1 ms)', 'ok'], ['0 load! ✓', 'ok']], title: 'Served straight from Proxy!', body: 'Real DB repo wasn\'t even touched — 40× faster!', why: 'Same interface, totally transparent acceleration.', wireTitle: 'Outcome', wire: 'Cache HIT -> returned in 0.2 ms' },
+          ]},
+        ]
+      });
+
+      SDEngine.createClassifier('structClassifier', 'Which structural pattern?', ['Adapter', 'Decorator', 'Facade', 'Proxy'], [
+        { title: 'Wrap a quirky XML bank SDK so it implements your clean `BankClient` interface', desc: 'Translates mismatched method names.', ans: 'Adapter', why: 'Changes interface shape to match what callers expect.' },
+        { title: 'Stack `new LoggingStream(new EncryptStream(new FileStream()))` at runtime', desc: 'Same interface layered dynamically.', ans: 'Decorator', why: 'Adds composable behaviors like onion layers!' },
+        { title: 'Intercept `deleteUser()` to verify admin role before forwarding to real service', desc: 'Controls access transparently.', ans: 'Proxy', why: 'Same interface acting as an invisible gatekeeper.' },
+        { title: 'Provide `TravelFacade.bookTrip()` coordinating Flight, Hotel & Cab APIs', desc: 'Simplifies many subsystems.', ans: 'Facade', why: 'One clean entry point over multiple noisy services.' },
+      ]);
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'How does an Adapter differ from a Decorator?', o: ['Adapter only works in Python', 'Adapter *translates* an incompatible interface into the expected one; Decorator keeps the *same* interface while adding behavior', 'Decorator removes methods', 'They are 100% identical'], a: 1, ok: 'Exact! Adapter = translate shape; Decorator = stack extra behavior.', no: 'Look at the interface: Adapter changes it; Decorator preserves it!' },
+        { q: 'In Java I/O, what pattern is `new BufferedInputStream(new FileInputStream(file))`?', o: ['Singleton', 'Decorator — adding buffering behavior dynamically around any InputStream', 'Factory Method', 'Facade'], a: 1, ok: 'Spot on! Every wrapper implements InputStream and layers one feature.', no: 'Java I/O streams are the textbook Decorator example!' },
+        { q: 'Which Spring bug happens because `@Cacheable` / `@Transactional` use a runtime Proxy?', o: ['SQL tables turn read-only', 'Calling `this.otherMethod()` inside the same bean bypasses the Proxy silently!', 'HTTP switches to UDP', 'Logs lose timestamps'], a: 1, ok: 'Yes! Self-invocation hits the raw target object instead of passing through the Proxy.', no: 'Proxies intercept calls entering from *outside* the bean!' },
+        { q: 'Why must `GzipStore` wrap `EncryptStore` (compress FIRST, encrypt SECOND)?', o: ['Java forbids wrapping Encrypt around Gzip', 'Encrypted bytes look random and barely compress at all!', 'Encryption deletes file headers', 'S3 rejects gzip after AES'], a: 1, ok: 'Spot on! Decorator ordering matters when transformations are non-commutative.', no: 'Always compress structured plaintext *before* encrypting it.' },
+        { q: 'What is the main risk of placing an unbounded `ConcurrentHashMap` inside a CachingProxy?', o: ['Slow CPU math', 'Memory grows forever until JVM crashes with `OutOfMemoryError`!', 'Lost TLS certs', 'SQL deadlocks'], a: 1, ok: 'Exact! Always bound caches with max size + TTL eviction.', no: 'Every production cache needs a memory bound and expiration policy.' },
+        { q: 'Which pattern puts one simple method over 5 noisy subsystems without modifying them?', o: ['Singleton', 'Facade', 'Observer', 'State'], a: 1, ok: 'Yes! Facade hides orchestration noise behind one calm front door.', no: 'Facade simplifies multiple subsystems into one clean entry point.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

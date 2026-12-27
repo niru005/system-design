@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 5.7: Timeouts, Circuit Breakers, Bulkheads &amp; Load Shedding | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="57">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>5.7 Circuit breakers &amp; shedding</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 5: Async &amp; Microservices</a><span>/</span><span>Lesson 5.7</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 5.7 · Phase 5 Async Systems &amp; Microservices</div>
+          <h1>Timeouts, circuit breakers, bulkheads &amp; load shedding</h1>
+          <p class="hero-lead">How does one tiny, non-critical <strong>Recommendations widget</strong> take down an entire billion-dollar Checkout site? Without <strong>timeouts, circuit breakers, bulkheads, and load shedding</strong>, every incoming Tomcat thread waits 30 seconds on the dead dependency until <em>zero threads remain for login or payments!</em> Build firewalls that isolate failures before they cascade.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 24 minutes</span>
+            <span class="meta-pill">Builds on 5.3 &amp; 5.6</span>
+            <span class="meta-pill">Martin Fowler &amp; AWS Builders' Library</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Show mathematically how <strong>no timeout + slow dependency = instant thread-pool exhaustion</strong>.</li>
+            <li>Trace all 3 <strong>Circuit Breaker states</strong>: <code>CLOSED</code>, <code>OPEN</code>, and <code>HALF-OPEN</code>.</li>
+            <li>Separate critical vs. non-critical traffic with <strong>Bulkheads</strong> (separate thread/connection pools!).</li>
+            <li>Protect overloaded servers deliberately with <strong>Load Shedding</strong> (drop low-priority traffic early with <code>503</code>!).</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="calc">
+        <h2 class="sec-h" data-toc="Cascading failure simulator"><span class="sec-num">1</span>Interactive: watch 1 slow widget kill 200 Tomcat threads!</h2>
+        <p>By <strong>Little's Law</strong> (<code>Threads used = req/s × latency_seconds</code>): if your Checkout server has 200 worker threads and a slow Recommendation call suddenly takes <strong>10 seconds</strong>, just <strong>20 req/s</strong> permanently eat all 200 threads — causing <em>login and checkout</em> to die completely! Test adding a timeout, bulkhead, or circuit breaker below:</p>
+        <div class="calc-card" aria-label="Cascading failure and bulkhead simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="cbRps">Requests/sec calling Recs widget</label><span id="vCbRps">40 req/s</span></div>
+              <input type="range" id="cbRps" min="10" max="150" step="5" value="40">
+            </div>
+            <div><div class="calc-row-top"><label for="cbSlow">Recs dependency latency</label><span id="vCbSlow">8,000 ms</span></div>
+              <select id="cbSlow">
+                <option value="80">80 ms (healthy)</option>
+                <option value="800">800 ms (degraded)</option>
+                <option value="8000" selected>8,000 ms (brownout / hanging!)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="cbShield">Protection enabled</label><span id="vCbSh">None</span></div>
+              <select id="cbShield">
+                <option value="none" selected>None (no timeout, shared 200-thread pool!)</option>
+                <option value="timeout">300 ms Timeout only</option>
+                <option value="bulkhead">300 ms Timeout + 20-thread Bulkhead</option>
+                <option value="breaker">Timeout + Bulkhead + OPEN Circuit Breaker</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="cbThreads">200 / 200</div><div class="calc-big-lbl">Main server threads trapped on Recs!</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="cbLogin">DOWN ✕</strong><span>Checkout &amp; Login health</span></div>
+              <div class="calc-sub"><strong id="cbRecs">Timeout/Hang</strong><span>Recs widget state</span></div>
+              <div class="calc-sub"><strong id="cbCap">320 needed</strong><span>Threads demanded</span></div>
+              <div class="calc-sub"><strong id="cbImpact">Total outage!</strong><span>User impact</span></div>
+            </div>
+            <div class="calc-note" id="cbNote">40 req/s × 8s = 320 threads needed, exhausting ALL 200 Tomcat threads! Even healthy Login &amp; Payment endpoints freeze completely.</div>
+            <p class="calc-disclaimer">Simplified Little's Law thread-occupancy model: occupied = req/s × effectiveWaitSec, capped at 200 (or bulkhead size 20).</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Connect &amp; Read Timeout</strong><p>Hard ceiling on how long a client waits to connect or receive bytes. <em>Never leave default infinite timeouts!</em></p><div class="v-ex">Connect: 500 ms · Read: 1,500 ms.</div></div>
+          <div class="vocab-card"><strong>Circuit Breaker</strong><p>Monitors failure rate to a downstream service — when failures spike, trips <strong><code>OPEN</code></strong> to fail fast in 1 ms with a fallback!</p><div class="v-ex">Home electrical breaker cuts power before wiring burns!</div></div>
+          <div class="vocab-card"><strong>Bulkhead</strong><p>Separate isolated thread/connection pools per dependency — like watertight compartments inside a ship hull!</p><div class="v-ex">Recs gets max 20 threads; 180 stay safe for Checkout!</div></div>
+          <div class="vocab-card"><strong>Load Shedding</strong><p>Deliberately rejecting excess low-priority requests early (HTTP <code>503</code> / drop analytics) when CPU/queue approaches overload.</p><div class="v-ex">Keep Checkout alive for 80% of users instead of crashing for 100%!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="explorer">
+        <h2 class="sec-h" data-toc="3 circuit breaker states"><span class="sec-num">3</span>Explore the 3 Circuit Breaker states</h2>
+        <div id="cbExplorer"></div>
+      </section>
+
+      <section class="sec" id="shedding">
+        <h2 class="sec-h" data-toc="Bulkheads & load shedding"><span class="sec-num">4</span>Bulkheads &amp; load shedding: surviving a 10× surge</h2>
+        <div class="cmp-grid" style="margin-bottom:0.9rem;">
+          <div class="cmp-card"><h3>✕ Shared thread pool (no bulkhead)</h3>
+            <svg viewBox="0 0 320 88" aria-label="Shared thread pool exhaustion">
+              <rect x="16" y="14" width="288" height="46" rx="7" fill="#f6e5e5" stroke="#9c3838" stroke-width="1.6"/>
+              <text x="160" y="34" text-anchor="middle" font-size="8" font-weight="800" fill="#8f2d2d">200 Shared Tomcat Threads</text>
+              <text x="160" y="49" text-anchor="middle" font-size="6.8" fill="#8f2d2d">Recs widget eats ALL 200 → Checkout gets 0!</text>
+              <text x="160" y="76" text-anchor="middle" font-size="6.8" font-weight="700" fill="#8f2d2d">One leak sinks the entire ship!</text>
+            </svg>
+          </div>
+          <div class="cmp-card"><h3>✓ Watertight Bulkhead pools</h3>
+            <svg viewBox="0 0 320 88" aria-label="Isolated bulkhead pools">
+              <rect x="16" y="14" width="186" height="46" rx="7" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.6"/>
+              <text x="109" y="34" text-anchor="middle" font-size="8" font-weight="800" fill="#22593a">Checkout / Auth (180)</text>
+              <text x="109" y="49" text-anchor="middle" font-size="6.7" fill="#22593a">100% shielded &amp; fast ✓</text>
+              <rect x="212" y="14" width="92" height="46" rx="7" fill="#f7eedc" stroke="#a87122" stroke-width="1.6"/>
+              <text x="258" y="34" text-anchor="middle" font-size="7.8" font-weight="800" fill="#7a4f12">Recs (20)</text>
+              <text x="258" y="49" text-anchor="middle" font-size="6.4" fill="#7a4f12">Capped max!</text>
+              <text x="160" y="76" text-anchor="middle" font-size="6.8" font-weight="700" fill="#22593a">Recs stalls only its own tiny compartment!</text>
+            </svg>
+          </div>
+        </div>
+        <p>When a server hits 95% CPU or its request queue passes a safe deadline, accepting <em>more</em> work actually makes <strong>zero</strong> requests finish in time — everyone times out ("death spiral"). <strong>Load shedding</strong> deliberately drops the least critical traffic <em>at the door</em> so critical work completes cleanly:</p>
+        <div class="tbl-wrap"><table class="ed-tbl">
+          <thead><tr><th>Priority Tier</th><th>Examples</th><th>Action during severe overload</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Tier 0 — Critical</strong></td><td>Auth, Checkout, Payment callbacks</td><td><strong>Always protect &amp; reserve capacity!</strong></td></tr>
+            <tr><td><strong>Tier 1 — Core degraded</strong></td><td>Live tracking, order history</td><td>Serve slightly cached data or shorter timeouts</td></tr>
+            <tr><td><strong>Tier 2 — Shed first!</strong></td><td>Recommendations, telemetry, exports, bots</td><td><strong>Shed immediately (<code>503</code> / cached fallback)!</strong></td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Java timeout + circuit breaker"><span class="sec-num">5</span>Java: naked HTTP call vs. timeout + circuit breaker</h2>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Infinite wait — freezes Tomcat!</span><span>NakedCall.java</span></div>
+            <pre>HttpClient client = HttpClient.newHttpClient(); // No timeout!
+// If recs-svc hangs silently, this thread hangs forever!
+return client.send(req, BodyHandlers.ofString()).body();</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ Strict timeout + Breaker + fallback!</span><span>ProtectedRecs.java</span></div>
+            <pre>private final HttpClient http = HttpClient.newBuilder()
+    .connectTimeout(Duration.ofMillis(200)).build();
+
+List&lt;Item&gt; getRecs(long userId) {
+  if (!breaker.allowRequest()) return defaultPopularItems();
+  try {
+    var req = HttpRequest.newBuilder(uri(userId))
+        .timeout(Duration.ofMillis(300)).GET().build();
+    var body = http.send(req, BodyHandlers.ofString()).body();
+    breaker.recordSuccess();
+    return parse(body);
+  } catch (Exception ex) {
+    breaker.recordFailure(); // Trips OPEN after threshold!
+    return defaultPopularItems(); // Graceful degradation!
+  }
+}</pre>
+          </div>
+        </div>
+        <div class="callout"><strong class="cl">Java production note · Use Resilience4j (thread-safe!)</strong>The snippet above keeps the state flow easy to read. In real multi-threaded Java services, <code>breaker</code> state must be thread-safe (<code>AtomicReference</code> / lock-free ring buffer) — prefer battle-tested libraries like <strong>Resilience4j</strong> instead of hand-rolling circuit breaker counters from scratch!</div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch breaker trip & recover"><span class="sec-num">6</span>Watch a Circuit Breaker trip OPEN, protect Checkout &amp; self-heal</h2>
+        <div id="cbPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">7</span>Failure lab: 3 resilience mistakes</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · SHARED DB/THREAD POOL</span><h4>Reporting analytics query steals all 30 HikariCP connections!</h4></div>
+            <p>A 15-second CSV export runs on the same DB pool as Checkout, starving every live shopper.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Apply a <strong>DB Bulkhead</strong>: route exports to a dedicated read replica with its own small connection pool (e.g., max 4 connections)!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · BREAKER WITH NO FALLBACK</span><h4>Circuit breaker tripped OPEN — user sees ugly raw 500 error!</h4></div>
+            <p>Breaking fast protected the server, yet the UI crashed because no fallback existed for optional widgets.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Pair breakers on optional dependencies with graceful fallbacks (cached top-10 products, hide widget silently). On critical writes, return a clear retryable message!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · RETRYING AN OPEN BREAKER</span><h4>Outer client keeps retrying a dependency whose breaker is OPEN!</h4></div>
+            <p>Wastes network/CPU and creates useless log floods while waiting for cooldown.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Short-circuit immediately without retrying when a local breaker says <code>OPEN</code> — wait for the single <code>HALF-OPEN</code> probe!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">8</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Set explicit <strong>connect &amp; read timeouts</strong> on EVERY outbound HTTP, gRPC, Redis, and SQL call!</li>
+            <li>Wrap flaky dependencies in a <strong>Circuit Breaker</strong> with a clean fallback when optional.</li>
+            <li>Isolate non-critical dependencies with <strong>Bulkheads</strong> (separate thread/HTTP/DB pools).</li>
+            <li>Shed <strong>Tier 2 load early</strong> (<code>503</code>) before queues pass caller deadlines!</li>
+            <li>Alert when any circuit breaker flips <strong><code>OPEN</code></strong> — silent fallbacks can hide real outages for days!</li>
+            <li>Use <strong>minimum-calls thresholds</strong> (e.g., 20 calls) so 1 stray blip doesn't open the breaker!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't ship production Java HTTP clients with default infinite timeouts.</li>
+            <li>Don't let non-critical widgets crash critical Checkout/Auth paths.</li>
+            <li>Don't forget a <strong>cooldown + <code>HALF-OPEN</code> probe</strong> (otherwise breakers stay OPEN forever!).</li>
+            <li>Don't accept unlimited queued requests during overload (LIFO/deadline-aware shedding keeps fresh requests winning!).</li>
+            <li>Don't treat <code>400 Bad Request</code> user input errors as downstream breaker failures!</li>
+            <li>Don't skip load-testing your fallback paths (an untested fallback crashes right when you need it!).</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">9</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">10</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>Timeouts</strong> stop slow dependencies from pinning scarce threads forever (remember Little's Law!).</li>
+          <li><strong>Circuit Breakers</strong> (<code>CLOSED → OPEN → HALF-OPEN</code>) fail fast in 1 ms and probe gently to self-heal!</li>
+          <li><strong>Bulkheads</strong> fence off optional features into tiny separate pools so Checkout stays untouched.</li>
+          <li><strong>Load shedding</strong> deliberately drops low-priority excess load early with <code>503</code> to save the core service!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Your Checkout server (200 Tomcat threads, 30 HikariCP connections) serves Login, Payments, AND a heavy 10-second PDF invoice download. During month-end rush, 25 accountants click "Download PDF" together and Checkout freezes. Name the <strong>two protections</strong> you add immediately!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>1) <strong>Bulkhead + strict timeout:</strong> Move PDF generation off Checkout's pool (or run asynchronously via a queue into S3 + pre-signed download link — Lesson 5.1/4.7!) and give read-heavy reports their own small replica DB pool so they can never exhaust Checkout's 30 connections. 2) <strong>Load Shedding / Circuit Breaker:</strong> Cap concurrent PDF builds and return <code>503 + Retry-After</code> once saturated so Payments stay 100% healthy!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://martinfowler.com/bliki/CircuitBreaker.html" target="_blank" rel="noopener noreferrer"><strong>Martin Fowler — Circuit Breaker</strong><span>The classic clear explanation of the 3 states &amp; thresholds.</span></a>
+          <a class="ref-card" href="https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/" target="_blank" rel="noopener noreferrer"><strong>AWS Builders' Library</strong><span>Timeouts, load shedding &amp; preventing cascading failures.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="5-6-microservices-grpc-graphql.html">← 5.6 Microservices, gRPC &amp; GraphQL</a><a class="btn-solid" href="5-8-sagas-compensations.html">5.8 Distributed Sagas →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const rEl = document.getElementById('cbRps'), sEl = document.getElementById('cbSlow'), shEl = document.getElementById('cbShield');
+      function upd() {
+        const rps = +rEl.value, lat = +sEl.value, sh = shEl.value;
+        document.getElementById('vCbRps').textContent = `${rps} req/s`;
+        document.getElementById('vCbSlow').textContent = `${lat.toLocaleString()} ms`;
+        document.getElementById('vCbSh').textContent = sh === 'none' ? 'None' : sh === 'timeout' ? '300ms timeout' : sh === 'bulkhead' ? 'Bulkhead (20)' : 'OPEN Breaker';
+
+        const effWaitSec = sh === 'breaker' && lat >= 800 ? 0.001 : (sh === 'none' ? lat / 1000 : Math.min(lat, 300) / 1000);
+        const demanded = Math.ceil(rps * effWaitSec);
+        const cap = (sh === 'bulkhead' || sh === 'breaker') ? 20 : 200;
+        const used = Math.min(cap, demanded);
+        const loginDown = sh === 'none' && used >= 180;
+        const loginStrained = sh === 'timeout' && used >= 120;
+
+        document.getElementById('cbThreads').textContent = `${used} / 200`;
+        document.getElementById('cbCap').textContent = `${demanded} demanded`;
+        document.getElementById('cbLogin').textContent = loginDown ? 'DOWN ✕' : (loginStrained ? 'Slow ⚠️' : 'Healthy ✓');
+        document.getElementById('cbRecs').textContent = (sh === 'breaker' && lat >= 800) ? 'Fallback (1 ms!)' : (lat >= 800 ? 'Slow / Failing' : 'Healthy ✓');
+        document.getElementById('cbImpact').textContent = loginDown ? 'Total site outage!' : (used > 20 ? 'High thread pressure' : 'Contained! ✓');
+        document.getElementById('cbNote').textContent = sh === 'breaker' && lat >= 800
+          ? `Circuit breaker tripped OPEN — calls fail fast in 1 ms returning cached popular items! Only ${used} thread(s) used; Checkout stays 100% healthy.`
+          : sh === 'bulkhead'
+            ? `Bulkhead caps Recs at 20 threads maximum — even if Recs hangs completely, 180 threads remain completely free for Checkout & Login!`
+            : loginDown
+              ? `${rps} req/s × ${(lat/1000).toFixed(1)}s = ${demanded} threads demanded — ALL 200 Tomcat threads are frozen waiting on Recs! Total cascading outage.`
+              : `Using ${used} / 200 threads (${demanded} demanded under Little's Law).`;
+      }
+      [rEl, sEl, shEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createExplorer('cbExplorer', [
+        { label: 'CLOSED', title: 'CLOSED (normal healthy flow)', def: 'Like a closed electrical switch, traffic passes normally while the breaker counts recent successes & failures.', plain: 'Measures error rate over a sliding window (e.g., last 50 calls).', everyday: ['Normal circuit switch letting kitchen power flow smoothly.'], technical: ['If `failureRate >= 50%` over >= 20 calls → trip **`OPEN`**!'], breaks: ['Counting `400 Bad Request` user typos as server errors trips the breaker falsely!'], fix: ['Count only timeouts, network errors, and `5xx` responses!'] },
+        { label: 'OPEN', title: 'OPEN (fail fast — zero calls sent!)', def: 'Switch opens! Every request returns a cached/default fallback instantly in ~1 ms without touching the dead service.', plain: 'Gives the sick dependency peaceful quiet time to restart and recover!', everyday: ['Tripped fuse cutting power immediately before wires catch fire.'], technical: ['Starts a cooldown timer (e.g., 30 seconds). No retry storms!'], breaks: ['Leaving no fallback turns a minor widget outage into a blank 500 error page!'], fix: ['Always return a safe degraded fallback & fire an alert that the breaker opened!'] },
+        { label: 'HALF-OPEN', title: 'HALF-OPEN (careful recovery probe)', def: 'After cooldown expires, the breaker lets just 1–3 test requests sneak through to check if the dependency recovered!', plain: 'Proves health gently instead of dumping 100% traffic back all at once!', everyday: ['Flipping the breaker back on and testing 1 small lamp before plugging everything back in.'], technical: ['Probes succeed → reset **`CLOSED`**! Probe fails → snap right back to **`OPEN`**!'], breaks: ['Allowing 500 concurrent requests during HALF-OPEN knocks the fragile recovering service straight back down!'], fix: ['Permit only a tiny probe count (`maxProbes = 1..3`)!'] },
+      ], (items, active) => {
+        const colors = ['#2b6848', '#9c3838', '#a87122'];
+        const subs = ['Pass all', 'Fail fast 1ms', 'Probe 1–3 reqs'];
+        return `<svg viewBox="0 0 320 106" aria-label="Circuit breaker 3 states">
+          ${items.map((it, i) => {
+            const x = 12 + i * 102, sel = i === active;
+            return `<g data-exp="${i}" style="cursor:pointer">
+              <rect x="${x}" y="16" width="94" height="72" rx="9" fill="${sel ? '#ffffff' : '#faf9f5'}" stroke="${sel ? colors[i] : '#d8d2c6'}" stroke-width="${sel ? 2.4 : 1.2}"/>
+              <text x="${x + 47}" y="44" text-anchor="middle" font-size="8.4" font-weight="800" fill="${sel ? colors[i] : '#4a525d'}">${it.label}</text>
+              <text x="${x + 47}" y="62" text-anchor="middle" font-size="6.8" fill="#626872">${subs[i]}</text>
+              <rect x="${x + 16}" y="72" width="62" height="9" rx="4.5" fill="${sel ? colors[i] : '#e4e0d7'}"/>
+            </g>`;
+          }).join('')}
+        </svg>`;
+      });
+
+      SDEngine.createSeqPlayer('cbPlayer', {
+        lanes: [
+          { icon: '☕', name: 'Order Pod', sub: '200 threads' },
+          { icon: '⚡', name: 'Breaker', sub: 'State machine' },
+          { icon: '✨', name: 'Recs Svc', sub: 'Non-critical' },
+          { icon: '🛒', name: 'Checkout', sub: 'Tier 0 safe!' },
+        ],
+        chapters: [
+          { label: 'Trip OPEN → protect → HALF-OPEN heal', steps: [
+            { from: 0, to: 2, pill: 'GET /recs (10 timeouts)', tone: 'bad', dropAt: 0.72, states: [['Waiting 300ms', 'warn'], ['CLOSED (55% err)', 'warn'], ['Hanging 8s ✕', 'bad'], ['Healthy ✓', 'ok']], title: 'Step 1: Recs hangs — timeouts fire quickly', body: 'Breaker records failures crossing the 50% threshold over 20 calls.', why: 'Timeouts prevent hanging indefinitely while breaker prepares to trip.', wireTitle: 'Metrics', wire: 'window=20 · failures=11 (55%) >= 50% -> TRIP OPEN!' },
+            { from: 0, to: 1, pill: 'Check allowRequest() → NO', tone: 'warn', states: [['1 ms fallback!', 'ok'], ['OPEN (cooldown 30s)', 'bad'], ['Quiet (healing)', 'info'], ['100% Healthy ✓', 'ok']], title: 'Step 2: Breaker trips OPEN — fails fast in 1 ms!', body: 'All calls return cached popular items immediately; zero threads wait on dead Recs!', why: 'Checkout runs totally unaffected while Recs restarts quietly.', wireTitle: 'Fallback', wire: 'state=OPEN -> defaultPopularItems() (latency: 0.8 ms)' },
+            { from: 1, to: 2, pill: 'Cooldown done: 1 probe!', tone: 'info', states: [['Fallback', 'ok'], ['HALF-OPEN', 'warn'], ['200 OK (45 ms)!', 'ok'], ['Healthy ✓', 'ok']], title: 'Step 3: After 30s, ONE careful probe tests Recs', body: 'Recs replies cleanly in 45 ms — proof it recovered!', why: 'Avoids dumping 100% load onto a fragile restarting pod.', wireTitle: 'Probe', wire: 'state=HALF_OPEN -> probe 1/1 -> 200 OK -> RESET CLOSED!' },
+            { from: 0, to: 2, pill: 'Live personalized recs ✓', tone: 'ok', states: [['Full traffic!', 'ok'], ['CLOSED ✓', 'ok'], ['Healthy ✓', 'ok'], ['Healthy ✓', 'ok']], title: 'Step 4: Self-healed back to CLOSED!', body: 'Full personalized recommendations resume automatically with zero human restart.', why: 'Resilient systems trip cleanly and recover cleanly!', wireTitle: 'State', wire: 'state=CLOSED · errRate=0.2%' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Using Little\'s Law, if 40 req/s call a hanging service with an 8-second wait, roughly how many worker threads get trapped?', o: ['8 threads', '40 threads', '320 threads (freezing a 200-thread Tomcat pool completely!)', '2 threads'], a: 2, ok: 'Exact! `40 × 8 = 320` threads — instant total outage!', no: 'Occupied threads = arrival rate × latency in seconds.' },
+        { q: 'What does a Circuit Breaker do when it is in the `OPEN` state?', o: ['Sends 2× retries', 'Fails fast immediately (~1 ms) without calling the dead dependency, returning a fallback!', 'Closes the database', 'Blocks Checkout too'], a: 1, ok: 'Spot on! Protects caller threads and gives the failing dependency breathing room.', no: '`OPEN` means the electrical switch is disconnected!' },
+        { q: 'Why does a Circuit Breaker transition through `HALF-OPEN` instead of jumping straight from `OPEN` to `CLOSED`?', o: ['For logging style', 'To send just 1–3 cautious probe requests verifying recovery before unleashing 100% traffic!', 'To refresh DNS only', 'To delete old cookies'], a: 1, ok: 'Yes! Gentle probing prevents instantly re-crashing a recovering service.', no: 'Never flood a barely recovered service with full traffic immediately.' },
+        { q: 'How does a **Bulkhead** protect Checkout from a broken Recommendations service?', o: ['By encrypting JSON', 'By giving Recommendations its own tiny isolated thread/connection pool so it can never eat Checkout\'s threads!', 'By caching passwords', 'By turning off timeouts'], a: 1, ok: 'Exact! Just like watertight compartments stop one hull breach from sinking the ship.', no: 'Bulkheads isolate resource pools per dependency.' },
+        { q: 'During an extreme traffic spike at 95% CPU, what is the smart goal of **Load Shedding**?', o: ['Keep accepting every request until all 100% time out', 'Deliberately reject low-priority requests early (`503`) so critical Checkout requests still finish on time!', 'Disable TLS', 'Double retry counts'], a: 1, ok: 'Spot on! Partial degraded service always beats a total death spiral!', no: 'Shed excess Tier-2 work early so Tier-0 work stays alive.' },
+        { q: 'Which errors should normally NOT count toward tripping a downstream Circuit Breaker?', o: ['Socket read timeouts', '`503 Service Unavailable`', '`400 Bad Request` / `404 Not Found` (caller sent invalid input!)', '`502 Bad Gateway`'], a: 2, ok: 'Yes! Client input errors don\'t mean the downstream server is unhealthy.', no: 'Only count transport/timeout/5xx server failures as breaker faults.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

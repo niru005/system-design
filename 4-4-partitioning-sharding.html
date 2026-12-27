@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 4.4: Partitioning &amp; Sharding | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="44">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>4.4 Partitioning &amp; sharding</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 4: Data Storage</a><span>/</span><span>Lesson 4.4</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 4.4 · Phase 4 Data Storage at Scale</div>
+          <h1>Partitioning &amp; sharding</h1>
+          <p class="hero-lead">Read replicas scale <em>reads</em>, not <em>writes</em> — and one machine's SSD, RAM, and write lock eventually hit a hard ceiling. <strong>Sharding</strong> splits one giant logical table across <em>multiple independent database servers</em>. Done right, writes scale linearly; pick the wrong <strong>shard key</strong>, and one celebrity user melts a single shard while 7 others sit idle.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 24 minutes</span>
+            <span class="meta-pill">Builds on 4.1–4.3</span>
+            <span class="meta-pill">DDIA Ch. 6 &amp; PostgreSQL</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Tell <strong>vertical partitioning</strong> (splitting tables/columns) apart from <strong>horizontal sharding</strong> (splitting rows across servers).</li>
+            <li>Explain why choosing a bad <strong>shard key</strong> creates a hot shard or forces slow scatter-gather queries.</li>
+            <li>Compare <strong>range</strong>, <strong>hash</strong>, and <strong>directory</strong> partitioning strategies and their trade-offs.</li>
+            <li>Mitigate celebrity hotspots (like Virat Kohli posting to 50M followers) with <strong>salted keys</strong>!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="calc">
+        <h2 class="sec-h" data-toc="Shard router simulator"><span class="sec-num">1</span>Interactive: shard key &amp; query simulator</h2>
+        <p>Priya's social app stores <strong>80 million orders &amp; posts</strong> across <strong>8 database shards</strong>. Switch the shard key and query type below — notice how cleanly spaced the live labels are, and watch what happens when you filter by a column that <em>isn't</em> the shard key!</p>
+        <div class="calc-card" aria-label="Shard router simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="shKey">Shard key strategy</label><span id="vShKey">Hash (user_id)</span></div>
+              <select id="shKey">
+                <option value="hash" selected>Hash of user_id (even spread)</option>
+                <option value="range">Range by created_at date (today = 1 hot shard!)</option>
+                <option value="celebrity">Hash of user_id during viral celebrity spike</option>
+                <option value="salted">Salted key (user_id + bucket 0..3)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="shQuery">Incoming SQL query</label><span id="vShQ">By user_id</span></div>
+              <select id="shQuery">
+                <option value="by_user" selected>SELECT * FROM orders WHERE user_id = 420</option>
+                <option value="by_city">SELECT * FROM orders WHERE city = 'Pune'</option>
+                <option value="write_new">INSERT INTO orders (today's traffic)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="shCount">Total database shards</label><span id="vShCount">8 shards</span></div>
+              <input type="range" id="shCount" min="2" max="16" step="2" value="8">
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="shQueried">1 shard</div><div class="calc-big-lbl">Shards queried per request</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="shHot">12.5%</strong><span>Hottest shard load</span></div>
+              <div class="calc-sub"><strong id="shLat">~6 ms</strong><span>Estimated p95 latency</span></div>
+              <div class="calc-sub"><strong id="shFanout">Targeted</strong><span>Routing pattern</span></div>
+              <div class="calc-sub"><strong id="shRows">10M rows</strong><span>Avg rows per shard</span></div>
+            </div>
+            <div class="calc-note" id="shNote">Because the query includes <code>user_id</code>, the router jumps straight to 1 shard — 7 others stay quiet!</div>
+            <p class="calc-disclaimer">Simplified simulation assuming uniform baseline keys except where date range or celebrity skew is selected.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Vertical partitioning</strong><p>Moving different <em>tables</em> or heavy <em>columns</em> (like large profile bios/BLOBs) onto separate databases.</p><div class="v-ex"><code>users</code> DB on server A; <code>analytics</code> DB on server B.</div></div>
+          <div class="vocab-card"><strong>Horizontal sharding</strong><p>Splitting <em>rows</em> of the exact same table across multiple independent database servers (shards).</p><div class="v-ex">Users 1–10M on Shard 1; 10M–20M on Shard 2.</div></div>
+          <div class="vocab-card"><strong>Shard key</strong><p>The column whose value decides <em>which</em> shard stores and serves a given row.</p><div class="v-ex"><code>user_id</code> or <code>tenant_id</code> — hardest decision to undo later!</div></div>
+          <div class="vocab-card"><strong>Hot shard (hotspot)</strong><p>One shard receiving way more writes/reads than its siblings, bottlenecking the whole app even when average load looks low.</p><div class="v-ex">Sharding by <code>signup_date</code> sends 100% of today's writes to 1 server!</div></div>
+          <div class="vocab-card"><strong>Scatter-gather</strong><p>A query missing the shard key forces the router to ask <em>every</em> shard and merge all results — slow and fragile!</p><div class="v-ex">If 1 of 16 shards stalls, the whole query waits or fails.</div></div>
+          <div class="vocab-card"><strong>Key salting</strong><p>Appending a tiny random bucket (<code>0..k-1</code>) to a hot key so writes spread across <code>k</code> shards, merging on reads.</p><div class="v-ex"><code>celebrity_99#0</code> .. <code>celebrity_99#3</code>!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Vertical vs. horizontal"><span class="sec-num">3</span>Vertical partitioning is not horizontal sharding</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>Vertical partitioning (split tables/columns)</h3>
+            <svg viewBox="0 0 320 96" aria-label="Vertical partitioning by feature or column">
+              <rect x="14" y="18" width="90" height="60" rx="7" fill="#e6eff1" stroke="#245d6d" stroke-width="1.5"/>
+              <text x="59" y="38" text-anchor="middle" font-size="8" font-weight="800" fill="#1a4c59">Users DB</text>
+              <text x="59" y="54" text-anchor="middle" font-size="6.7" fill="#3a4552">id, email, name</text>
+              <text x="59" y="66" text-anchor="middle" font-size="6.4" fill="#626872">Hot small rows</text>
+              <rect x="115" y="18" width="90" height="60" rx="7" fill="#f7eedc" stroke="#a87122" stroke-width="1.5"/>
+              <text x="160" y="38" text-anchor="middle" font-size="8" font-weight="800" fill="#7a4f12">Orders DB</text>
+              <text x="160" y="54" text-anchor="middle" font-size="6.7" fill="#3a4552">order_id, total</text>
+              <text x="160" y="66" text-anchor="middle" font-size="6.4" fill="#626872">High ACID traffic</text>
+              <rect x="216" y="18" width="90" height="60" rx="7" fill="#eaebf3" stroke="#464878" stroke-width="1.5"/>
+              <text x="261" y="38" text-anchor="middle" font-size="8" font-weight="800" fill="#464878">Audit Logs DB</text>
+              <text x="261" y="54" text-anchor="middle" font-size="6.7" fill="#3a4552">event_json, ts</text>
+              <text x="261" y="66" text-anchor="middle" font-size="6.4" fill="#626872">Huge cold data</text>
+            </svg>
+            <p><strong>First step before sharding!</strong> Simple to understand, but one giant table (like 2B <code>orders</code>) still hits a single-server limit.</p>
+          </div>
+          <div class="cmp-card"><h3>Horizontal sharding (split rows of 1 table)</h3>
+            <svg viewBox="0 0 320 96" aria-label="Horizontal sharding splitting rows">
+              <rect x="108" y="8" width="104" height="22" rx="6" fill="#161d26"/>
+              <text x="160" y="22" text-anchor="middle" font-size="7.5" font-weight="800" fill="#eef2f6">Shard Router (app)</text>
+              <line x1="130" y1="30" x2="58" y2="50" stroke="#245d6d" stroke-width="1.4"/>
+              <line x1="160" y1="30" x2="160" y2="50" stroke="#245d6d" stroke-width="1.4"/>
+              <line x1="190" y1="30" x2="262" y2="50" stroke="#245d6d" stroke-width="1.4"/>
+              <rect x="14" y="50" width="90" height="36" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.4"/>
+              <text x="59" y="66" text-anchor="middle" font-size="7.8" font-weight="800" fill="#22593a">Shard 0</text>
+              <text x="59" y="78" text-anchor="middle" font-size="6.5" fill="#22593a">users A–H</text>
+              <rect x="115" y="50" width="90" height="36" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.4"/>
+              <text x="160" y="66" text-anchor="middle" font-size="7.8" font-weight="800" fill="#22593a">Shard 1</text>
+              <text x="160" y="78" text-anchor="middle" font-size="6.5" fill="#22593a">users I–P</text>
+              <rect x="216" y="50" width="90" height="36" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.4"/>
+              <text x="261" y="66" text-anchor="middle" font-size="7.8" font-weight="800" fill="#22593a">Shard 2</text>
+              <text x="261" y="78" text-anchor="middle" font-size="6.5" fill="#22593a">users Q–Z</text>
+            </svg>
+            <p><strong>Scales write throughput &amp; storage!</strong> Adds real pain: cross-shard JOINs, global unique IDs, and hard re-sharding.</p>
+          </div>
+        </div>
+        <div class="callout"><strong class="cl">Real-world rule · Delay sharding as long as you reasonably can!</strong>Before sharding a PostgreSQL database, exhaust: (1) proper indexes (4.1), (2) caching hot reads (3.4), (3) read replicas (4.3), (4) table partitioning on the same box (PostgreSQL declarative partitioning), and (5) vertical partitioning. A well-tuned single Postgres Primary handles <strong>terabytes</strong> and tens of thousands of queries/sec!</div>
+      </section>
+
+      <section class="sec" id="explorer">
+        <h2 class="sec-h" data-toc="Partitioning strategies"><span class="sec-num">4</span>Click through the 3 partitioning strategies</h2>
+        <div id="partExplorer"></div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch targeted vs. scatter-gather"><span class="sec-num">5</span>Watch targeted routing vs. scatter-gather</h2>
+        <div id="shardPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">6</span>Failure lab: 3 sharding mistakes</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · DATE-KEY HOT SHARD</span><h4>"We sharded by <code>created_at</code> day — Shard 8 hit 100% CPU!"</h4></div>
+            <p>Historical shards 1–7 sit nearly empty while 100% of live checkouts hammer today's single shard.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Range-by-date is awesome for <em>cold archival/time-series cleanup</em>, terrible for uniform OLTP write scaling. Hash on <code>user_id</code> or combine <code>(user_id, month)</code>!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · CROSS-SHARD JOIN</span><h4>Admin dashboard tries to JOIN <code>orders</code> (sharded by user) with <code>products</code>!</h4></div>
+            <p>Database servers cannot run a normal local SQL <code>JOIN</code> across separate machines over TCP without brutal latency.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Replicate tiny reference tables (like <code>products</code> metadata) to every shard, denormalize snapshot names into <code>orders</code>, or serve dashboards from an analytics warehouse/search index!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · AUTO-INCREMENT IDs</span><h4>Shard 0 and Shard 1 both generate <code>order_id = 5001</code>!</h4></div>
+            <p>Each Postgres shard has its own sequence starting at 1, colliding violently during merges or URL lookups.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use UUIDv7 (time-sortable!), Snowflake 64-bit IDs (covered in Phase 7.5), or composite <code>(shard_id, local_id)</code> keys.</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">7</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Try indexes, caching, read replicas, and vertical splitting <strong>before</strong> sharding.</li>
+            <li>Pick a <strong>high-cardinality shard key</strong> that appears in almost every hot query (e.g., <code>tenant_id</code> or <code>user_id</code>).</li>
+            <li>Keep related rows co-located (orders + order_items on the <em>same</em> user's shard for local ACID!).</li>
+            <li>Use <strong>global IDs</strong> (UUIDv7 / Snowflake) instead of plain <code>1, 2, 3</code> sequences across shards.</li>
+            <li>Monitor <strong>per-shard</strong> CPU, disk, and p99 — averages hide hot shards!</li>
+            <li>Salt hot celebrity keys when skew can't be eliminated by hashing alone.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't shard a 20 GB database just because "big companies shard."</li>
+            <li>Don't shard by low-cardinality fields like <code>country</code> (India gets 90% of load!) or <code>gender</code>.</li>
+            <li>Don't run scatter-gather queries on high-QPS user-facing endpoints.</li>
+            <li>Don't rely on cross-shard 2-phase commits on your hot checkout path.</li>
+            <li>Don't forget shard-count resizing uses <strong>consistent hashing</strong> (next lesson!) instead of naive <code>% N</code>.</li>
+            <li>Don't lose track of schema migrations — run migrations cleanly across <em>every</em> shard.</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">8</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">9</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>Vertical</strong> splits different tables/columns; <strong>horizontal sharding</strong> splits rows of one giant table across servers.</li>
+          <li>Your <strong>shard key</strong> determines both write balance and whether queries hit <strong>1 shard</strong> or scatter across all of them.</li>
+          <li><strong>Date-range</strong> shards create hot "today" shards; <strong>hash</strong> shards spread evenly but break range scans.</li>
+          <li>Cross-shard JOINs and local auto-increment IDs break after sharding — plan for co-location and UUIDv7/Snowflake IDs.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A multi-tenant B2B HR payroll app serves 5,000 companies, from 5-person startups to one 150,000-employee enterprise giant. Would you shard by <code>company_id</code> alone, and what could go wrong?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><code>company_id</code> cleanly keeps every company's payroll ACID queries inside 1 shard (zero scatter-gather!). <strong>However</strong>, the 150K-employee enterprise becomes a <em>whale tenant</em> hotspot. Fix: place small/mid tenants on shared shards, and give mega-tenants a <strong>dedicated shard</strong> via a lookup directory (directory-based sharding)!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://dataintensive.net/" target="_blank" rel="noopener noreferrer"><strong>Designing Data-Intensive Applications</strong><span>Chapter 6 (Partitioning) — range, hash, secondary indexes &amp; rebalancing.</span></a>
+          <a class="ref-card" href="https://www.postgresql.org/docs/current/ddl-partitioning.html" target="_blank" rel="noopener noreferrer"><strong>PostgreSQL — Table Partitioning</strong><span>Single-node range, list &amp; hash declarative partitioning docs.</span></a>
+          <a class="ref-card" href="https://www.postgresql.org/docs/current/indexes-types.html" target="_blank" rel="noopener noreferrer"><strong>PostgreSQL — Index Types</strong><span>Per-shard B-Tree and local vs. global indexing context.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="4-3-replicas-lag-pools.html">← 4.3 Replicas &amp; pools</a><a class="btn-solid" href="4-5-consistent-hashing.html">4.5 Consistent hashing →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const kEl = document.getElementById('shKey'), qEl = document.getElementById('shQuery'), nEl = document.getElementById('shCount');
+      function upd() {
+        const k = kEl.value, q = qEl.value, n = +nEl.value;
+        document.getElementById('vShCount').textContent = `${n} shards`;
+        document.getElementById('vShKey').textContent = k === 'hash' ? 'Hash (user_id)' : k === 'range' ? 'Date range' : k === 'celebrity' ? 'Hash + Celebrity' : 'Salted key';
+        document.getElementById('vShQ').textContent = q === 'by_user' ? 'By user_id' : q === 'by_city' ? 'By city' : 'New INSERT';
+        const avgRows = (80 / n).toFixed(1) + 'M rows';
+        document.getElementById('shRows').textContent = avgRows;
+
+        let shardsQ = 1, hot = Math.round(1000 / n) / 10, lat = 6, fanout = 'Targeted', note = '';
+        if (q === 'by_city') {
+          shardsQ = n; fanout = 'Scatter-gather!'; lat = 14 + n * 2.5;
+          note = `\`city\` is NOT the shard key — the router queries ALL ${n} shards and merges results! Latency tracks the slowest shard.`;
+        } else if (k === 'range' && q === 'write_new') {
+          shardsQ = 1; hot = 100; lat = 95; fanout = 'Hot shard!';
+          note = `Every new order has today's date, so 100% of writes smash the newest shard while ${n - 1} older shards sit idle!`;
+        } else if (k === 'celebrity') {
+          shardsQ = q === 'by_user' ? 1 : 1; hot = Math.min(92, Math.round(55 + 160 / n)); lat = 68; fanout = 'Skewed hotspot!';
+          note = `One viral account hashes to a single shard, pushing it to ${hot}% load while other shards average ${Math.max(2, Math.round((100 - hot) / Math.max(1, n - 1)))}%!`;
+        } else if (k === 'salted') {
+          const buckets = Math.min(4, n);
+          shardsQ = q === 'by_user' ? buckets : 1;
+          hot = Math.round(Math.min(100, (100 / n) * 1.45));
+          lat = q === 'by_user' ? 11 : 8;
+          fanout = q === 'by_user' ? `Read ${buckets} buckets` : 'Salted write';
+          note = `Hot key writes scatter across ${buckets} salt buckets (\`id#0..#${buckets - 1}\`), cutting peak shard load sharply — reads merge those ${buckets} buckets.`;
+        } else {
+          note = `Uniform hash routes \`user_id = 420\` cleanly to 1 shard (~${hot}% load per shard). ${n - 1} other shards stay free!`;
+        }
+        document.getElementById('shQueried').textContent = shardsQ === 1 ? '1 shard' : `${shardsQ} shards`;
+        document.getElementById('shHot').textContent = `${hot}%`;
+        document.getElementById('shLat').textContent = `~${Math.round(lat)} ms`;
+        document.getElementById('shFanout').textContent = fanout;
+        document.getElementById('shNote').innerHTML = SDEngine.fmt(note);
+      }
+      [kEl, qEl, nEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createExplorer('partExplorer', [
+        { label: 'Range partitioning', title: 'Range partitioning (ordered slices)', def: 'Rows are assigned by sorted key ranges — like encyclopedia volumes A–F, G–M, N–Z.', plain: 'Fast for ordered range scans (`WHERE ts BETWEEN d1 AND d2`), because nearby values live on the same shard.', everyday: ['Filing cabinets labeled 2023, 2024, 2025, 2026.'], technical: ['Dropping old months in time-series logs is an instant `DROP PARTITION`.'], breaks: ['Sequential keys (`created_at`, auto IDs) send 100% of live writes to the last shard.'], fix: ['Use for archival/time ranges, or prefix the key with a hashed `user_id`.'] },
+        { label: 'Hash partitioning', title: 'Hash partitioning (random even spread)', def: 'Compute `hash(key)` and map the hash onto a shard — breaking sequential order to smooth load.', plain: 'Eliminates date-based hotspots automatically across billions of users.', everyday: ['Dealing cards one-by-one round the table so every pile grows equally.'], technical: ['`hash(user_id)` spreads registrations and orders uniformly across all shards.'], breaks: ['Range queries (`user_id BETWEEN 100 AND 200`) scatter to EVERY shard!', 'Naive `hash % N` reshuffles almost ALL rows when N changes!'], fix: ['Use consistent hashing (Lesson 4.5) when resizing shard counts.'] },
+        { label: 'Directory (lookup)', title: 'Directory-based partitioning (routing table)', def: 'A small lookup service/table maps each `tenant_id` explicitly to its assigned shard.', plain: 'Gives total freedom: move one giant customer onto its own VIP shard without moving anyone else!', everyday: ['Hotel front desk register saying exactly which room each guest stays in.'], technical: ['Slack/enterprise SaaS pinning huge whale tenants onto dedicated DB shards.'], breaks: ['The lookup service itself becomes a hot dependency / SPOF if uncached!'], fix: ['Cache directory mappings aggressively in app memory/Redis + replicate the directory.'] },
+      ], (items, active) => {
+        const colors = ['#245d6d', '#2b6848', '#a87122'];
+        return `<svg viewBox="0 0 320 110" aria-label="Partitioning strategy comparison">
+          ${items.map((it, i) => {
+            const x = 12 + i * 102, sel = i === active;
+            const labels = ['A–H | I–P | Q–Z', 'hash(k) → S0..Sn', 'lookup(k) → Sx'];
+            return `<g data-exp="${i}" style="cursor:pointer">
+              <rect x="${x}" y="18" width="94" height="72" rx="9" fill="${sel ? '#ffffff' : '#faf9f5'}" stroke="${sel ? colors[i] : '#d8d2c6'}" stroke-width="${sel ? 2.4 : 1.2}"/>
+              <text x="${x + 47}" y="44" text-anchor="middle" font-size="8.2" font-weight="800" fill="${sel ? colors[i] : '#4a525d'}">${it.label.split(' ')[0]}</text>
+              <text x="${x + 47}" y="62" text-anchor="middle" font-size="6.8" fill="#626872">${labels[i]}</text>
+              <rect x="${x + 16}" y="72" width="62" height="10" rx="5" fill="${sel ? colors[i] : '#e4e0d7'}"/>
+            </g>`;
+          }).join('')}
+        </svg>`;
+      });
+
+      SDEngine.createSeqPlayer('shardPlayer', {
+        lanes: [
+          { icon: '☕', name: 'API App', sub: 'Shard router' },
+          { icon: '🗄️', name: 'Shard 0', sub: 'hash % 3 == 0' },
+          { icon: '🗄️', name: 'Shard 1', sub: 'hash % 3 == 1' },
+          { icon: '🗄️', name: 'Shard 2', sub: 'hash % 3 == 2' },
+        ],
+        chapters: [
+          { label: 'Targeted lookup (1 shard)', steps: [
+            { from: 0, to: 1, pill: 'WHERE user_id = 420', tone: 'ok', states: [['Route hash(420)=0', 'info'], ['Index Scan (4 ms)', 'ok'], ['Idle', 'neutral'], ['Idle', 'neutral']], title: 'Hits ONLY Shard 0!', body: 'Because the query contains the shard key, the router skips Shards 1 and 2 completely.', why: 'Throughput scales almost linearly as you add shards!', wireTitle: 'Router log', wire: 'hash(420) -> Shard 0\nLatency: 4.2 ms · Shards queried: 1/3' },
+            { from: 1, to: 0, pill: '200 OK (12 orders)', tone: 'ok', dashed: true, states: [['Done!', 'ok'], ['Idle', 'neutral'], ['Idle', 'neutral'], ['Idle', 'neutral']], title: 'Fast reply, zero wasted CPU', body: 'Shards 1 & 2 stay completely free for other customers.', why: 'Co-locating a user\'s orders & items keeps reads single-shard.', wireTitle: 'Result', wire: '12 rows returned from Shard 0' },
+          ]},
+          { label: 'Scatter-gather (ALL shards!)', steps: [
+            { from: 0, to: 1, pill: 'WHERE city = Pune', tone: 'warn', states: [['Fan-out 3×', 'warn'], ['Scanning...', 'warn'], ['Scanning...', 'warn'], ['Slow GC!', 'bad']], title: 'No shard key — must ask ALL 3 shards!', body: 'App opens parallel queries to Shard 0, Shard 1, and Shard 2.', why: 'One slow shard stalls the entire user response (tail amplification!).', wireTitle: 'Query', wire: 'SELECT * FROM orders WHERE city = \'Pune\'; -- No user_id!' },
+            { from: 0, to: 2, pill: 'WHERE city = Pune', tone: 'warn', states: [['Waiting 2/3', 'warn'], ['Done (5 ms)', 'ok'], ['Scanning...', 'warn'], ['Slow GC!', 'bad']], title: 'Shard 0 finishes fast, Shard 1 runs', body: 'Partial results sit in app RAM waiting on the slowest shard.', why: 'Notice how average shard speed stops mattering here.', wireTitle: 'Partial', wire: 'Shard 0 returned 14 rows in 5 ms' },
+            { from: 0, to: 3, pill: 'WHERE city = Pune', tone: 'bad', states: [['Merge & sort', 'warn'], ['Idle', 'neutral'], ['Done (8 ms)', 'ok'], ['Done (140 ms!)', 'bad']], title: 'Total time = SLOWEST shard (140 ms!)', body: 'Even though two shards finished in under 8 ms, the user waits 140 ms!', why: 'Avoid scatter-gather on hot APIs; serve cross-shard searches via Search Index (4.8)!', wireTitle: 'Final p99', wire: 'Shards queried: 3/3 · Total: 140 ms (blocked by Shard 2)' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'What is the main difference between vertical partitioning and horizontal sharding?', o: ['They are identical terms', 'Vertical splits different tables/columns onto separate DBs; horizontal splits rows of ONE table across multiple DB servers!', 'Horizontal only works on NoSQL', 'Vertical disables ACID'], a: 1, ok: 'Exact! Vertical separates features; horizontal scales one giant table.', no: 'Horizontal splits rows of the same schema across machines.' },
+        { q: 'Why does sharding an e-commerce `orders` table by `created_at` date hurt write scaling?', o: ['Dates cannot be indexed', 'All new live orders share today\'s date and hammer ONE hot shard while older shards sit idle!', 'Dates disable replication', 'Postgres forbids date keys'], a: 1, ok: 'Spot on! Sequential range keys create hot-shard write bottlenecks.', no: 'Today\'s inserts all route to the exact same newest range shard.' },
+        { q: 'What happens when a query filters `WHERE email = ?` on a table sharded strictly by `user_id`?', o: ['Postgres auto-forwards it for free', 'Scatter-gather: the router must query EVERY shard (unless you keep a separate secondary lookup/index table)!', 'It skips replication', 'Only Shard 0 answers'], a: 1, ok: 'Yes! Missing the shard key triggers expensive fan-out across all shards.', no: 'Without knowing which shard owns that email, every shard must be checked.' },
+        { q: 'How does key salting fix a hot celebrity key during a viral write spike?', o: ['Encrypts the celebrity ID', 'Appends a small bucket `0..k-1` so writes spread across `k` shards (and reads merge those `k` buckets)!', 'Disables backups', 'Deletes old followers'], a: 1, ok: 'Exact! Classic write-fan-in relief trading a tiny extra read merge.', no: 'Salting breaks 1 hot key into k smaller keys spread across shards.' },
+        { q: 'Why do plain SQL `AUTO_INCREMENT` / `SERIAL` primary keys cause trouble once you shard?', o: ['Integers are slow', 'Independent shards generate colliding IDs (both create `order_id = 5001`) unless configured with disjoint offsets, UUIDv7, or Snowflake IDs!', 'They break TLS', 'B-Trees reject numbers'], a: 1, ok: 'Spot on! Global uniqueness requires coordination-free ID formats like Snowflake or UUIDv7.', no: 'Each shard\'s sequence runs independently unless designed otherwise.' },
+        { q: 'Before sharding a live PostgreSQL database, which step should you usually try FIRST?', o: ['Immediately split into 32 shards', 'Optimize indexes, cache hot reads, add read replicas, and split unrelated tables vertically!', 'Turn off WAL', 'Drop foreign keys'], a: 1, ok: 'Yes! Sharding adds permanent operational complexity — postpone it until needed.', no: 'Exhaust single-Primary optimizations and replicas before taking on sharding.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

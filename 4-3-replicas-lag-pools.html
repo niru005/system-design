@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 4.3: SQL Replicas, Lag &amp; Connection Pools | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="43">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>4.3 Replicas, lag &amp; pools</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 4: Data Storage</a><span>/</span><span>Lesson 4.3</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 4.3 · Phase 4 Data Storage at Scale</div>
+          <h1>SQL replicas, lag &amp; connection pools</h1>
+          <p class="hero-lead">One primary database can only serve so many reads and still dies if its SSD explodes! Adding <strong>read replicas</strong> scales reads and adds failover — once you tame <strong>replication lag ("I just edited my bio — why didn't it save?!")</strong> and size <strong>HikariCP connection pools</strong> properly.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 22 minutes</span>
+            <span class="meta-pill">Builds on 3.1 &amp; 4.2</span>
+            <span class="meta-pill">PostgreSQL HA &amp; HikariCP</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Compare <strong>Sync vs. Async replication</strong> (durability vs. write latency &amp; outage risk!).</li>
+            <li>Fix the classic <strong>read-after-write lag bug</strong> ("saved, refreshed, vanished!").</li>
+            <li>Size <strong>HikariCP connection pools</strong> accurately — why 200 connections is often <em>slower</em> than 20!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Primary / Read Replica</strong><p>Primary accepts <strong>writes</strong>; replicas stream WAL changes and serve extra <strong>read-only</strong> queries!</p><div class="v-ex">1 Primary + 3 Replicas scales reads ~4×!</div></div>
+          <div class="vocab-card"><strong>Replication lag</strong><p>The delay (usually ms, sometimes seconds under heavy writes!) before a committed write appears on a replica.</p><div class="v-ex">Causes "read-your-own-writes" confusion!</div></div>
+          <div class="vocab-card"><strong>Read-your-own-writes</strong><p>Guaranteeing that right after Priya updates her profile, <em>her</em> next refresh hits Primary (or waits/pins briefly) so she sees her own edit!</p><div class="v-ex">Other users can safely read slightly lagged replicas!</div></div>
+          <div class="vocab-card"><strong>PgBouncer</strong><p>Lightweight connection pooler sitting in front of Postgres so 50 app pods share 40 real DB connections cleanly!</p><div class="v-ex">Prevents <code>too many clients</code> during autoscaling!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Sync vs. async replication"><span class="sec-num">2</span>Async is not sync replication</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>Async replication (fast · small loss window)</h3>
+            <svg viewBox="0 0 320 82" aria-label="Async replication flow">
+              <rect x="10" y="22" width="76" height="38" rx="7" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="48" y="44" text-anchor="middle" font-size="8" font-weight="800" fill="#22593a">Primary</text>
+              <line x1="86" y1="41" x2="188" y2="41" stroke="#a87122" stroke-width="1.6" stroke-dasharray="4 3"/>
+              <text x="137" y="32" text-anchor="middle" font-size="6.8" font-weight="700" fill="#7a4f12">WAL later (lag!)</text>
+              <rect x="188" y="22" width="120" height="38" rx="7" fill="#f7eedc" stroke="#a87122" stroke-width="1.4"/><text x="248" y="40" text-anchor="middle" font-size="7.8" font-weight="800" fill="#1c2128">Read Replica</text><text x="248" y="52" text-anchor="middle" font-size="6.6" fill="#7a4f12">Fast writes · lag ~50ms+</text>
+            </svg>
+            <p>Replies OK immediately — if Primary explodes before streaming, last few ms of writes can be lost (RPO &gt; 0)!</p>
+          </div>
+          <div class="cmp-card"><h3>Sync replication (zero loss · slower writes)</h3>
+            <svg viewBox="0 0 320 82" aria-label="Sync replication flow">
+              <rect x="10" y="22" width="76" height="38" rx="7" fill="#e6eff1" stroke="#245d6d" stroke-width="1.5"/><text x="48" y="44" text-anchor="middle" font-size="8" font-weight="800" fill="#1c2128">Primary</text>
+              <line x1="86" y1="36" x2="188" y2="36" stroke="#245d6d" stroke-width="1.8"/>
+              <line x1="188" y1="48" x2="86" y2="48" stroke="#2b6848" stroke-width="1.8" stroke-dasharray="3 2"/>
+              <text x="137" y="28" text-anchor="middle" font-size="6.8" font-weight="700" fill="#245d6d">Wait ACK first!</text>
+              <rect x="188" y="22" width="120" height="38" rx="7" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="248" y="40" text-anchor="middle" font-size="7.8" font-weight="800" fill="#22593a">Sync Standby</text><text x="248" y="52" text-anchor="middle" font-size="6.6" fill="#22593a">RPO = 0 ✓ (slower!)</text>
+            </svg>
+            <p>Waits for ≥1 standby ACK before replying OK — if standby dies, writes pause unless you have 2+!</p>
+          </div>
+        </div>
+        <div class="callout"><strong class="cl">HikariCP surprise · Why fewer DB connections can be FASTER!</strong>HikariCP's famous benchmark formula: <code>connections ≈ (CPU_cores × 2) + effective_spindles</code>! Opening 200 active Postgres connections on an 8-core box causes massive CPU context-switching thrash — <strong>15–30 connections</strong> with a small queue beats 200 connections dramatically!</div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch replication lag"><span class="sec-num">3</span>Watch the "saved, refreshed, vanished!" lag bug</h2>
+        <div id="repPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">4</span>Failure lab: 3 replica &amp; pool traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · READ-AFTER-WRITE GLITCH</span><h4>User edits bio → refreshes → sees OLD bio!</h4></div>
+            <p><code>POST /profile</code> wrote Primary; instant redirect <code>GET /profile</code> read a lagged replica 400 ms behind!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Route a user's <strong>own reads to Primary for ~5–10 seconds</strong> after they write (or return the fresh updated record directly in the <code>POST</code> response!).</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · HUGE HIKARI POOL</span><h4>"Raised pool from 20 → 200 and DB got 3× slower!"</h4></div>
+            <p>200 concurrent queries fight over 8 CPU cores and disk locks simultaneously.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Keep pools modest (HikariCP wiki rule!) and put <strong>PgBouncer</strong> in front when running many app pods.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · 1-STANDBY SYNC FREEZE</span><h4>Standby reboot freezes ALL production writes!</h4></div>
+            <p>Strict single synchronous standby stopped Primary from committing until standby returned.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Run at least <strong>2 sync-eligible standbys</strong> (any-1 ACK) so losing 1 never blocks Primary writes!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">5</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Send analytics, search/reports &amp; tolerant public reads to <strong>read replicas</strong>.</li>
+            <li>Route a user's <strong>own reads after writing</strong> (and money checks!) to the Primary!</li>
+            <li>Keep HikariCP pools small &amp; add <strong>PgBouncer</strong> when scaling past ~10 app pods.</li>
+            <li>Alert on <strong>replication lag seconds</strong> (not just whether replica is alive!).</li>
+            <li>Use 2+ eligible standbys if running strict synchronous replication.</li>
+            <li>Remember read replicas help <em>reads</em> — they do NOT scale heavy <em>writes</em>!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't read bank balances or auth permissions off a lagged async replica!</li>
+            <li>Don't crank HikariCP pool size up to 200 thinking "more connections = faster SQL."</li>
+            <li>Don't treat a read replica as a substitute for off-site backups (accidental <code>DROP TABLE</code> replicates instantly!).</li>
+            <li>Don't forget a replica promoted during failover with async lag may be missing the last few writes!</li>
+            <li>Don't leave replica lag unmonitored during big backfill jobs.</li>
+            <li>Don't route write SQL to read replicas!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">6</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">7</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>Read replicas scale <strong>reads</strong> and add failover — NOT write capacity or backup protection from accidental deletes!</li>
+          <li>Fix <strong>replication lag</strong> surprises via read-your-own-writes routing to Primary.</li>
+          <li>Smaller tuned <strong>HikariCP pools + PgBouncer</strong> beat giant 200-connection pools!</li>
+          <li>Async = fast writes + tiny RPO risk; Sync = zero loss + slower writes!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A user updates their shipping address and immediately hits Checkout on the next click — yet Checkout prints their <strong>old</strong> address! Explain why and give 1 clean fix!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><strong>Replication lag!</strong> Update hit Primary; Checkout read a slightly lagged async replica! <strong>Fix:</strong> always read Checkout/payment-critical state straight from the <strong>Primary</strong> (or pin the user's own reads to Primary for ~5 seconds after any write!).</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://www.postgresql.org/docs/current/high-availability.html" target="_blank" rel="noopener noreferrer"><strong>PostgreSQL — High Availability</strong><span>Streaming replication, standbys &amp; sync/async modes.</span></a>
+          <a class="ref-card" href="https://github.com/brettwooldridge/HikariCP/wiki/About-Pool-Sizing" target="_blank" rel="noopener noreferrer"><strong>HikariCP — Pool Sizing Wiki</strong><span>Why small pools vastly outperform giant pools!</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="4-2-transactions-isolation.html">← 4.2 ACID &amp; isolation</a><a class="btn-solid" href="4-4-partitioning-sharding.html">4.4 Partitioning &amp; sharding →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createSeqPlayer('repPlayer', {
+        lanes: [
+          { icon: '👩', name: 'Priya', sub: 'Browser' },
+          { icon: '☕', name: 'Java App', sub: 'Routes R/W' },
+          { icon: '👑', name: 'Primary DB', sub: 'Writes here' },
+          { icon: '📖', name: 'Replica DB', sub: 'Lag: 800 ms!' },
+        ],
+        chapters: [
+          { label: 'Lag bug (bio vanishes!)', steps: [
+            { from: 0, to: 2, pill: 'UPDATE bio="CTO"', tone: 'ok', states: [['Saving...', 'info'], ['Sending write', 'info'], ['bio="CTO" ✓', 'ok'], ['Still "Eng"!', 'warn']], title: 'Write commits cleanly to Primary', body: 'Priya sees "Saved!" immediately.', why: 'Async replica hasn\'t received WAL yet (800 ms lag).', wireTitle: 'Primary', wire: 'COMMIT bio="CTO" (WAL queued for replica)' },
+            { from: 0, to: 3, pill: 'Refresh → reads Replica!', tone: 'bad', states: [['Sees "Eng"! ✕', 'bad'], ['Read replica', 'warn'], ['Has "CTO"', 'ok'], ['Returns "Eng" ✕', 'bad']], title: 'Refresh hits lagged replica — old bio shows!', body: 'Priya thinks her save failed and clicks Save 3 more times!', why: 'Classic read-after-write consistency surprise.', wireTitle: 'Stale read', wire: 'SELECT bio FROM users; -> "Eng" (800 ms behind!)' },
+          ]},
+          { label: 'Fix: Read-your-own-writes', steps: [
+            { from: 0, to: 2, pill: 'User just wrote → Primary!', tone: 'ok', states: [['Sees "CTO" ✓', 'ok'], ['Pinned 5s', 'ok'], ['Returns "CTO" ✓', 'ok'], ['Catching up', 'info']], title: 'Route author\'s own reads to Primary briefly', body: 'After a write, Priya reads Primary for ~5 s; everyone else reads replicas!', why: 'Combines instant UX with full replica read scaling!', wireTitle: 'Smart router', wire: 'if (userRecentlyWrote) use Primary else use Replica' },
+          ]},
+        ]
+      });
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why does a user sometimes see their OLD profile bio immediately after clicking Save?', o: ['Browsers delete POST responses', 'Async replication lag — the write hit Primary, yet the immediate refresh read a slightly lagged Replica!', 'TLS caches forms', 'SQL rolls back randomly'], a: 1, ok: 'Exact! Fix by routing read-your-own-writes briefly to Primary.', no: 'Async replicas trail Primary slightly during streaming.' },
+        { q: 'Does adding 4 PostgreSQL read replicas stop an accidental `DROP TABLE users;` from wiping data?', o: ['Yes — replicas block drops', 'No! Replicas faithfully replay the `DROP TABLE` immediately — you still need separate off-site backups!', 'Only async replicas', 'Yes if HikariCP is small'], a: 1, ok: 'Spot on! Replicas give availability & read scale, NOT point-in-time backup!', no: 'Destructive commands replicate right alongside good writes.' },
+        { q: 'According to HikariCP sizing wisdom, why is a 200-connection pool often SLOWER than 20 connections on an 8-core DB?', o: ['Postgres limits pools to 20', '200 active queries cause heavy CPU context-switching & lock contention!', 'TCP drops >50 sockets', 'JSON expands'], a: 1, ok: 'Yes! Fewer active DB queries finish faster via smoother scheduling.', no: 'Small tuned pools + PgBouncer beat giant pools decisively.' },
+        { q: 'What problem does PgBouncer solve?', o: ['Replaces SQL indexes', 'Pools hundreds of app-pod connections safely onto a small number of real Postgres connections!', 'Encrypts JSON', 'Replicates across continents'], a: 1, ok: 'Exact! Essential once autoscaling runs 15–50+ pods.', no: 'Prevents `too many clients` connection storms.' },
+        { q: 'What is the main downside of strict single-standby synchronous replication?', o: ['Slower reads', 'If that lone standby reboots/fails, ALL Primary writes block until it returns!', 'Loses data constantly', 'Skips WAL'], a: 1, ok: 'Spot on! Run 2+ sync-eligible standbys (any-1 ACK) to stay writable.', no: 'Strict 1-standby sync trades write availability for RPO=0.' },
+        { q: 'Do read replicas increase write throughput (INSERT/UPDATE/DELETE)?', o: ['Yes linearly', 'No! All writes still land on the single Primary — scaling writes requires sharding (4.4)!', 'Only on Sunday', 'Yes ×2'], a: 1, ok: 'Yes! Replicas scale reads only.', no: 'Single Primary remains the write ceiling until you shard.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

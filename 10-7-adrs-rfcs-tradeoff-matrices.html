@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 10.7: ADRs, RFCs &amp; Trade-Off Matrices | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="107">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>10.7 ADRs, RFCs &amp; Matrices</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 10: Reading Designs &amp; UML</a><span>/</span><span>Lesson 10.7</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 10.7 · Bonus Phase 10 Reading Designs, UML &amp; 2-Way Flows</div>
+          <h1>ADRs, RFCs &amp; trade-off matrices</h1>
+          <p class="hero-lead">Diagrams show <em>what</em> you built. <strong>They never show <em>why</em>!</strong> Two years later, a new engineer sees Kafka and asks <em>"Why didn't we just use Postgres?"</em> A crisp 1-page <strong>ADR (Architecture Decision Record)</strong> answers that question forever — turning hallway debates into calm, objective <strong>weighted trade-off decisions</strong>!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">adr.github.io</span>
+            <span class="meta-pill">Live Decision Matrix Builder</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Tell <strong>RFC (proposal before deciding)</strong> apart from <strong>ADR (immutable log after deciding!)</strong>.</li>
+            <li>Write a crisp 1-page ADR capturing <strong>Context, Options, Decision, and Consequences</strong> (even downsides!).</li>
+            <li>Build an honest <strong>Weighted Trade-Off Matrix</strong> — without sneaking in biased weights!</li>
+            <li>Supersede old decisions cleanly instead of silently rewriting history.</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Analogy &amp; words you'll need</h2>
+        <div class="callout teal" style="margin-bottom:0.85rem;"><strong class="cl">Real-life analogy — a ship captain's logbook</strong>When a captain takes a longer route around a storm, she writes <em>"Turned north because radar showed 40-ft waves — adds 2 hours fuel."</em> Next year's crew doesn't call her foolish for taking the "weird" path — they understand the exact trade-off!</div>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>RFC (Design Doc)</strong><p><em>"Request for Comments"</em> — draft proposal circulated BEFORE building to invite tough team feedback.</p></div>
+          <div class="vocab-card"><strong>ADR</strong><p>Short 1-page Markdown file kept in Git (<code>docs/adr/0007-use-kafka.md</code>) recording one final decision &amp; its <em>why</em>.</p></div>
+          <div class="vocab-card"><strong>Consequences</strong><p>The MOST honest section of an ADR — lists both <strong>good wins</strong> AND <strong>new pains/risks accepted</strong>!</p></div>
+          <div class="vocab-card"><strong>Superseded</strong><p>Never delete an old ADR when needs change — add a new ADR and mark the old one <em>Superseded by ADR-0014</em>!</p></div>
+        </div>
+      </section>
+
+      <section class="sec" id="matrix">
+        <h2 class="sec-h" data-toc="Live weighted trade-off matrix"><span class="sec-num">2</span>Interactive: weighted database trade-off matrix!</h2>
+        <p>Drag the team priority weights below and watch the objective winner shift automatically (scores 1–5 are simplified illustrative ratings!).</p>
+        <div class="calc-card" aria-label="Weighted ADR decision matrix calculator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="wAcid">ACID &amp; complex SQL weight</label><span id="vWAcid">5</span></div><input type="range" id="wAcid" min="1" max="5" value="5"></div>
+            <div><div class="calc-row-top"><label for="wScale">Extreme write scale weight</label><span id="vWScale">2</span></div><input type="range" id="wScale" min="1" max="5" value="2"></div>
+            <div><div class="calc-row-top"><label for="wTeam">Team familiarity weight</label><span id="vWTeam">4</span></div><input type="range" id="wTeam" min="1" max="5" value="4"></div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="mxWin">PostgreSQL ✓</div><div class="calc-big-lbl">Highest weighted fit for current priorities</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="scPg">50 pts</strong><span>PostgreSQL (5/3/5)</span></div>
+              <div class="calc-sub"><strong id="scMg">32 pts</strong><span>MongoDB (2/4/3)</span></div>
+              <div class="calc-sub"><strong id="scDy">25 pts</strong><span>DynamoDB (2/5/1)</span></div>
+              <div class="calc-sub"><strong id="mxGap">+18 margin</strong><span>Confidence gap</span></div>
+            </div>
+            <div class="calc-note" id="mxNote">Notice how raising "Extreme write scale" and lowering "ACID" flips the recommendation toward DynamoDB/MongoDB — always state weights <em>before</em> scoring!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="template">
+        <h2 class="sec-h" data-toc="Real ADR Markdown template"><span class="sec-num">3</span>Copy-ready 1-page ADR template (stored right inside Git!)</h2>
+        <div class="cmp-card" style="margin-bottom:0.9rem;">
+          <svg viewBox="0 0 640 82" aria-label="RFC to ADR immutable lifecycle diagram">
+            <rect x="14" y="20" width="114" height="40" rx="8" fill="#e6eff1" stroke="#245d6d" stroke-width="1.5"/><text x="71" y="38" text-anchor="middle" font-size="7.2" font-weight="800" fill="#1a4c59">1. Draft RFC</text><text x="71" y="50" text-anchor="middle" font-size="5.6" fill="#245d6d">Before coding</text>
+            <line x1="128" y1="40" x2="162" y2="40" stroke="#245d6d" stroke-width="1.6"/>
+            <rect x="162" y="20" width="122" height="40" rx="8" fill="#f7eedc" stroke="#a87122" stroke-width="1.5"/><text x="223" y="38" text-anchor="middle" font-size="7.2" font-weight="800" fill="#7a4f12">2. Team Review</text><text x="223" y="50" text-anchor="middle" font-size="5.6" fill="#7a4f12">Weights + blind spots</text>
+            <line x1="284" y1="40" x2="318" y2="40" stroke="#2b6848" stroke-width="1.6"/>
+            <rect x="318" y="20" width="134" height="40" rx="8" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.6"/><text x="385" y="38" text-anchor="middle" font-size="7.2" font-weight="800" fill="#22593a">3. Accepted ADR</text><text x="385" y="50" text-anchor="middle" font-size="5.6" fill="#22593a">Immutable in Git ✓</text>
+            <line x1="452" y1="40" x2="486" y2="40" stroke="#464878" stroke-width="1.6" stroke-dasharray="3 2"/>
+            <rect x="486" y="20" width="140" height="40" rx="8" fill="#eaebf3" stroke="#464878" stroke-width="1.5"/><text x="556" y="38" text-anchor="middle" font-size="7.2" font-weight="800" fill="#464878">4. Superseded</text><text x="556" y="50" text-anchor="middle" font-size="5.6" fill="#464878">Linked to new ADR!</text>
+          </svg>
+        </div>
+        <div class="code-cmp">
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ Clear, honest &amp; lives beside the code!</span><span>0007-outbox-kafka.md</span></div>
+            <pre># ADR-0007: Transactional Outbox + Kafka for Order Events
+Status: Accepted (2026-12-27)
+Context: Dual writes lost 12 orders during broker blips.
+Options: (A) Direct Kafka publish (B) Outbox + Relay (C) Cron
+Decision: Option B — atomic PG insert + Debezium/Relay.
+Consequences:
+  + Zero lost order events on crash!
+  - Adds outbox table cleanup + at-least-once consumer dedup.</pre>
+          </div>
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Useless ADR hides downsides!</span><span>bad_adr.md</span></div>
+            <pre># Use Kafka
+Because Kafka is modern and scalable like Netflix uses.
+Cons: None!</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="RFC → ADR lifecycle"><span class="sec-num">4</span>Watch an idea flow: RFC → Review → ADR → Superseded!</h2>
+        <div id="adrPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 documentation mistakes</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · "CONS: NONE!"</span><h4>Wrote an ADR praising only benefits — shocked when ops cost doubled!</h4></div>
+            <p>Every architectural choice trades one pain for another.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>If you cannot list at least <strong>2 real downsides</strong>, you haven't understood the decision deeply enough yet!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · RIGGED MATRIX WEIGHTS</span><h4>Picked a favorite tool first, then tweaked weights until it won!</h4></div>
+            <p>Fake objectivity undermines team trust fast.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Agree on <strong>criteria &amp; weights first</strong> (before scoring options!) and explicitly test sensitivity if top scores tie.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · DELETING OLD ADRS</span><h4>Erased 2024 ADRs when switching databases — lost context forever!</h4></div>
+            <p>New hires re-proposed the rejected 2024 design all over again.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Keep ADRs immutable; write a new ADR and mark the old one <strong>Superseded by ADR-XXXX</strong>!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Store ADRs in Git right next to the repo (<code>docs/adr/</code>) so PRs review them!</li>
+            <li>Keep ADRs short (1 page!) — busy teammates actually read them.</li>
+            <li>Document <strong>rejected options &amp; real downsides</strong> honestly.</li>
+            <li>Include <strong>revisit triggers</strong> (e.g., <em>"Revisit sharding above 5K writes/s"</em>).</li>
+            <li>Mark obsolete records <strong>Superseded</strong> instead of deleting history.</li>
+            <li>Agree on decision matrix weights <strong>before</strong> debating scores!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't write 25-page novels nobody finishes before the review meeting!</li>
+            <li>Don't justify choices with hype (<em>"Big Tech uses X!"</em>) instead of concrete constraints.</li>
+            <li>Don't list "None" under Consequences — every architecture has trade-offs!</li>
+            <li>Don't hide key decisions inside private Slack DMs that disappear in 90 days!</li>
+            <li>Don't silently mutate an Accepted ADR after code ships!</li>
+            <li>Don't write ADRs for trivial formatting choices (reserve them for hard-to-reverse decisions!).</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>Diagrams show what</strong>; <strong>ADRs preserve why</strong> (and why alternatives lost!).</li>
+          <li><strong>RFC</strong> = open proposal before building; <strong>ADR</strong> = short immutable record after deciding.</li>
+          <li>Always write honest <strong>Consequences</strong> (both wins and new costs!).</li>
+          <li>Never delete old ADRs — mark them <strong>Superseded</strong> cleanly!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Your startup chose <strong>PostgreSQL over MongoDB</strong> for billing because you need strict ACID transactions today — yet may revisit if writes pass 10K/s. Write a crisp <strong>4-line ADR snippet</strong> (Context, Decision, 1 Downside, Revisit trigger)!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><strong>Context:</strong> Billing requires exact multi-row ACID consistency across invoices &amp; payments. <strong>Decision:</strong> Use PostgreSQL 16 (over MongoDB). <strong>Downside:</strong> Vertical write scaling hits limits sooner than auto-sharded NoSQL. <strong>Revisit trigger:</strong> Sustained billing writes &gt; 10,000/s or multi-region active-active requirement.</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://adr.github.io/" target="_blank" rel="noopener noreferrer"><strong>ADR.github.io</strong><span>Official templates, examples &amp; tooling for ADRs in Git.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="10-6-c4-model-trust-boundaries.html">← 10.6 C4 &amp; Trust Boundaries</a><a class="btn-solid" href="10-mp-legacy-reverse-workshop.html">Workshop: Fix a Legacy App →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const wa = document.getElementById('wAcid'), ws = document.getElementById('wScale'), wt = document.getElementById('wTeam');
+      function upd() {
+        const a = +wa.value, s = +ws.value, t = +wt.value;
+        document.getElementById('vWAcid').textContent = a;
+        document.getElementById('vWScale').textContent = s;
+        document.getElementById('vWTeam').textContent = t;
+        const rows = [
+          ['PostgreSQL', a * 5 + s * 3 + t * 5],
+          ['MongoDB',    a * 2 + s * 4 + t * 3],
+          ['DynamoDB',   a * 2 + s * 5 + t * 1],
+        ].sort((x, y) => y[1] - x[1]);
+        document.getElementById('scPg').textContent = `${a * 5 + s * 3 + t * 5} pts`;
+        document.getElementById('scMg').textContent = `${a * 2 + s * 4 + t * 3} pts`;
+        document.getElementById('scDy').textContent = `${a * 2 + s * 5 + t * 1} pts`;
+        document.getElementById('mxWin').textContent = `${rows[0][0]} ✓`;
+        document.getElementById('mxGap').textContent = `+${rows[0][1] - rows[1][1]} margin`;
+        document.getElementById('mxNote').textContent = rows[0][1] - rows[1][1] <= 3
+          ? `Very close tie (${rows[0][0]} vs ${rows[1][0]})! Run a quick 2-day spike/PoC before committing.`
+          : `${rows[0][0]} leads clearly given your pre-agreed weights (${a} ACID / ${s} Scale / ${t} Team).`;
+      }
+      [wa, ws, wt].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createSeqPlayer('adrPlayer', {
+        lanes: [
+          { icon: '📝', name: 'Author', sub: 'Writes RFC' },
+          { icon: '👥', name: 'Team Review', sub: 'Finds blind spots' },
+          { icon: '📚', name: 'Git /docs/adr', sub: 'Permanent log' },
+        ],
+        chapters: [
+          { label: 'Draft RFC → ADR → Future revisit', steps: [
+            { from: 0, to: 1, pill: 'PR: RFC-014 (draft options)', tone: 'info', states: [['Shares trade-offs', 'info'], ['Critiques edge cases', 'info'], ['Pending', 'neutral']], title: 'Step 1: Open RFC BEFORE writing production code', body: 'Compares 3 real options with honest pros/cons & capacity math.', why: 'Cheaper to catch flaws in Markdown than after launch!', wireTitle: 'RFC', wire: 'options: [PG Direct, Outbox+Kafka, Cron] · comments: 14' },
+            { from: 1, to: 2, pill: 'Accepted → commit ADR-0007', tone: 'ok', states: [['Ships cleanly', 'ok'], ['Aligned ✓', 'ok'], ['Accepted ✓', 'ok']], title: 'Step 2: Record final 1-page ADR in Git forever', body: 'Includes revisit trigger (`>5K orders/s`) and accepted downsides.', why: 'Saves future engineers from guessing "why is Kafka here?".', wireTitle: 'ADR', wire: 'docs/adr/0007-outbox-kafka.md · Status: Accepted' },
+            { from: 2, to: 0, pill: '2 yrs later: ADR-0014 supersedes', tone: 'warn', dashed: true, states: [['Links old ADR', 'ok'], ['Fresh context', 'ok'], ['0007 Superseded', 'warn']], title: 'Step 3: Never delete history — supersede cleanly!', body: 'ADR-0007 stays readable with one banner pointing to ADR-0014.', why: 'Builds institutional memory across growing teams.', wireTitle: 'Update', wire: '0007: Status -> Superseded by ADR-0014' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'What is the main difference between an **RFC** and an **ADR**?', o: ['RFCs hold SQL schemas; ADRs store Java tests', 'RFC proposes before deciding; ADR records final', 'ADRs are deleted right after code ships live', 'RFCs only apply to frontend CSS style rules'], a: 1, ok: 'Exact! RFC = debate & align; ADR = permanent snapshot of *why*.', no: 'Both live cleanly in Git, at different lifecycle stages.' },
+        { q: 'Why is the **Consequences** section arguably the most valuable part of an ADR?', o: ['Lists exact downsides & trade-offs accepted', 'Counts lines of Java written for the feature', 'Replaces automated unit tests in CI pipelines', 'Hides rejected alternatives from new engineers'], a: 0, ok: 'Spot on! Honest downsides prove thoughtful engineering.', no: 'Every design exchanges one problem for another.' },
+        { q: 'What should you do when requirements shift and an **Accepted 2024 ADR** no longer applies?', o: ['Delete the old markdown file silently from Git', 'Add a new ADR; mark old one as Superseded', 'Edit the 2024 text to pretend you always knew', 'Move all ADR records into private chat DMs'], a: 1, ok: 'Yes! Preserving decision history prevents repeating past debates.', no: 'ADRs are immutable append-only records.' },
+        { q: 'How do you keep a **Weighted Decision Matrix** fair instead of biased toward your favorite tool?', o: ['Fix weights to favor whichever option you like', 'Agree on criteria & weights before scoring', 'Give every database option identical weights', 'Omit your least favorite database from scoring'], a: 1, ok: 'Exact! Pre-agreed criteria keep reviews objective.', no: 'Also run a small spike if the top two scores finish nearly tied!' },
+        { q: 'Why include an explicit **revisit trigger** (like `> 10K writes/s`) inside an ADR?', o: ['Shows exact conditions justifying re-evaluation', 'Blocks developers from ever upgrading versions', 'Forces quarterly rewrites regardless of traffic', 'Automatically spins up extra Kubernetes nodes'], a: 0, ok: 'Spot on! Turns vague "we\'ll scale later" into measurable thresholds.', no: 'Revisit triggers prevent premature optimization AND late scaling.' },
+        { q: 'Why keep ADRs in **`docs/adr/` inside the code repo** instead of buried in chat threads?', o: ['Reviewed in PRs & stays close to live code', 'Chat platforms forbid linking markdown pages', 'Git executes ADR markdown automatically on boot', 'Saves database storage costs in production'], a: 0, ok: 'Yes! Easy to discover during code reviews and onboarding.', no: 'Decision docs drift fastest when separated from code.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

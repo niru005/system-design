@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 0.8: APIs, JSON &amp; REST | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="08">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>0.8 APIs, JSON &amp; REST</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 0: Foundations</a><span>/</span><span>Lesson 0.8</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 0.8 · Phase 0 How the Internet Talks</div>
+          <h1>APIs, JSON &amp; REST</h1>
+          <p class="hero-lead">HTML renders pages for <em>human eyes</em>. <strong>APIs</strong> let mobile apps, websites, and backend services swap clean structured <strong>JSON data</strong> using predictable <strong>REST</strong> conventions — so changing the UI never forces rewriting the server!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">Builds on 0.5 &amp; 0.7</span>
+            <span class="meta-pill">RFC 8259 (JSON) &amp; RFC 9110</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Explain why REST uses <strong>resource nouns</strong> (<code>/orders/42</code>) + HTTP verbs instead of chaotic verbs!</li>
+            <li>Read and validate clean JSON payloads (RFC 8259 — no trailing commas, exact integer money!).</li>
+            <li>Always <strong>paginate</strong> list endpoints so <code>GET /orders</code> never dumps 5 million rows into RAM.</li>
+            <li>Version APIs safely (<code>/v1/</code>) so old mobile apps don't break overnight!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>API</strong><p>A documented menu/contract telling other software exactly what requests it can send and what replies come back.</p><div class="v-ex">Restaurant menu separating diners from how the kitchen cooks!</div></div>
+          <div class="vocab-card"><strong>JSON (RFC 8259)</strong><p>Lightweight human-readable key-value format swapped across almost every web API.</p><div class="v-ex"><code>{"id":42,"amountPaise":9000,"paid":true}</code></div></div>
+          <div class="vocab-card"><strong>REST resource</strong><p>A noun URL representing data (<code>/orders</code>, <code>/users/7</code>), acted on via HTTP methods (<code>GET</code>/<code>POST</code>/<code>PATCH</code>/<code>DELETE</code>).</p><div class="v-ex">Clean &amp; predictable for every client developer!</div></div>
+          <div class="vocab-card"><strong>Pagination</strong><p>Returning large lists in small pages (<code>?limit=20&amp;cursor=...</code>) instead of dumping the whole table at once.</p><div class="v-ex">Keeps latency, bandwidth &amp; JVM RAM bounded!</div></div>
+          <div class="vocab-card"><strong>Versioning (<code>/v1/</code>)</strong><p>Keeping older contracts alive while introducing breaking changes under <code>/v2/</code>.</p><div class="v-ex">Users keep old mobile app versions installed for months!</div></div>
+          <div class="vocab-card"><strong>Idempotency key</strong><p>A unique client token sent on <code>POST</code> retries so network hiccups never charge a card twice!</p><div class="v-ex"><code>Idempotency-Key: req_9a2f</code> (deep dive in Phase 5!).</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="explorer">
+        <h2 class="sec-h" data-toc="4 core REST verbs"><span class="sec-num">2</span>Interactive explorer: REST methods up close</h2>
+        <div id="restExplorer"></div>
+      </section>
+
+      <section class="sec" id="code-cmp">
+        <h2 class="sec-h" data-toc="Messy vs. Clean REST API"><span class="sec-num">3</span>Messy RPC URLs vs. clean REST design</h2>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Before — Chaotic verbs &amp; unbounded list</span><span>messy-api</span></div>
+            <pre>GET  /getAllOrdersEver            // 5M rows -&gt; OOM!
+GET  /deleteOrderById?id=42       // GET mutates DB!
+POST /createNewOrderAndPay        // returns 200 on error!
+// Money as float: {"price": 19.990000000001}</pre>
+            <div class="code-box-note">Every endpoint invents its own style, crashes under growth, and breaks caches/retries!</div>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ After — Predictable REST v1 + Pagination</span><span>clean-api</span></div>
+            <pre>GET    /v1/orders?limit=20&amp;cursor=abc   // 200 OK
+POST   /v1/orders                       // 201 Created
+PATCH  /v1/orders/42                    // 200 OK
+DELETE /v1/orders/42                    // 204 No Content
+// Exact integer money: {"amountPaise": 1999}</pre>
+            <div class="code-box-note">Predictable nouns, bounded pages, honest HTTP status codes, and safe JSON!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">4</span>Failure lab: 3 breaking API mistakes</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · UNBOUNDED LIST</span><h4><code>GET /v1/orders</code> crashes server at 500k rows!</h4></div>
+            <p>Worked effortlessly with 12 test orders — then caused <code>OutOfMemoryError</code> and 10-second timeouts once real customers arrived.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always enforce a default &amp; <strong>max page size</strong> (e.g., <code>limit=20</code>, capped at <code>100</code>) using cursor/keyset pagination (<code>WHERE id &gt; lastId ORDER BY id LIMIT 20</code>)!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · BREAKING LIVE CLIENTS</span><h4>Renamed <code>total</code> → <code>totalPaise</code> overnight!</h4></div>
+            <p>Web frontend updated at 2 PM — yet 40,000 iOS users on last month's app build instantly crashed on checkout!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Add new fields <em>compatibly</em> first (keep both old &amp; new), or release breaking changes under <code>/v2/</code> until old clients upgrade!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · MISSING MAX VALIDATION</span><h4>Client requests <code>?limit=99999999</code></h4></div>
+            <p>Pagination exists — yet the server never capped <code>limit</code>, letting one query dump the whole database anyway!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Clamp or reject oversized limits strictly on the server: <code>int safeLimit = Math.min(Math.max(limit, 1), 100);</code>!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">5</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Name endpoints after plural resource <strong>nouns</strong> (<code>/v1/orders/42</code>) + standard HTTP verbs.</li>
+            <li>Always paginate list endpoints and enforce a strict server-side max <code>limit</code> (e.g., 100).</li>
+            <li>Store and send money as exact integers (<code>amountPaise</code>) or decimal strings — never floats!</li>
+            <li>Use consistent error JSON bodies with honest <code>4xx</code>/<code>5xx</code> status codes.</li>
+            <li>Evolve APIs additively — or bump to <code>/v2/</code> for breaking changes.</li>
+            <li>Support <code>Idempotency-Key</code> headers on retryable money-creating <code>POST</code> routes.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't return unbounded arrays of database rows from list endpoints!</li>
+            <li>Don't rename or delete live JSON fields without checking older mobile app builds.</li>
+            <li>Don't use <code>GET</code> to create, edit, or delete records.</li>
+            <li>Don't expose raw SQL stack traces or internal DB IDs/secrets inside error JSON.</li>
+            <li>Don't forget JSON forbids trailing commas and single-quoted keys (RFC 8259!).</li>
+            <li>Don't ignore server-side input validation even when frontend forms validate too.</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">6</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">7</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>APIs</strong> decouple UIs from backends using structured <strong>JSON</strong> (RFC 8259).</li>
+          <li><strong>REST</strong> pairs clean noun URLs with honest HTTP verbs and status codes.</li>
+          <li>Always <strong>paginate &amp; cap <code>limit</code></strong> on list endpoints from Day 1!</li>
+          <li>Version breaking changes (<code>/v2/</code>) because mobile users don't upgrade instantaneously.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Design 4 REST endpoints (method + path + status code) for a simple <strong>Todo List API</strong>: list active todos safely, create one, mark it done, and delete it!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><code>GET /v1/todos?status=active&amp;limit=20</code> (<code>200 OK</code>) · <code>POST /v1/todos</code> (<code>201 Created</code>) · <code>PATCH /v1/todos/42 {"done":true}</code> (<code>200 OK</code>) · <code>DELETE /v1/todos/42</code> (<code>204 No Content</code>).</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://datatracker.ietf.org/doc/html/rfc8259" target="_blank" rel="noopener noreferrer"><strong>RFC 8259 — JSON Standard</strong><span>Exact syntax rules for valid JSON payloads.</span></a>
+          <a class="ref-card" href="https://datatracker.ietf.org/doc/html/rfc9110" target="_blank" rel="noopener noreferrer"><strong>RFC 9110 — HTTP Methods</strong><span>Safe &amp; idempotent semantics behind REST design.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="0-7-latency-vs-bandwidth.html">← 0.7 Latency vs. bandwidth</a><a class="btn-solid" href="0-mp-quote-api.html">Mini Project: Quote API →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const REST = [
+        { label: 'GET', color: '#245d6d', title: 'GET — Read safely (no changes!)',
+          def: 'Safe, idempotent read of a resource or paginated collection.',
+          plain: 'Asks for data without mutating anything on the server.',
+          everyday: 'Reading a restaurant menu without placing an order.',
+          technical: '`GET /v1/orders?limit=20` → `200 OK` (or `404` if missing).',
+          breaks: ['Deleting rows inside a `GET` lets link prefetchers wipe data!'],
+          fix: ['Keep `GET` 100% read-only & paginated!'] },
+        { label: 'POST', color: '#2b6848', title: 'POST — Create a new resource',
+          def: 'Non-idempotent submission that creates new state or triggers an action.',
+          plain: 'Creates a brand-new order/todo — repeating it blindly creates duplicates!',
+          everyday: 'Submitting a brand-new order slip at the counter.',
+          technical: '`POST /v1/orders` → `201 Created` + `Location` header.',
+          breaks: ['Client retries after network hiccup charge a card twice!'],
+          fix: ['Accept an `Idempotency-Key` header on payment/order `POST`s!'] },
+        { label: 'PATCH', color: '#a87122', title: 'PATCH / PUT — Update existing state',
+          def: '`PATCH` updates selected fields; `PUT` replaces the whole resource idempotently.',
+          plain: 'Edit just `{"done": true}` (`PATCH`) or replace entire item (`PUT`).',
+          everyday: 'Asking the waiter to change just the drink on an existing order.',
+          technical: '`PATCH /v1/todos/42 {"done":true}` → `200 OK`.',
+          breaks: ['Clients overwriting newer concurrent edits accidentally.'],
+          fix: ['Validate legal transitions and consider ETag / version guards!'] },
+        { label: 'DELETE', color: '#9c3838', title: 'DELETE — Remove a resource',
+          def: 'Idempotent removal of the target resource.',
+          plain: 'Deletes the resource; calling it twice still ends with the item gone.',
+          everyday: 'Cancelling your reservation from the host list.',
+          technical: '`DELETE /v1/todos/42` → `204 No Content`.',
+          breaks: ['Forgetting authorization check lets user A delete user B\'s record!'],
+          fix: ['Verify ownership inside the server on every `DELETE`!'] },
+      ];
+      SDEngine.createExplorer('restExplorer', REST, (items, act) => {
+        const b = [[14, 18], [114, 18], [14, 110], [114, 110]];
+        let s = `<svg class="exp-svg" viewBox="0 0 220 202" aria-label="Four REST HTTP verbs">`;
+        items.forEach((it, i) => {
+          const [x, y] = b[i], on = i === act;
+          s += `<rect class="exp-hit" data-exp="${i}" x="${x}" y="${y}" width="92" height="74" rx="10" fill="${it.color}" opacity="${on ? 1 : 0.45}" stroke="${on ? '#161d26' : '#fff'}" stroke-width="${on ? 2.5 : 1.5}"/>`;
+          s += `<text class="exp-hit" data-exp="${i}" x="${x + 46}" y="${y + 42}" text-anchor="middle" font-size="11.5" font-weight="800" fill="#fff">${it.label}</text>`;
+        });
+        return s + `</svg>`;
+      });
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why must list endpoints like `GET /v1/orders` ALWAYS paginate and cap `limit`?', o: ['JSON forbids arrays', 'Unbounded lists dump millions of rows into RAM, spiking latency and crashing the server (OOM)!', 'HTTP drops >10 items', 'TLS rejects big arrays'], a: 1, ok: 'Exact! Always enforce a sane default AND hard max page size.', no: 'Unbounded queries crash servers as real data grows.' },
+        { q: 'Which REST endpoint follows clean design best for creating a new order?', o: ['`GET /createOrderNow`', '`POST /v1/orders` returning `201 Created`', '`DELETE /orders/add`', '`POST /v1/getOrder`'], a: 1, ok: 'Spot on! Plural noun + `POST` + honest `201` status.', no: 'REST pairs resource nouns with standard HTTP verbs.' },
+        { q: 'Why version breaking API changes under `/v2/` instead of renaming fields in place?', o: ['Browsers forbid renaming JSON keys', 'Old mobile apps installed on users\' phones crash immediately if live JSON fields disappear!', 'DNS breaks otherwise', 'Java records disallow field edits'], a: 1, ok: 'Yes! Clients upgrade gradually — keep old contracts alive compatibly.', no: 'Renaming live fields breaks older mobile & partner clients instantly.' },
+        { q: 'Which HTTP method is NOT naturally safe to retry blindly on a payment endpoint?', o: ['`GET`', '`POST` (without an `Idempotency-Key` — could charge twice!)', '`HEAD`', '`PUT` with exact full body'], a: 1, ok: 'Exact! Always pair retryable money `POST`s with an `Idempotency-Key`.', no: 'Plain `POST` creates a new resource/charge on each retry!' },
+        { q: 'Which JSON snippet is VALID per RFC 8259?', o: [`{'id': 1,}`, `{"id": 1, "amountPaise": 500}`, `{"id": 1, "note": "hi",}`, `{id: 1}`], a: 1, ok: 'Spot on! Double quotes on keys and zero trailing commas!', no: 'RFC 8259 strictly requires double quotes and forbids trailing commas.' },
+        { q: 'What status code is the cleanest reply to a successful `DELETE /v1/todos/42`?', o: ['`204 No Content` (or `200 OK`)', '`404 Not Found`', '`503 Service Unavailable`', '`301 Moved Permanently`'], a: 0, ok: 'Yes! `204 No Content` cleanly signals deletion with an empty body.', no: 'Use `204 No Content` or `200 OK` after deleting a resource.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 4.5: Consistent Hashing &amp; Virtual Nodes | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="45">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>4.5 Consistent hashing</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 4: Data Storage</a><span>/</span><span>Lesson 4.5</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 4.5 · Phase 4 Data Storage at Scale</div>
+          <h1>Consistent hashing &amp; virtual nodes</h1>
+          <p class="hero-lead">If you route keys with naive <code>hash(key) % N</code> and one cache or DB server dies (changing <code>N</code> from 10 to 9), roughly <strong>90% of all keys jump to the wrong server at once</strong> — causing a massive cache-miss storm or terabytes of rebalancing. <strong>Consistent hashing</strong> bends the hash space into a ring so adding or losing 1 server moves only <strong>~1/N</strong> of keys!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 22 minutes</span>
+            <span class="meta-pill">Builds on 4.4 &amp; 3.4</span>
+            <span class="meta-pill">Dynamo Paper &amp; Cassandra</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Show why naive <code>hash % N</code> breaks ~<strong>(N-1)/N</strong> keys when a single server is added or removed.</li>
+            <li>Trace a key <strong>clockwise on the hash ring</strong> to find its owning server.</li>
+            <li>Explain why <strong>virtual nodes (vnodes)</strong> fix uneven load balance across physical servers!</li>
+            <li>Verify realistic peak-node load shares (at 11 servers, ideal is <strong>~9.1%</strong> — watch vnodes tighten the skew!).</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="calc">
+        <h2 class="sec-h" data-toc="Hash ring simulator"><span class="sec-num">1</span>Interactive: modulo vs. consistent hashing + vnodes</h2>
+        <p>Drag the server count (try <strong>11 servers!</strong>) and virtual nodes per server. Notice our ring uses a real deterministic hash (FNV-1a-style) across <strong>2,000 simulated keys</strong> so every number — busiest server load, ideal even share, and keys moved when adding 1 server — is computed live, never hardcoded!</p>
+        <div class="calc-card" aria-label="Consistent hashing live ring simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="chNodes">Physical servers (N)</label><span id="vChN">11 servers</span></div>
+              <input type="range" id="chNodes" min="3" max="16" value="11">
+            </div>
+            <div><div class="calc-row-top"><label for="chVnodes">Virtual nodes per server</label><span id="vChV">150 vnodes</span></div>
+              <select id="chVnodes">
+                <option value="1">1 position (NO virtual nodes — skewed!)</option>
+                <option value="10">10 virtual nodes (better)</option>
+                <option value="50">50 virtual nodes (good)</option>
+                <option value="150" selected>150 virtual nodes (production Dynamo/Cassandra style)</option>
+              </select>
+            </div>
+            <div>
+              <div id="chRingSvgWrap" style="background:#faf9f5;border:1px solid var(--border);border-radius:10px;padding:0.4rem;"></div>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="chMovedRing">~9.1%</div><div class="calc-big-lbl">Keys moved when adding 1 server (Ring)</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="chMovedMod">~91.7%</strong><span>Keys moved with naive <code>% N</code></span></div>
+              <div class="calc-sub"><strong id="chIdeal">9.1%</strong><span>Ideal even share (100% / N)</span></div>
+              <div class="calc-sub"><strong id="chMaxLoad">10.8%</strong><span>Busiest server load</span></div>
+              <div class="calc-sub"><strong id="chMinLoad">7.6%</strong><span>Quietest server load</span></div>
+            </div>
+            <div class="calc-note" id="chNote">Computed live across 2,000 hashed keys! At 11 servers, ideal share is 9.1% — 150 vnodes keep the busiest server close to even.</div>
+            <p class="calc-disclaimer">Live deterministic simulation of 2,000 keys hashed onto a 32-bit ring comparing N vs. N+1 servers.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Hash ring</strong><p>The integer range <code>0 .. 2³²-1</code> wrapped into a circle. Both <em>servers</em> and <em>keys</em> sit on the same ring.</p><div class="v-ex">A key walks <strong>clockwise</strong> to the first server it meets!</div></div>
+          <div class="vocab-card"><strong>Virtual nodes (vnodes)</strong><p>Giving each physical server <strong>100–256 small tokens</strong> scattered around the ring instead of just 1 spot.</p><div class="v-ex">Prevents 1 unlucky server owning 35% of the circle!</div></div>
+          <div class="vocab-card"><strong>Minimal remapping</strong><p>Adding or losing 1 server only reassigns keys sitting right next to that server's tokens (~<code>1/N</code> of data).</p><div class="v-ex">At N=11, ~9% moves instead of ~92% under <code>% N</code>!</div></div>
+          <div class="vocab-card"><strong>Heterogeneous weight</strong><p>Assigning <em>more</em> vnodes to bigger servers (e.g., 300 vnodes for a 64 GB RAM box, 150 for a 32 GB box).</p><div class="v-ex">Lets mixed hardware carry fair proportional traffic!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Modulo vs. hash ring"><span class="sec-num">3</span>Modulo <code>% N</code> is not consistent hashing</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>Naive <code>hash(key) % N</code> (4 → 5 servers)</h3>
+            <svg viewBox="0 0 320 96" aria-label="Modulo remapping disaster">
+              <rect x="14" y="18" width="60" height="24" rx="5" fill="#e6eff1" stroke="#245d6d"/><text x="44" y="33" text-anchor="middle" font-size="7.5" font-weight="700" fill="#1a4c59">k=10 → S2</text>
+              <rect x="14" y="50" width="60" height="24" rx="5" fill="#e6eff1" stroke="#245d6d"/><text x="44" y="65" text-anchor="middle" font-size="7.5" font-weight="700" fill="#1a4c59">k=11 → S3</text>
+              <text x="115" y="50" text-anchor="middle" font-size="8" font-weight="800" fill="#9c3838">add S4 →</text>
+              <rect x="155" y="18" width="76" height="24" rx="5" fill="#f6e5e5" stroke="#9c3838"/><text x="193" y="33" text-anchor="middle" font-size="7.5" font-weight="700" fill="#8f2d2d">k=10 → S0! ✕</text>
+              <rect x="155" y="50" width="76" height="24" rx="5" fill="#f6e5e5" stroke="#9c3838"/><text x="193" y="65" text-anchor="middle" font-size="7.5" font-weight="700" fill="#8f2d2d">k=11 → S1! ✕</text>
+              <rect x="242" y="28" width="66" height="36" rx="6" fill="#f6e5e5" stroke="#9c3838" stroke-width="1.5"/>
+              <text x="275" y="45" text-anchor="middle" font-size="9" font-weight="900" fill="#8f2d2d">~80%</text>
+              <text x="275" y="57" text-anchor="middle" font-size="6.4" fill="#8f2d2d">keys moved!</text>
+            </svg>
+            <p>Changing divisor <code>N</code> shifts almost every remainder at once — catastrophic cache stampede!</p>
+          </div>
+          <div class="cmp-card"><h3>Consistent Hashing + Vnodes (4 → 5 servers)</h3>
+            <svg viewBox="0 0 320 96" aria-label="Consistent hashing minimal movement">
+              <circle cx="88" cy="48" r="34" fill="none" stroke="#245d6d" stroke-width="3" stroke-dasharray="14 4"/>
+              <circle cx="88" cy="14" r="5" fill="#245d6d"/><circle cx="122" cy="48" r="5" fill="#2b6848"/>
+              <circle cx="88" cy="82" r="5" fill="#464878"/><circle cx="54" cy="48" r="5" fill="#a87122"/>
+              <circle cx="111" cy="24" r="5.5" fill="#9c3838" stroke="#fff" stroke-width="1.5"/>
+              <text x="88" y="52" text-anchor="middle" font-size="7.2" font-weight="800" fill="#1c2128">Ring</text>
+              <text x="165" y="38" font-size="7.8" font-weight="800" fill="#22593a">Only keys clockwise</text>
+              <text x="165" y="50" font-size="7.8" font-weight="800" fill="#22593a">before new S4 move!</text>
+              <rect x="242" y="28" width="66" height="36" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/>
+              <text x="275" y="45" text-anchor="middle" font-size="9" font-weight="900" fill="#22593a">~20%</text>
+              <text x="275" y="57" text-anchor="middle" font-size="6.4" fill="#22593a">keys moved!</text>
+            </svg>
+            <p><strong>80% of cache/DB keys stay right where they were!</strong> Used by Cassandra, DynamoDB, Redis Cluster concepts &amp; CDNs.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch ring lookup & failover"><span class="sec-num">4</span>Watch a key walk the ring — and survive a node crash</h2>
+        <div id="chPlayer"></div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Minimal Java ring router"><span class="sec-num">5</span>Minimal Java <code>TreeMap</code> consistent hash ring</h2>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Fragile modulo router</span><span>NaiveRouter.java</span></div>
+            <pre>String pickNode(String key, List&lt;String&gt; nodes) {
+  int h = Math.floorMod(key.hashCode(), nodes.size());
+  return nodes.get(h); // Adding 1 node moves ~90% of keys!
+}</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ Clean TreeMap ring + vnodes</span><span>HashRing.java</span></div>
+            <pre>String pickNode(String key) {
+  int h = hash32(key); // Murmur3 / SHA-256 slice
+  var entry = ring.ceilingEntry(h);
+  if (entry == null) entry = ring.firstEntry(); // wrap!
+  return entry.getValue();
+}</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">6</span>Failure lab: 3 consistent-hashing traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · NO VIRTUAL NODES</span><h4>3 physical servers sit randomly — 1 gets 62% of the ring!</h4></div>
+            <p>With only 1 token per server, random hashes clump badly — one node hits OOM while another runs cool.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Assign <strong>100–256 virtual nodes per server</strong> (e.g., <code>hash("nodeA#0") .. hash("nodeA#149")</code>). Try switching the selector above from <code>1</code> to <code>150</code> to watch load smooth out immediately!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · CASCADING FAILURE</span><h4>Node B dies — ALL of B's traffic pours onto ONLY Node C!</h4></div>
+            <p>Without vnodes, B's entire arc shifts onto its single clockwise neighbor C, knocking C over too — domino effect!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>With vnodes, B's 150 tiny slices belong to <em>every</em> surviving server, so B's load splits smoothly across all N-1 nodes!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · FORGETTING WRAP-AROUND</span><h4><code>ceilingEntry(h)</code> returns <code>null</code> for high hashes!</h4></div>
+            <p>Keys whose hash sits past the largest server token have no token clockwise before 2³².</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Wrap around to <code>ring.firstEntry()</code> — that's what closes the line into a ring!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">7</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Use <strong>consistent hashing with virtual nodes</strong> (100–256) for distributed caches and partitioned stores.</li>
+            <li>Use a well-distributed cryptographic/non-crypto hash (Murmur3 / xxHash / SHA-256 slice) — avoid Java's simple <code>String.hashCode()</code> on short keys!</li>
+            <li>Handle wrap-around (<code>ceilingEntry == null → firstEntry()</code>) cleanly in <code>TreeMap</code> rings.</li>
+            <li>Replicate each key onto the next <strong>R distinct physical nodes</strong> clockwise for durability (avoiding duplicate vnodes of the same machine!).</li>
+            <li>Scale vnode counts proportionally when mixing large and small servers.</li>
+            <li>Test node-add &amp; node-drop simulations before shipping custom ring code.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't use naive <code>hash(key) % N</code> for dynamic clusters whose node count changes.</li>
+            <li>Don't confuse consistent hashing with fixing <strong>hot keys</strong> — one celebrity key still hits 1 owner unless replicated/salted!</li>
+            <li>Don't store 2 replicas on 2 virtual nodes that actually belong to the <em>same</em> physical machine!</li>
+            <li>Don't forget vnodes slightly increase ring metadata size (and rebalancing coordination) if set ridiculously high (e.g., 50,000 per node).</li>
+            <li>Don't use <code>Math.abs(Integer.MIN_VALUE)</code> in Java — it stays negative!</li>
+            <li>Don't skip checking why Redis Cluster uses 16,384 fixed hash slots (an alternative deterministic slot map!).</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">8</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">9</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>Naive <code>hash % N</code> remaps <strong>~90%</strong> of keys at N=10 when 1 node is added or removed.</li>
+          <li><strong>Consistent hashing</strong> maps servers &amp; keys onto a ring — changing 1 node moves only <strong>~1/N</strong> of keys!</li>
+          <li><strong>Virtual nodes (100–256/server)</strong> keep peak server load close to the ideal <strong>100% / N</strong> share and prevent domino failures.</li>
+          <li>Hot keys still land on 1 owner unless replicated/cached/salted — rings balance <em>key counts</em>, not viral popularity!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>With 11 cache servers and consistent hashing, what is the <strong>ideal even load</strong> per server, and roughly what percentage of cached keys miss when Server 11 crashes? Why might one server still carry ~11% instead of ~9.1%?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Ideal share is <code>100% / 11 ≈ 9.1%</code>. When Server 11 crashes, only its ~<strong>9.1%</strong> of keys redistribute evenly across the remaining 10 servers (leaving ~90.9% warm!). Slight variance (e.g. 8%–11% instead of exactly 9.1%) comes from finite random token placement even with 150 vnodes — more vnodes shrink variance further.</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://dataintensive.net/" target="_blank" rel="noopener noreferrer"><strong>Designing Data-Intensive Applications</strong><span>Chapter 6 — rebalancing partitions &amp; consistent hashing trade-offs.</span></a>
+          <a class="ref-card" href="https://cassandra.apache.org/doc/latest/cassandra/architecture/storage_engine.html" target="_blank" rel="noopener noreferrer"><strong>Apache Cassandra Architecture</strong><span>Token rings, vnodes &amp; distributed partition ownership.</span></a>
+          <a class="ref-card" href="https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf" target="_blank" rel="noopener noreferrer"><strong>Amazon Dynamo Paper (2007)</strong><span>The classic real-world paper popularizing consistent hashing with vnodes.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="4-4-partitioning-sharding.html">← 4.4 Partitioning &amp; sharding</a><a class="btn-solid" href="4-6-nosql-families.html">4.6 NoSQL families →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      function fnv32(str) {
+        let h = 0x811c9dc5;
+        for (let i = 0; i < str.length; i++) {
+          h ^= str.charCodeAt(i);
+          h = Math.imul(h, 0x01000193);
+        }
+        // Murmur3 fmix32 avalanche finalizer so sequential server/vnode names scatter uniformly!
+        h ^= h >>> 16;
+        h = Math.imul(h, 0x85ebca6b);
+        h ^= h >>> 13;
+        h = Math.imul(h, 0xc2b2ae35);
+        h ^= h >>> 16;
+        return h >>> 0;
+      }
+      function buildRing(n, vnodes) {
+        const pts = [];
+        for (let s = 0; s < n; s++) {
+          for (let v = 0; v < vnodes; v++) {
+            pts.push({ pos: fnv32(`server-${s}-vnode-${v}`), node: s });
+          }
+        }
+        pts.sort((a, b) => a.pos - b.pos);
+        return pts;
+      }
+      function lookup(ring, keyHash) {
+        let lo = 0, hi = ring.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (ring[mid].pos < keyHash) lo = mid + 1;
+          else hi = mid;
+        }
+        return ring[lo === ring.length ? 0 : lo].node;
+      }
+
+      const nEl = document.getElementById('chNodes'), vEl = document.getElementById('chVnodes'), svgWrap = document.getElementById('chRingSvgWrap');
+      const SAMPLE_KEYS = Array.from({ length: 2000 }, (_, i) => fnv32(`user-key-${i * 17 + 3}`));
+      const PAL = ['#245d6d', '#2b6848', '#a87122', '#464878', '#9c3838', '#3c7a89', '#5b7b44', '#b07b3a', '#6d5c8c', '#7c4444', '#1d4c59', '#4a6b53', '#8c6222', '#525587', '#8f3f3f', '#2e6c7a'];
+
+      function upd() {
+        const n = +nEl.value, vn = +vEl.value;
+        document.getElementById('vChN').textContent = `${n} servers`;
+        document.getElementById('vChV').textContent = vn === 1 ? '1 token (no vnodes)' : `${vn} vnodes`;
+
+        const r1 = buildRing(n, vn);
+        const r2 = buildRing(n + 1, vn);
+        const counts = new Array(n).fill(0);
+        let movedRing = 0, movedMod = 0;
+        for (const h of SAMPLE_KEYS) {
+          const o1 = lookup(r1, h), o2 = lookup(r2, h);
+          counts[o1]++;
+          if (o1 !== o2) movedRing++;
+          if ((h % n) !== (h % (n + 1))) movedMod++;
+        }
+        const total = SAMPLE_KEYS.length;
+        const pctRing = (movedRing / total * 100).toFixed(1);
+        const pctMod = (movedMod / total * 100).toFixed(1);
+        const ideal = (100 / n).toFixed(1);
+        const maxLoad = (Math.max(...counts) / total * 100).toFixed(1);
+        const minLoad = (Math.min(...counts) / total * 100).toFixed(1);
+
+        document.getElementById('chMovedRing').textContent = `${pctRing}%`;
+        document.getElementById('chMovedMod').textContent = `${pctMod}%`;
+        document.getElementById('chIdeal').textContent = `${ideal}%`;
+        document.getElementById('chMaxLoad').textContent = `${maxLoad}%`;
+        document.getElementById('chMinLoad').textContent = `${minLoad}%`;
+        document.getElementById('chNote').textContent =
+          vn === 1
+            ? `Without vnodes, at ${n} servers (ideal ${ideal}%), the busiest server gets ${maxLoad}% vs. only ${minLoad}% on the quietest! Switch to 150 vnodes to watch skew vanish.`
+            : `Live count across 2,000 hashed keys at ${n} servers (ideal ${ideal}%): ${vn} vnodes bring peak load down to ${maxLoad}%, moving just ${pctRing}% of keys vs. ${pctMod}% under modulo!`;
+
+        // Draw SVG ring
+        const cx = 130, cy = 80, rad = 58, maxDraw = Math.min(r1.length, 66);
+        let dots = '';
+        for (let i = 0; i < r1.length; i += Math.max(1, Math.floor(r1.length / maxDraw))) {
+          const ang = (r1[i].pos / 0x100000000) * Math.PI * 2 - Math.PI / 2;
+          const x = cx + Math.cos(ang) * rad, y = cy + Math.sin(ang) * rad;
+          dots += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${vn === 1 ? 5.2 : 3.4}" fill="${PAL[r1[i].node % PAL.length]}" stroke="#fff" stroke-width="0.9"/>`;
+        }
+        svgWrap.innerHTML = `<svg viewBox="0 0 260 160" aria-label="Live hash ring visualization" style="width:100%;max-height:165px;display:block">
+          <circle cx="${cx}" cy="${cy}" r="${rad}" fill="none" stroke="#d3cdc0" stroke-width="2.5"/>
+          ${dots}
+          <text x="${cx}" y="${cy - 4}" text-anchor="middle" font-size="11" font-weight="800" fill="#1c2128">${n} nodes</text>
+          <text x="${cx}" y="${cy + 11}" text-anchor="middle" font-size="8" font-weight="600" fill="#626872">max ${maxLoad}% · min ${minLoad}%</text>
+        </svg>`;
+      }
+      [nEl, vEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createSeqPlayer('chPlayer', {
+        lanes: [
+          { icon: '☕', name: 'App Client', sub: 'TreeMap ring' },
+          { icon: '🖥️', name: 'Node A', sub: 'token 120°' },
+          { icon: '🖥️', name: 'Node B', sub: 'token 240°' },
+          { icon: '🖥️', name: 'Node C', sub: 'token 340°' },
+        ],
+        chapters: [
+          { label: 'Normal clockwise lookup', steps: [
+            { from: 0, to: 2, pill: 'hash("cart:99") = 195°', tone: 'ok', states: [['Walk clockwise', 'info'], ['Idle', 'neutral'], ['Owns 121°–240°', 'ok'], ['Idle', 'neutral']], title: 'Hits first token clockwise → Node B!', body: 'Client computes `hash("cart:99") = 195°` and jumps straight to the first ring token ≥ 195°, which is Node B (240°).', why: 'O(log (N × vnodes)) binary search in local RAM — zero coordinator hop!', wireTitle: 'Ring lookup', wire: 'ceilingEntry(195°) -> 240° (Node B)' },
+            { from: 2, to: 0, pill: 'HIT (cart JSON)', tone: 'ok', dashed: true, states: [['Done!', 'ok'], ['Idle', 'neutral'], ['Served', 'ok'], ['Idle', 'neutral']], title: 'Fast direct read', body: 'Only 1 server stores or serves `cart:99` unless replicated for durability.', why: 'Zero broadcast needed.', wireTitle: 'Response', wire: '200 OK · node=B · 1.4 ms' },
+          ]},
+          { label: 'Node B crashes — smooth failover', steps: [
+            { from: 0, to: 2, pill: 'GET cart:99', tone: 'bad', dropAt: 0.72, states: [['Timeout!', 'bad'], ['Healthy', 'ok'], ['DOWN ✕', 'bad'], ['Healthy', 'ok']], title: 'Node B fails health checks', body: 'Node B is removed from the ring; its vnodes vanish instantly.', why: 'Notice Node A\'s keys and Node C\'s existing keys do NOT move at all!', wireTitle: 'Membership', wire: 'Removed Node B tokens from ring' },
+            { from: 0, to: 3, pill: 'Walk clockwise → Node C', tone: 'warn', states: [['Re-routed', 'warn'], ['90%+ still warm', 'ok'], ['DOWN ✕', 'bad'], ['Takes B slice!', 'warn']], title: 'Keys move only 1 hop clockwise', body: 'Because of vnodes, B\'s many small arcs spread evenly across Node A and Node C instead of crushing C alone!', why: 'Avoids cascading domino collapse during partial outages.', wireTitle: 'Failover', wire: 'ceilingEntry(195°) -> Node C (prev Node B)' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'With 11 servers, roughly what percentage of keys move when you add a 12th server using naive `hash(key) % N` vs. consistent hashing?', o: ['Both move ~9%', 'Naive modulo moves ~92% of keys; consistent hashing moves only ~8.3%–9.1%!', 'Consistent hashing moves 100%', 'Modulo moves 0%'], a: 1, ok: 'Exact! Consistent hashing changes only the small fraction belonging to the new server.', no: 'Changing the divisor in `% N` scrambles almost every remainder.' },
+        { q: 'At 11 physical servers, what is the ideal completely even share of keys per server?', o: ['27.0%', '~9.1% (`100% / 11`)', '18.2%', '50.0%'], a: 1, ok: 'Spot on! Check the live simulator above — 150 vnodes keep real peak load close to 9.1%–11%.', no: 'Divide 100% evenly by 11 servers → ~9.09% each.' },
+        { q: 'Why do production systems add 100–256 virtual nodes (vnodes) per physical server?', o: ['To encrypt network traffic', 'To smooth out random ring gaps so no single server gets overloaded — and spread a dead server\'s load across ALL survivors!', 'To replace TCP', 'To avoid hashing keys'], a: 1, ok: 'Yes! Vnodes dramatically shrink load skew and eliminate domino failures.', no: '1 token per node leaves huge uneven arcs on the ring.' },
+        { q: 'Does consistent hashing stop a single viral celebrity key (`profile:virat`) from overloading one server?', o: ['Yes automatically', 'No! One hot key always hashes to ONE point — fix hot keys with replication, caching, or salting!', 'Only with 500 vnodes', 'Only on UDP'], a: 1, ok: 'Exact! Hash rings balance key *counts*, not uneven traffic per key!', no: 'Vnodes cannot split a single key\'s request volume across nodes.' },
+        { q: 'In a Java `TreeMap<Integer, String>` ring, what must you do if `ring.ceilingEntry(hash)` returns `null`?', o: ['Throw an exception', 'Wrap around to `ring.firstEntry()` to complete the circle!', 'Drop the request', 'Rehash with MD5'], a: 1, ok: 'Spot on! Keys beyond the last token wrap back to the lowest token on the ring.', no: 'That wrap-around is what turns a sorted map into a ring.' },
+        { q: 'When storing 3 replicas on a consistent hash ring with vnodes, what bug must you avoid?', o: ['Using UTF-8', 'Placing 2 replicas on 2 different vnodes that actually belong to the SAME physical server!', 'Sorting tokens', 'Using SHA-256'], a: 1, ok: 'Yes! Always skip duplicate physical hosts when walking clockwise for replicas.', no: 'Replicating onto the same machine gives zero fault tolerance!' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

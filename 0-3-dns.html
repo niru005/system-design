@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 0.3: DNS — The Internet Phonebook | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="03">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>0.3 DNS: internet phonebook</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 0: Foundations</a><span>/</span><span>Lesson 0.3</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 0.3 · Phase 0 How the Internet Talks</div>
+          <h1>DNS: the internet phonebook</h1>
+          <p class="hero-lead">Humans remember <code>shop.example</code> — computers dial <code>198.51.100.42</code>. <strong>DNS (Domain Name System)</strong> bridges the gap in milliseconds, using layered <strong>caching &amp; TTLs</strong> so every click doesn't ask one giant overloaded server on Earth!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">Builds on 0.2</span>
+            <span class="meta-pill">RFC 1035 &amp; RFC 9460</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Trace a cold DNS lookup through Resolver → Root (<code>.</code>) → TLD (<code>.com</code>) → Authoritative server.</li>
+            <li>Tell <code>A</code>, <code>AAAA</code>, <code>CNAME</code>, <code>MX</code>, and <code>HTTPS</code> records apart effortlessly.</li>
+            <li>Explain the real trade-off between a <strong>short TTL</strong> (fast failover) and a <strong>long TTL</strong> (fewer lookups).</li>
+            <li>Avoid the #1 DNS outage mistake: expecting a DNS change to take effect instantly worldwide!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="why">
+        <h2 class="sec-h" data-toc="Why DNS caches exist"><span class="sec-num">1</span>Why DNS works like a cached phonebook</h2>
+        <p>Think of calling a friend: you glance at your phone's recents list first (local cache). If it's missing, you ask a receptionist (your ISP or <code>1.1.1.1</code> recursive resolver), who checks the directory for you, remembers the answer for <strong>TTL seconds</strong>, and hands it back so the next 10,000 neighbors get an instant reply!</p>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Recursive Resolver</strong><p>Your ISP's or public DNS helper (<code>1.1.1.1</code> / <code>8.8.8.8</code>) that chases down the full answer on your behalf.</p><div class="v-ex">Caches answers for every customer sharing it!</div></div>
+          <div class="vocab-card"><strong>Authoritative Server</strong><p>The official owner of a domain's DNS records (e.g. Cloudflare DNS / Route 53).</p><div class="v-ex">Final source of truth for <code>shop.example</code>!</div></div>
+          <div class="vocab-card"><strong>TTL (Time To Live)</strong><p>How many seconds resolvers may cache a record before asking again.</p><div class="v-ex"><code>TTL 300</code> = cache up to 5 minutes.</div></div>
+          <div class="vocab-card"><strong><code>A</code> / <code>AAAA</code> record</strong><p>Maps a domain directly to an IPv4 (<code>A</code>) or IPv6 (<code>AAAA</code>) address.</p><div class="v-ex"><code>shop.example A 198.51.100.42</code></div></div>
+          <div class="vocab-card"><strong><code>CNAME</code> record</strong><p>Alias pointing one hostname to another hostname (great for CDNs &amp; cloud LBs).</p><div class="v-ex"><code>www.shop.example → edge.cdn.example</code></div></div>
+          <div class="vocab-card"><strong><code>HTTPS</code> / <code>MX</code></strong><p><code>MX</code> routes email; <code>HTTPS</code> (RFC 9460) advertises HTTP/3 &amp; TLS hints right in DNS!</p><div class="v-ex">Saves an extra round-trip on first visit!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Cold lookup vs. cached TTL"><span class="sec-num">3</span>Cold DNS lookup vs. cached reply</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>Cold lookup (cache empty)</h3>
+            <p>Resolver asks <strong>Root (<code>.</code>)</strong> → <strong>TLD (<code>.com</code>/<code>.org</code>)</strong> → <strong>Authoritative</strong> — 3 extra hops (~30–120 ms), happening only when the TTL has expired.</p>
+          </div>
+          <div class="cmp-card"><h3>Warm cache (TTL still valid!)</h3>
+            <p>Browser/OS/Resolver replies immediately from memory in <strong>&lt;1 ms</strong> — zero external DNS queries! Even if the authoritative server briefly blips, cached users keep loading fine.</p>
+          </div>
+        </div>
+        <div class="tbl-wrap"><table class="ed-tbl">
+          <thead><tr><th>TTL Setting</th><th>Speed / Load Benefit</th><th>Failover / Migration Risk</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Very short (30–60 s)</strong></td><td>More DNS queries &amp; slightly higher cold-lookup traffic</td><td>Fast cutover when replacing a dead server IP!</td></tr>
+            <tr><td><strong>Medium (300 s / 5 min)</strong></td><td>Great everyday balance for web apps &amp; APIs</td><td>Old IP stops getting traffic within ~5 min</td></tr>
+            <tr><td><strong>Very long (86,400 s / 24 h)</strong></td><td>Ultra-low DNS query cost &amp; maximum cache hit rate</td><td><strong>Slow migration:</strong> dead IP stays cached for a full day!</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch DNS resolution"><span class="sec-num">4</span>Watch a cold DNS lookup vs. warm cache hit</h2>
+        <div id="dnsPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 classic DNS outage surprises</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · LONG TTL MIGRATION</span><h4>Changed DNS IP, yet half of users still hit the OLD server!</h4></div>
+            <p>A team left <code>TTL = 86400</code> (24 hours), switched DNS to a new server, and shut down the old server 10 minutes later — causing a 24-hour outage!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Resolvers cache the old IP until TTL expires! <strong>Fix:</strong> Lower TTL to <code>60 s</code> <em>24 hours before</em> a planned migration, switch DNS, then keep the old server alive until traffic drains to zero.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · WARM CACHE MASKS DNS OUTAGE</span><h4>"DNS is down — why did my laptop still load the site?"</h4></div>
+            <p>A colleague claims the site works fine during a DNS outage because their OS still holds a cached record from 2 minutes ago.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Warm caches temporarily hide DNS failures until TTL expires — while brand-new visitors fail immediately! Always test with a cold lookup (e.g., <code>dig @1.1.1.1</code>).</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · FORGOT RENEWING / TYPO</span><h4>Entire app unreachable even though servers are 100% healthy!</h4></div>
+            <p>All Java pods, Nginx, and PostgreSQL show green metrics — yet zero traffic arrives because the domain expired or a record typo returned <code>NXDOMAIN</code>.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Enable domain auto-renew, registrar lock, and monitor external synthetic checks using real DNS lookups!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Lower TTL to <code>60 s</code> a full day <em>before</em> migrating server IPs or load balancers.</li>
+            <li>Use <code>CNAME</code> aliases for CDNs/cloud LBs whose underlying IPs rotate automatically.</li>
+            <li>Remember resolvers cache DNS answers independently — never shut down old servers instantly!</li>
+            <li>Enable registrar lock &amp; auto-renewal on every production domain.</li>
+            <li>Understand warm caches can briefly mask authoritative DNS outages.</li>
+            <li>Check both IPv4 (<code>A</code>) and IPv6 (<code>AAAA</code>) when migrating domains.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't assume changing a DNS record updates every phone on Earth within 1 second.</li>
+            <li>Don't hardcode server IPs inside mobile apps — always connect through DNS names!</li>
+            <li>Don't forget some clients ignore super-low TTLs and cache answers longer anyway.</li>
+            <li>Don't confuse <code>NXDOMAIN</code> (name doesn't exist) with <code>Connection refused</code> (IP reachable, port closed).</li>
+            <li>Don't delete an old DNS record until checking logs show zero live traffic hitting it.</li>
+            <li>Don't assume DNS uses UDP only — large replies &amp; DNSSEC can fall back to TCP!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>DNS turns readable domain names into IP addresses via a cached hierarchy: <strong>Root → TLD → Authoritative</strong>.</li>
+          <li><strong>TTL</strong> controls the core trade-off: fast failover (short) vs. low lookup load (long).</li>
+          <li>Always lower TTL <em>before</em> migrating, and keep old servers running until traffic drains!</li>
+          <li>A warm DNS cache temporarily masks outages for repeat visitors while brand-new users fail.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Your company's main domain currently uses <code>TTL = 86400</code> (24 hours). You want to move traffic to a new cloud load balancer next Tuesday with zero downtime. Describe the exact 3-step timeline starting Monday!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><strong>Monday (24h prior):</strong> lower TTL from <code>86400</code> → <code>60</code> seconds so old 24h caches expire cleanly. <strong>Tuesday:</strong> update the DNS record to the new load balancer while keeping the old LB running! <strong>After logs show ~0 traffic hitting old LB:</strong> safely shut down the old LB and raise TTL back to <code>300</code> s.</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://datatracker.ietf.org/doc/html/rfc1035" target="_blank" rel="noopener noreferrer"><strong>RFC 1035 — DNS Spec</strong><span>Foundational domain names, records &amp; TTL caching standard.</span></a>
+          <a class="ref-card" href="https://datatracker.ietf.org/doc/html/rfc9460" target="_blank" rel="noopener noreferrer"><strong>RFC 9460 — HTTPS / SVCB Records</strong><span>Modern DNS hints advertising HTTP/3 &amp; ALPN support.</span></a>
+          <a class="ref-card" href="https://www.cloudflare.com/learning/dns/what-is-dns/" target="_blank" rel="noopener noreferrer"><strong>Cloudflare Learning — What is DNS?</strong><span>Visual beginner walkthrough of Root, TLD &amp; Authoritative hops.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="0-2-ip-and-ports.html">← 0.2 IP addresses &amp; ports</a><a class="btn-solid" href="0-4-tcp-vs-udp.html">0.4 Packets, TCP vs. UDP →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createSeqPlayer('dnsPlayer', {
+        lanes: [
+          { icon: '💻', name: 'Browser', sub: 'Asks for IP' },
+          { icon: '🔁', name: 'Resolver', sub: 'ISP / 1.1.1.1' },
+          { icon: '🌍', name: 'Root / TLD', sub: '. → .example' },
+          { icon: '📘', name: 'Auth DNS', sub: 'Owns record' },
+        ],
+        chapters: [
+          { label: 'Cold DNS lookup (cache miss)', steps: [
+            { from: 0, to: 1, pill: 'Lookup shop.example', states: [['Waiting', 'info'], ['Cache MISS', 'warn'], ['Idle', 'neutral'], ['Idle', 'neutral']], title: 'Browser asks recursive resolver', body: 'OS and browser caches are empty, so resolver chases the answer.', why: 'One resolver caches results for thousands of nearby users!', wireTitle: 'Query', wire: 'A? shop.example (port 53)' },
+            { from: 1, to: 2, pill: 'Where is .example?', states: [['Waiting', 'warn'], ['Searching', 'info'], ['Points to Auth', 'ok'], ['Idle', 'neutral']], title: 'Root & TLD point to Authoritative', body: 'Root knows `.com`/`.example`; TLD knows which Auth server owns `shop.example`.', why: 'Hierarchy avoids one giant overloaded phonebook!', wireTitle: 'Referral', wire: 'NS ns1.shop.example' },
+            { from: 1, to: 3, pill: 'IP for shop.example?', states: [['Waiting', 'warn'], ['Querying Auth', 'info'], ['Done', 'ok'], ['Authoritative!', 'ok']], title: 'Authoritative server gives true IP', body: 'Returns `198.51.100.42` with `TTL = 300s` (5 minutes).', why: 'TTL controls how long resolvers cache the answer.', wireTitle: 'Answer', wire: 'shop.example. 300 IN A 198.51.100.42' },
+            { from: 1, to: 0, pill: '198.51.100.42 (TTL 300s)', dashed: true, tone: 'ok', states: [['Ready! ✓', 'ok'], ['Cached 300s ✓', 'ok'], ['Idle', 'neutral'], ['Idle', 'neutral']], title: 'Cached & returned to browser', body: 'Next 5 minutes of visits skip Root/TLD/Auth completely!', why: 'Caching keeps global DNS blazingly fast.', wireTitle: 'Outcome', wire: 'Cold lookup: ~45 ms (next call: <1 ms!)' },
+          ]},
+          { label: 'Warm cache hit (instant!)', steps: [
+            { from: 0, to: 1, pill: 'Lookup shop.example', tone: 'ok', states: [['Waiting', 'info'], ['HIT! (TTL 240s)', 'ok'], ['0 work! ✓', 'ok'], ['0 work! ✓', 'ok']], title: 'Served straight from cache!', body: 'Resolver already knows `198.51.100.42` — replies in ~1 ms without leaving the building!', why: 'Warm caches also temporarily mask brief Authoritative DNS outages.', wireTitle: 'Cached answer', wire: 'HIT -> 198.51.100.42 (TTL remaining: 240s)' },
+          ]},
+        ]
+      });
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'What is the main trade-off of setting a very long DNS TTL (like 24 hours)?', o: ['Browsers reject long TTLs', 'Fewer DNS lookups and higher cache hit rate, BUT slower cutover/failover if the server IP changes!', 'HTTPS stops encrypting', 'IPv6 breaks'], a: 1, ok: 'Exact! Long TTL = cheaper/faster, slow migration; short TTL = agile failover.', no: 'TTL balances cache efficiency against how fast IP changes spread.' },
+        { q: 'Which DNS record maps a domain directly to an IPv4 address?', o: ['`MX`', '`A` record', '`TXT`', '`CNAME`'], a: 1, ok: 'Spot on! `A` = IPv4, `AAAA` = IPv6, `CNAME` = hostname alias.', no: 'Use `A` for IPv4 and `AAAA` for IPv6.' },
+        { q: 'If the authoritative DNS server goes down for 2 minutes, why can repeat visitors still load a site?', o: ['TCP ignores DNS permanently', 'Their local OS/resolver cache still holds the valid record until TTL expires!', 'Browsers guess the IP randomly', 'HTTPS skips IPs'], a: 1, ok: 'Yes! Warm cache masks outages temporarily while brand-new cold users fail.', no: 'Cached records keep serving repeat visitors until TTL runs out.' },
+        { q: 'What does `CNAME` let you do cleanly?', o: ['Encrypt passwords', 'Alias one domain name (like `www.shop.example`) to another hostname (like a CDN or cloud LB)', 'Block spam emails', 'Set TCP timeouts'], a: 1, ok: 'Exact! Super useful when cloud load balancer IPs rotate behind the scenes.', no: '`CNAME` points one hostname to another hostname.' },
+        { q: 'When migrating from an old server IP to a new IP, when should you lower TTL from `86400` to `60`?', o: ['After shutting down the old server', 'At least 24 hours *before* switching the IP, so old caches expire first!', 'Never — leave TTL at 24h', 'Only inside client JS'], a: 1, ok: 'Spot on! Lowering TTL right at migration time is too late for cached clients.', no: 'Clients hold the previous 24h TTL until it naturally expires!' },
+        { q: 'Which modern DNS record (RFC 9460) lets a site advertise HTTP/3 support on a very first visit?', o: ['`MX`', '`HTTPS` / `SVCB` record', '`PTR`', '`SPF`'], a: 1, ok: 'Yes! Hints right inside DNS avoid an extra round-trip on cold visits.', no: 'RFC 9460 defines `HTTPS` service-binding records.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

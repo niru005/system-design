@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 9.4: Search Autocomplete &amp; Typeahead (Prefix Trie) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="94">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>9.4 Search Autocomplete (Trie)</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 9: Case Studies</a><span>/</span><span>Lesson 9.4</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 9.4 · Phase 9 Real-World HLD Case Studies</div>
+          <h1>Search autocomplete &amp; typeahead (Trie)</h1>
+          <p class="hero-lead">Type <code>"sys"</code> into Google or Swiggy and <strong>top-5 suggestions appear in under 50 ms</strong> — before your finger leaves the keyboard! How do you answer tens of thousands of prefix queries per second without scanning millions of phrases? Pre-compute the <strong>Top-K popular queries right inside every Prefix Trie node</strong>, debounce clients, cancel stale requests with <strong><code>AbortController</code></strong>, and rebuild the Trie <em>offline</em> from logs!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">Builds on 4.8 &amp; 5.2</span>
+            <span class="meta-pill">MDN AbortController · Elastic</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Design an <strong>in-memory Prefix Trie with Top-K caching per node</strong> — <code>O(L)</code> lookup!</li>
+            <li>Separate the blazing <strong>Read Path</strong> (pre-built read-only Trie) from the <strong>Offline Write Path</strong> (log aggregation!).</li>
+            <li>Fix client-side race flickers using <strong>debouncing + <code>AbortController</code></strong>!</li>
+            <li>Shard giant Tries by prefix (<code>a–m</code>, <code>n–z</code>) and filter profanity/PII <em>before</em> publishing snapshots!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="sim">
+        <h2 class="sec-h" data-toc="Words you'll need & live Trie"><span class="sec-num">1</span>Words you'll need, analogy &amp; live Top-5 Trie</h2>
+        <div class="callout teal" style="margin-bottom:0.85rem;"><strong class="cl">Real-life analogy — library shelf tabs</strong>Instead of flipping through 10 million books every time someone whispers <code>"sy"</code>, imagine a librarian pasting a sticky note on the <strong>S → Y</strong> shelf tab listing the <strong>5 most-borrowed books</strong> right there. One glance, done!</div>
+        <div class="vocab-grid" style="margin-bottom:0.95rem;">
+          <div class="vocab-card"><strong>Prefix Trie</strong><p>Tree where each step follows one typed character (<code>s → y → s</code>); lookup time depends only on word length <code>O(L)</code>.</p></div>
+          <div class="vocab-card"><strong>Top-K Node Cache</strong><p>Storing the 5 most popular matches directly on each Trie node so reads never scan millions of child words.</p></div>
+          <div class="vocab-card"><strong>Debounce</strong><p>Waiting 100–150 ms after typing pauses before calling the API, cutting wasted mid-word traffic.</p></div>
+          <div class="vocab-card"><strong><code>AbortController</code></strong><p>Browser API that cancels stale earlier fetches so slow replies never overwrite newer suggestions.</p></div>
+        </div>
+        <div class="calc-card" aria-label="Interactive Prefix Trie autocomplete demo">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="trInput">Type a search prefix (try: s, sy, b, c, p)</label><span id="vTrLen">O(3) lookup!</span></div>
+              <input type="text" id="trInput" value="sys" maxlength="20" style="width:100%;padding:0.55rem 0.7rem;border-radius:8px;border:1px solid #3c4654;background:#0f141b;color:#eef2f6;font-size:0.95rem;">
+            </div>
+            <div style="font-size:0.78rem;color:#b7c4d1;">Pre-computed Top-K suggestions live right at each node — zero subtree scan on keystrokes!</div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="trCount">4 hits</div><div class="calc-big-lbl">Instant O(prefix_length) lookup</div></div>
+            <div class="calc-note" id="trOut" style="white-space:pre-line;">1. system design course (980K)
+2. system design interview (640K)
+3. system monitoring tools (210K)
+4. sysctl linux tuning (90K)</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="arch">
+        <h2 class="sec-h" data-toc="Read vs. offline build path"><span class="sec-num">2</span>End-to-end Typeahead architecture (Read vs. Offline Build)</h2>
+        <div class="cmp-card" style="margin-bottom:0.9rem;">
+          <svg viewBox="0 0 640 128" aria-label="Typeahead Trie read and offline build paths">
+            <rect x="10" y="18" width="110" height="40" rx="6" fill="#e6eff1" stroke="#245d6d"/><text x="65" y="36" text-anchor="middle" font-size="7.3" font-weight="800" fill="#1a4c59">Client (debounce)</text><text x="65" y="48" text-anchor="middle" font-size="5.9" fill="#245d6d">AbortController!</text>
+            <line x1="120" y1="38" x2="156" y2="38" stroke="#245d6d" stroke-width="1.6"/>
+            <rect x="156" y="14" width="150" height="48" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.6"/><text x="231" y="34" text-anchor="middle" font-size="7.5" font-weight="800" fill="#22593a">RAM Prefix Trie Pods</text><text x="231" y="48" text-anchor="middle" font-size="6.1" fill="#22593a">Top-5 pre-cached · &lt;5 ms!</text>
+            <line x1="306" y1="38" x2="352" y2="38" stroke="#2b6848" stroke-width="1.4" stroke-dasharray="3 2"/>
+            <rect x="352" y="16" width="142" height="44" rx="6" fill="#161d26"/><text x="423" y="35" text-anchor="middle" font-size="7.3" font-weight="800" fill="#eef2f6">Atomic Snapshot Swap</text><text x="423" y="48" text-anchor="middle" font-size="6.0" fill="#96d1b0">Hourly/daily S3 load!</text>
+            <rect x="10" y="76" width="160" height="38" rx="6" fill="#f7eedc" stroke="#a87122"/><text x="90" y="93" text-anchor="middle" font-size="7.2" font-weight="800" fill="#7a4f12">Search Logs (Kafka → S3)</text><text x="90" y="105" text-anchor="middle" font-size="5.9" fill="#7a4f12">Async write sampling!</text>
+            <line x1="170" y1="95" x2="210" y2="95" stroke="#a87122" stroke-width="1.5"/>
+            <rect x="210" y="76" width="176" height="38" rx="6" fill="#eaebf3" stroke="#464878"/><text x="298" y="93" text-anchor="middle" font-size="7.2" font-weight="800" fill="#464878">Batch Aggregator + Filter</text><text x="298" y="105" text-anchor="middle" font-size="5.9" fill="#464878">Drop profanity/PII/typos</text>
+            <line x1="386" y1="95" x2="423" y2="60" stroke="#464878" stroke-width="1.5"/>
+            <rect x="514" y="18" width="116" height="40" rx="6" fill="#f6e5e5" stroke="#9c3838"/><text x="572" y="36" text-anchor="middle" font-size="7.1" font-weight="800" fill="#8f2d2d">CDN Edge Cache</text><text x="572" y="48" text-anchor="middle" font-size="5.9" fill="#8f2d2d">1-2 char prefixes!</text>
+          </svg>
+        </div>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Slow &amp; flickers out-of-order!</span><span>bad_typeahead.js</span></div>
+            <pre>input.oninput = () => fetch('/suggest?q=' + input.value);
+// Fires on EVERY letter; slow "sy" reply arrives AFTER "sys"!</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ Debounce + AbortController cancels stale calls!</span><span>typeahead.js</span></div>
+            <pre>let ctrl;
+function onType(q) { // debounced 100–150 ms
+  if (ctrl) ctrl.abort(); // cancels stale earlier query!
+  ctrl = new AbortController();
+  fetch('/suggest?q=' + encodeURIComponent(q), { signal: ctrl.signal });
+}</pre>
+          </div>
+        </div>
+        <div class="cmp-grid" style="margin-top:0.9rem;">
+          <div class="cmp-card"><h3>Inside Each Trie Node (Cached Top-5)</h3>
+            <svg viewBox="0 0 320 112" aria-label="Prefix Trie node chain with cached Top-5">
+              <circle cx="32" cy="56" r="16" fill="#e6eff1" stroke="#245d6d" stroke-width="1.6"/><text x="32" y="59" text-anchor="middle" font-size="6.4" font-weight="800" fill="#1a4c59">root</text>
+              <line x1="48" y1="56" x2="78" y2="56" stroke="#245d6d" stroke-width="1.6"/>
+              <circle cx="94" cy="56" r="16" fill="#f7eedc" stroke="#a87122" stroke-width="1.6"/><text x="94" y="59" text-anchor="middle" font-size="7.4" font-weight="800" fill="#7a4f12">s</text>
+              <line x1="110" y1="56" x2="140" y2="56" stroke="#a87122" stroke-width="1.6"/>
+              <circle cx="156" cy="56" r="16" fill="#eaebf3" stroke="#464878" stroke-width="1.6"/><text x="156" y="59" text-anchor="middle" font-size="7.4" font-weight="800" fill="#464878">y</text>
+              <line x1="172" y1="56" x2="202" y2="56" stroke="#2b6848" stroke-width="1.8"/>
+              <circle cx="218" cy="56" r="16" fill="#e6f0ea" stroke="#2b6848" stroke-width="2"/><text x="218" y="59" text-anchor="middle" font-size="7.4" font-weight="800" fill="#22593a">s</text>
+              <rect x="238" y="22" width="76" height="68" rx="6" fill="#161d26"/><text x="276" y="36" text-anchor="middle" font-size="6.0" font-weight="800" fill="#96d1b0">top5[] cached</text><text x="276" y="50" text-anchor="middle" font-size="5.5" fill="#eef2f6">1. system design</text><text x="276" y="62" text-anchor="middle" font-size="5.5" fill="#eef2f6">2. sys interview</text><text x="276" y="74" text-anchor="middle" font-size="5.5" fill="#eef2f6">3. sysctl linux</text>
+              <text x="160" y="99" text-anchor="middle" font-size="6.4" fill="#626872">3 hops = O(L) lookup · zero subtree traversal!</text>
+            </svg>
+          </div>
+          <div class="cmp-card"><h3>Trade-Off: Trie vs. SQL vs. Search Engine</h3>
+            <table class="ed-tbl" style="font-size:0.75rem;">
+              <thead><tr><th>Engine</th><th>Speed</th><th>Best Fit</th></tr></thead>
+              <tbody>
+                <tr><td><strong>SQL <code>LIKE 's%'</code></strong></td><td>Slow at scale</td><td>Tiny admin apps (&lt;10K rows)</td></tr>
+                <tr><td><strong>RAM Prefix Trie</strong></td><td><strong>&lt;5 ms (<code>O(L)</code>)</strong></td><td>Strict prefix typeahead at QPS</td></tr>
+                <tr><td><strong>Elasticsearch</strong></td><td>10–30 ms</td><td>Typos, synonyms &amp; rich filters!</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="code-cmp" style="margin-top:0.9rem;">
+          <div class="code-box good">
+            <div class="code-box-head"><span>O(L) Trie Node with pre-cached Top-5</span><span>TrieNode.java</span></div>
+            <pre>final class TrieNode {
+  final Map&lt;Character, TrieNode&gt; next = new HashMap&lt;&gt;();
+  List&lt;String&gt; top5 = List.of(); // immutable snapshot!
+}
+List&lt;String&gt; suggest(TrieNode root, String prefix) {
+  TrieNode cur = root;
+  for (char c : prefix.toLowerCase().toCharArray()) {
+    cur = cur.next.get(c);
+    if (cur == null) return List.of();
+  }
+  return cur.top5; // O(prefix.length), zero subtree scan!
+}</pre>
+          </div>
+          <div class="code-box bad">
+            <div class="code-box-head"><span>Hot-prefix shard skew trap!</span><span>shard_note.txt</span></div>
+            <pre>Naive 1-letter shards:  [s]=35% load  [z]=0.4% load!
+Range + frequency split:
+  shard-1: a..co   shard-2: cp..f   shard-3: s..si ...
+Each shard keeps balanced RAM &amp; QPS (~equal load)!</pre>
+          </div>
+        </div>
+        <div class="mindset-card" style="margin-top:0.9rem;">
+          <div class="mindset-head">
+            <span class="mh-dot" style="background:#9c3838"></span><span class="mh-dot" style="background:#a87122"></span><span class="mh-dot" style="background:#2b6848"></span>
+            <span class="mh-url">autocomplete-ops · Personalization, Languages &amp; Breaking Trends</span>
+          </div>
+          <div class="mindset-mock">
+            <div class="mm-box"><strong>Geo/Language</strong><span>Separate Tries by locale (<code>en-IN</code> vs. <code>en-US</code>) for crisp relevance.</span></div>
+            <div class="mm-box"><strong>Log Sampling</strong><span>Log 1 in 100 searches at mega scale — preserves top frequencies!</span></div>
+            <div class="mm-box"><strong>Breaking lane</strong><span>Merge 10-min streaming Redis Top-K with daily immutable Trie!</span></div>
+            <div class="mm-box"><strong>Browser cache</strong><span><code>Cache-Control: max-age=3600</code> on hot 1–2 char prefixes.</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Trace keystroke & Trie swap"><span class="sec-num">3</span>Trace typing <code>"sys"</code> — plus zero-downtime Trie snapshot swap</h2>
+        <div id="trPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">4</span>Failure lab: 3 autocomplete bugs</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · MUTATING LIVE TRIE ON EVERY QUERY</span><h4>Tried updating Trie counts inline on every user search!</h4></div>
+            <p>Lock contention crushed read latency AND let spam bots poison suggestions live.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Aggregate sampled search logs offline into a fresh immutable Trie snapshot; swap the pointer atomically once built!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · SUGGESTING PII / PROFANITY</span><h4>A user pasted their phone number or spam phrase → appeared globally!</h4></div>
+            <p>Zero minimum-frequency threshold or blocklist filter before building the Trie.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Require minimum k distinct users searching a phrase + run profanity/PII regex filtering during offline aggregation!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · STALE RESPONSE OVERWRITE</span><h4>Typed <code>"sys"</code> quickly — older <code>"sy"</code> response arrived last and overwrote dropdown!</h4></div>
+            <p>Network jitter reordered overlapping in-flight requests.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Cancel previous fetches with <strong><code>AbortController</code></strong> (and check request sequence ID / matching input prefix)!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">5</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Pre-store <strong>Top-5 / Top-10 suggestions</strong> at each Trie node for guaranteed <code>O(L)</code> reads!</li>
+            <li>Keep prefix lengths bounded (e.g., cap Trie depth at ~20–30 chars).</li>
+            <li>Debounce browser inputs (100–150 ms) &amp; cancel stale fetches with <code>AbortController</code>!</li>
+            <li>Cache ultra-hot 1–2 character prefixes (<code>"a"</code>, <code>"s"</code>, <code>"p"</code>) straight on the <strong>CDN</strong>!</li>
+            <li>Build Trie snapshots <strong>offline</strong> and swap pointers atomically (zero read locks!).</li>
+            <li>Filter profanity, PII, and single-user spam before publishing!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't mutate the live read Trie inline on every single keystroke!</li>
+            <li>Don't traverse an entire million-word subtree on every typed character!</li>
+            <li>Don't run <code>SELECT ... LIKE 's%' ORDER BY count DESC</code> directly against SQL on hot traffic!</li>
+            <li>Don't ignore hot-prefix shard skew (shard by range stats — e.g., <code>"s"</code> gets its own shard!).</li>
+            <li>Don't suggest queries searched by only 1 person (privacy leak!).</li>
+            <li>Don't forget a separate fast lane for breaking trending news if freshness matters!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">6</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">7</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>Storing <strong>Top-K results right inside each Trie node</strong> turns prefix autocomplete into instant <code>O(L)</code> lookup!</li>
+          <li><strong>Separate Read vs. Write:</strong> serve immutable RAM Tries; aggregate &amp; filter logs offline, then swap atomically.</li>
+          <li>Use <strong>debouncing + <code>AbortController</code></strong> on the client to slash load &amp; eliminate flickering dropdowns!</li>
+          <li>Cache short 1–2 char prefixes at the <strong>CDN</strong> and cap max Trie depth to bound RAM cleanly.</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A breaking news event causes 1M people to search <code>"chandrayaan"</code> right now, yet your offline Trie rebuilds only once every 24 hours. How do you blend <strong>instant trending terms</strong> without mutating the main Trie on every keystroke?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Keep a tiny separate <strong>real-time trending buffer</strong> (e.g., streaming Kafka → Flink/Redis Top-K over the last 10 minutes!) and merge those few hot trending hits with the stable immutable Trie's Top-5 at query time!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://developer.mozilla.org/en-US/docs/Web/API/AbortController" target="_blank" rel="noopener noreferrer"><strong>MDN — AbortController</strong><span>Cancelling stale overlapping typeahead fetches cleanly.</span></a>
+          <a class="ref-card" href="https://www.elastic.co/guide/en/elasticsearch/reference/current/index.html" target="_blank" rel="noopener noreferrer"><strong>Elasticsearch Docs</strong><span>Edge n-grams &amp; completion suggester alternative.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="9-3-realtime-chat-system.html">← 9.3 Real-Time Chat</a><a class="btn-solid" href="9-5-video-streaming-platform.html">9.5 Video Streaming (YouTube) →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const TERMS = [
+        ['system design course', 980], ['system design interview', 640], ['system monitoring tools', 210], ['sysctl linux tuning', 90],
+        ['springboot virtual threads', 420], ['sql indexing btree', 380], ['saga pattern microservices', 310], ['sharding vs partitioning', 290],
+        ['biryani near me', 920], ['butter chicken recipe', 510], ['bloom filter redis', 240], ['bulkhead pattern java', 180],
+        ['consistent hashing ring', 410], ['circuit breaker resilience4j', 360], ['cassandra data modeling', 290], ['cdn edge caching', 250],
+        ['postgres transaction isolation', 490], ['pre signed url s3', 310], ['parking lot lld java', 270], ['p99 tail latency', 220],
+      ];
+      const inp = document.getElementById('trInput');
+      function upd() {
+        const q = inp.value.trim().toLowerCase();
+        document.getElementById('vTrLen').textContent = `O(${q.length}) lookup!`;
+        const hits = TERMS.filter(([t]) => t.startsWith(q)).sort((a, b) => b[1] - a[1]).slice(0, 5);
+        document.getElementById('trCount').textContent = `${hits.length} hit${hits.length === 1 ? '' : 's'}`;
+        document.getElementById('trOut').textContent = hits.length
+          ? hits.map(([t, c], i) => `${i + 1}. ${t} (${c}K)`).join('\n')
+          : 'No prefix match in sample Trie — try: s, sy, sp, b, c, p!';
+      }
+      inp.addEventListener('input', upd); upd();
+
+      SDEngine.createSeqPlayer('trPlayer', {
+        lanes: [
+          { icon: '⌨️', name: 'Browser', sub: 'Debounce 120ms' },
+          { icon: '🌐', name: 'CDN Edge', sub: '1–2 char hits' },
+          { icon: '🌳', name: 'Trie Pod', sub: 'Immutable RAM' },
+          { icon: '🔄', name: 'Snapshot', sub: 'Offline S3 build' },
+        ],
+        chapters: [
+          { label: 'Instant lookup + zero-lock rebuild', steps: [
+            { from: 0, to: 1, pill: 'GET /ac?q=s (CDN HIT!)', tone: 'ok', states: [['Typing...', 'info'], ['Served 4 ms ✓', 'ok'], ['0% load!', 'ok'], ['Building v4', 'info']], title: 'Step 1: Short prefix hits CDN directly', body: '1–2 char prefixes change slowly and absorb massive traffic at the edge!', why: 'Shields origin Trie pods from single-letter floods.', wireTitle: 'CDN', wire: 'Cache-Control: max-age=3600 · "s" -> top 5 cached' },
+            { from: 0, to: 2, pill: 'GET /ac?q=sys (Abort old "sy")', tone: 'ok', states: [['Rendered ✓', 'ok'], ['Bypassed', 'neutral'], ['Walk 3 nodes (2ms)', 'ok'], ['Swapping...', 'info']], title: 'Step 2: Trie walks just 3 nodes & returns pre-cached Top-5', body: 'No subtree traversal, no DB query, zero locks!', why: 'Guaranteed crisp <50 ms typing feel.', wireTitle: 'Trie', wire: 'root -> s -> y -> s => precomputed top-5 list' },
+            { from: 3, to: 2, pill: 'Atomic ref.set(trieV4)', tone: 'info', states: [['Done', 'ok'], ['Warm', 'ok'], ['Now serving v4 ✓', 'ok'], ['v4 live!', 'ok']], title: 'Step 3: Fresh filtered snapshot swaps atomically', body: 'Zero write lock pauses, zero PII/spam leaks!', why: 'Clean separation of hot reads and heavy offline aggregation.', wireTitle: 'Swap', wire: 'trieRef.set(loadedV4) // zero downtime!' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why pre-store the **Top-K suggestions right at each Trie node**?', o: ['Cuts disk backups dramatically during nightly exports', 'Gives `O(prefix_length)` lookup with no subtree scan', 'Eliminates the need for JVM heap memory entirely', 'Lets browsers skip HTTPS certificates on typeahead'], a: 1, ok: 'Exact! Fast constant work proportional only to typed character count.', no: 'Walking millions of descendants on every keystroke is far too slow.' },
+        { q: 'What UI bug does **`AbortController`** fix in search autocomplete?', o: ['Stops web fonts from shifting layout on first render', 'Cancels stale fetches so slow replies never overwrite', 'Prevents TLS handshake failures on mobile networks', 'Eliminates row-lock deadlocks inside the search DB'], a: 1, ok: 'Spot on! Eliminates flickering out-of-order dropdowns.', no: 'Network jitter can return older responses after newer ones.' },
+        { q: 'Why build/update the Trie **offline from sampled search logs** instead of mutating it live on every query?', o: ['Avoids read locks and filters spam/PII first', 'Search log pipelines cost nothing to run globally', 'RAM data structures forbid runtime writes in Java', 'CDNs block APIs that change more than once a day'], a: 0, ok: 'Yes! Immutable snapshots swap atomically with zero read pauses.', no: 'Live inline mutation slows reads and lets abusive text appear immediately.' },
+        { q: 'Which prefix queries benefit MOST from caching directly at the CDN edge?', o: ['Rare 30-character user typos with one hit a week', 'Ultra-hot 1–2 char prefixes (`"a"`, `"s"`, `"b"`)', 'Private emails pasted into the account search bar', 'Unique order IDs belonging to individual shoppers'], a: 1, ok: 'Exact! Short prefixes carry huge traffic volume and stay relatively stable.', no: 'Long unique strings have tiny cache hit ratios.' },
+        { q: 'Why require a minimum search frequency across distinct users before admitting a term into the public Trie?', o: ['Compresses UTF-8 strings to half their byte size', 'Stops leaking private single-user searches or spam', 'Keeps alphabetical sorting balanced across nodes', 'Speeds up public DNS resolution on mobile phones'], a: 1, ok: 'Spot on! Essential privacy & abuse safeguard.', no: 'Public autocomplete must never echo rare private strings.' },
+        { q: 'Why shouldn\'t you shard a giant Trie evenly by simple single letter (`a`, `b`, `c`… `z`)?', o: ['Alphabetical shard keys break UTF-8 decoding in Java', 'Huge skew (`s`/`c` beat `x`/`z`); shard by traffic', '26 shards always exceed Kubernetes pod limits today', 'Prefix Tries only support ASCII uppercase characters'], a: 1, ok: 'Yes! Balance shards by actual query/memory weight.', no: 'First-letter popularity is wildly uneven across languages.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

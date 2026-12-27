@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 9.2: News Feed &amp; Social Timeline (Hybrid Fan-Out) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="92">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>9.2 News Feed (Hybrid Fan-Out)</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 9: Case Studies</a><span>/</span><span>Lesson 9.2</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 9.2 · Phase 9 Real-World HLD Case Studies</div>
+          <h1>News Feed &amp; Social Timeline</h1>
+          <p class="hero-lead">Normal user Priya has <strong>300 followers</strong> — pushing her new photo into 300 Redis feed lists takes 2 milliseconds! Now Virat Kohli (<strong>50,000,000 followers</strong>) posts a selfie: naive fan-out on write tries to run <strong>50 million Redis writes in one second</strong> and melts the entire cluster! Learn the classic Twitter/Instagram <strong>Hybrid Fan-Out</strong> architecture.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 24 minutes</span>
+            <span class="meta-pill">Builds on 3.4, 4.4 &amp; 5.2</span>
+            <span class="meta-pill">Redis Sorted Sets · Kafka</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Contrast <strong>Push (fan-out on write)</strong> vs. <strong>Pull (fan-out on read)</strong> mathematically!</li>
+            <li>Design the production <strong>Hybrid Fan-Out</strong> threshold (normal users pushed; celebrities pulled &amp; merged on read!).</li>
+            <li>Store timelines compactly in <strong>Redis Sorted Sets (<code>post_id</code> only!)</strong> and hydrate post bodies lazily.</li>
+            <li>Use <strong>cursor pagination</strong> (never <code>OFFSET 5000</code>!) so new posts don't duplicate/skip items while scrolling!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="calc">
+        <h2 class="sec-h" data-toc="Words you'll need & fan-out math"><span class="sec-num">1</span>Words you'll need, analogy &amp; fan-out storm math</h2>
+        <div class="callout teal" style="margin-bottom:0.85rem;"><strong class="cl">Real-life analogy — school newspaper vs. celebrity billboard</strong>If a classmate writes a note to 30 friends, slipping a copy into 30 lockers is effortless (<strong>push</strong>). If a movie star sends a note to 50 million fans, stuffing 50 million lockers melts the building — better to pin 1 copy on the <strong>main billboard</strong> and let fans glance at it when they walk by (<strong>pull</strong>)!</div>
+        <div class="vocab-grid" style="margin-bottom:0.95rem;">
+          <div class="vocab-card"><strong>Fan-Out on Write (Push)</strong><p>Pre-inserts a new <code>post_id</code> into every follower's Redis timeline immediately when posted.</p></div>
+          <div class="vocab-card"><strong>Fan-Out on Read (Pull)</strong><p>Stores the post once in the author's outbox; readers fetch &amp; merge it only when opening their feed.</p></div>
+          <div class="vocab-card"><strong>Hydration</strong><p>Taking bare <code>post_id</code> pointers from Redis and batch-fetching live text, likes &amp; image URLs via <code>MGET</code>.</p></div>
+          <div class="vocab-card"><strong>Cursor Pagination</strong><p>Paging using a watermark (<code>before_ts, before_id</code>) instead of fragile row counts like <code>OFFSET 40</code>.</p></div>
+        </div>
+        <div class="calc-card" aria-label="News feed fanout calculator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="nfFol">Author follower count</label><span id="vNfF">10,000,000</span></div>
+              <select id="nfFol">
+                <option value="300">300 followers (normal user Priya!)</option>
+                <option value="10000">10,000 followers (local creator)</option>
+                <option value="10000000" selected>10,000,000 followers (celebrity!)</option>
+                <option value="50000000">50,000,000 followers (mega star!)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="nfStrat">Fan-out strategy</label><span id="vNfS">Hybrid (threshold 50K)</span></div>
+              <select id="nfStrat">
+                <option value="push">Pure Push (write to EVERY follower inbox!)</option>
+                <option value="pull">Pure Pull (query all followed DBs on read!)</option>
+                <option value="hybrid" selected>Hybrid (push &lt;50K; pull celebrities on read!)</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="nfWrites">0 pushes ✓</div><div class="calc-big-lbl">Redis timeline writes triggered by 1 post!</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="nfRead">Fast merge (~18 ms)</strong><span>Reader load cost</span></div>
+              <div class="calc-sub"><strong id="nfHealth">Smooth ✓</strong><span>Cluster impact</span></div>
+            </div>
+            <div class="calc-note" id="nfNote">Celebrity (&gt;50K followers): 0 push storm! Readers pull their pre-pushed normal timeline from Redis and merge the few cached celebrity posts on the fly!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="arch">
+        <h2 class="sec-h" data-toc="Hybrid Feed architecture"><span class="sec-num">2</span>End-to-end Hybrid Fan-Out blueprint</h2>
+        <div class="cmp-card" style="margin-bottom:0.9rem;">
+          <svg viewBox="0 0 640 132" aria-label="Hybrid news feed fan-out architecture">
+            <rect x="10" y="42" width="96" height="48" rx="7" fill="#e6eff1" stroke="#245d6d"/><text x="58" y="63" text-anchor="middle" font-size="7.5" font-weight="800" fill="#1a4c59">Post Service</text><text x="58" y="76" text-anchor="middle" font-size="6.1" fill="#245d6d">Saves post + S3</text>
+            <line x1="106" y1="66" x2="140" y2="66" stroke="#245d6d" stroke-width="1.6"/>
+            <rect x="140" y="34" width="106" height="64" rx="7" fill="#f7eedc" stroke="#a87122" stroke-width="1.6"/><text x="193" y="54" text-anchor="middle" font-size="7.6" font-weight="800" fill="#7a4f12">Kafka + Router</text><text x="193" y="68" text-anchor="middle" font-size="6.1" fill="#7a4f12">followers &lt; 50K?</text><text x="193" y="81" text-anchor="middle" font-size="6.0" fill="#7a4f12">Yes → Push | No → Pull</text>
+            <line x1="246" y1="50" x2="288" y2="30" stroke="#2b6848" stroke-width="1.6"/>
+            <line x1="246" y1="82" x2="288" y2="100" stroke="#464878" stroke-width="1.6" stroke-dasharray="3 2"/>
+            <rect x="288" y="10" width="154" height="40" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.6"/><text x="365" y="28" text-anchor="middle" font-size="7.4" font-weight="800" fill="#22593a">Redis Timeline ZSET</text><text x="365" y="40" text-anchor="middle" font-size="6.0" fill="#22593a">feed:{userId} → (postId, ts)</text>
+            <rect x="288" y="80" width="154" height="40" rx="6" fill="#eaebf3" stroke="#464878" stroke-width="1.6"/><text x="365" y="98" text-anchor="middle" font-size="7.4" font-weight="800" fill="#464878">Celebrity Outbox Cache</text><text x="365" y="110" text-anchor="middle" font-size="6.0" fill="#464878">celeb:{id} latest 50 IDs</text>
+            <line x1="442" y1="30" x2="482" y2="60" stroke="#2b6848" stroke-width="1.6"/>
+            <line x1="442" y1="100" x2="482" y2="70" stroke="#464878" stroke-width="1.6"/>
+            <rect x="482" y="34" width="146" height="62" rx="7" fill="#161d26"/><text x="555" y="54" text-anchor="middle" font-size="7.6" font-weight="800" fill="#eef2f6">Feed Read + Hydrate</text><text x="555" y="68" text-anchor="middle" font-size="6.1" fill="#b7c4d1">Merge ZSET + Celebs</text><text x="555" y="81" text-anchor="middle" font-size="6.0" fill="#96d1b0">Batch MGET post bodies!</text>
+          </svg>
+        </div>
+        <div class="cmp-grid" style="margin-bottom:0.9rem;">
+          <div class="cmp-card"><h3>Push (Fan-out on Write)</h3>
+            <svg viewBox="0 0 320 92" aria-label="Push fan-out diagram">
+              <rect x="10" y="30" width="70" height="32" rx="6" fill="#e6eff1" stroke="#245d6d"/><text x="45" y="49" text-anchor="middle" font-size="7" font-weight="800" fill="#1a4c59">Priya (300)</text>
+              <line x1="80" y1="46" x2="128" y2="20" stroke="#2b6848" stroke-width="1.5"/>
+              <line x1="80" y1="46" x2="128" y2="46" stroke="#2b6848" stroke-width="1.5"/>
+              <line x1="80" y1="46" x2="128" y2="72" stroke="#2b6848" stroke-width="1.5"/>
+              <rect x="128" y="8" width="90" height="22" rx="5" fill="#e6f0ea" stroke="#2b6848"/><text x="173" y="22" text-anchor="middle" font-size="6.4" fill="#22593a">feed:user_1</text>
+              <rect x="128" y="35" width="90" height="22" rx="5" fill="#e6f0ea" stroke="#2b6848"/><text x="173" y="49" text-anchor="middle" font-size="6.4" fill="#22593a">feed:user_2</text>
+              <rect x="128" y="62" width="90" height="22" rx="5" fill="#e6f0ea" stroke="#2b6848"/><text x="173" y="76" text-anchor="middle" font-size="6.4" fill="#22593a">feed:user_300</text>
+              <text x="268" y="42" text-anchor="middle" font-size="7" font-weight="800" fill="#22593a">Read: O(1)</text>
+              <text x="268" y="56" text-anchor="middle" font-size="6" fill="#626872">Fast for normal!</text>
+            </svg>
+            <p>Pre-computed timelines give instant reads, but explode when a celebrity has 50M followers.</p>
+          </div>
+          <div class="cmp-card"><h3>Pull (Fan-out on Read)</h3>
+            <svg viewBox="0 0 320 92" aria-label="Pull fan-out diagram">
+              <rect x="10" y="30" width="84" height="32" rx="6" fill="#eaebf3" stroke="#464878"/><text x="52" y="49" text-anchor="middle" font-size="7" font-weight="800" fill="#464878">Celebrity (50M)</text>
+              <line x1="94" y1="46" x2="132" y2="46" stroke="#464878" stroke-width="1.6"/>
+              <rect x="132" y="28" width="96" height="36" rx="6" fill="#f7eedc" stroke="#a87122"/><text x="180" y="44" text-anchor="middle" font-size="6.5" font-weight="800" fill="#7a4f12">1 Outbox Cache</text><text x="180" y="55" text-anchor="middle" font-size="5.8" fill="#7a4f12">Latest 50 post IDs</text>
+              <text x="272" y="42" text-anchor="middle" font-size="7" font-weight="800" fill="#7a4f12">Write: O(1)</text>
+              <text x="272" y="56" text-anchor="middle" font-size="6" fill="#626872">Merged on read!</text>
+            </svg>
+            <p>Zero write storm for Virat Kohli — readers merge his tiny cached outbox during feed assembly.</p>
+          </div>
+        </div>
+        <div class="mindset-card" style="margin-bottom:0.9rem;">
+          <div class="mindset-head">
+            <span class="mh-dot" style="background:#9c3838"></span><span class="mh-dot" style="background:#a87122"></span><span class="mh-dot" style="background:#2b6848"></span>
+            <span class="mh-url">feed-ops · Hot Celebrity Cache &amp; Cursor Stability</span>
+          </div>
+          <div class="mindset-mock">
+            <div class="mm-box"><strong>Threshold</strong><span>&lt;50K followers = Push; ≥50K = Pull outbox (tune dynamically!).</span></div>
+            <div class="mm-box"><strong>Hot key shield</strong><span>50M readers hitting 1 celebrity post → local L1 cache (2s TTL)!</span></div>
+            <div class="mm-box"><strong>Inactive users</strong><span>Skip Redis push if last_seen &gt; 30 days; rebuild lazily.</span></div>
+            <div class="mm-box"><strong>Pagination</strong><span><code>(ts, post_id)</code> cursor prevents ties &amp; duplicate items!</span></div>
+          </div>
+        </div>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Huge RAM waste + OFFSET bugs!</span><span>bad_feed.sql</span></div>
+            <pre>-- Storing full 2 KB JSON post in EVERY follower list = TB of RAM!
+-- OFFSET pagination duplicates posts when 1 new post lands!
+SELECT * FROM posts ORDER BY ts DESC OFFSET 40 LIMIT 20;</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ Store tiny IDs in ZSET + cursor pagination!</span><span>feed_redis.txt</span></div>
+            <pre>ZADD feed:priya 1766840100 "post_991"
+ZREVRANGEBYSCORE feed:priya (1766840100 -inf LIMIT 0 20
+# Hydrate 20 post bodies via batch MGET + drop deleted/blocked!
+# Cap list size to latest 800 IDs per active user!</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Trace Hybrid read merge"><span class="sec-num">3</span>Trace Priya opening her feed (normal pushes + 2 celebrities!)</h2>
+        <div id="nfPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">4</span>Failure lab: 3 social-feed mistakes</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · STORING FULL POSTS IN FAN-OUT</span><h4>Copied 2 KB text + image URLs into 500M follower timeline lists!</h4></div>
+            <p>RAM cost exploded 100× — and editing/deleting a post left stale copies everywhere!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Store only <strong>8-byte <code>post_id</code> + timestamp</strong> in Redis Sorted Sets; hydrate live post bodies via batch <code>MGET</code> on read (instant edit/delete freshness!).</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · PUSHING TO INACTIVE USERS</span><h4>Pushed 10,000 posts into accounts that haven't logged in for 3 years!</h4></div>
+            <p>Wasted gigabytes of Redis RAM on ghost timelines nobody reads.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Skip fan-out writes for users inactive &gt; 30 days; rebuild their top 100 posts lazily from DB on login!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · OFFSET PAGINATION</span><h4>Scrolling Page 2 showed posts already seen on Page 1!</h4></div>
+            <p>Every new post inserted at position 0 shifts all <code>OFFSET</code> rows down by 1.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use <strong>cursor-based pagination</strong> (<code>before_post_id</code> / score watermark) for rock-solid infinite scroll!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">5</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Use <strong>Hybrid Fan-Out</strong> (push normal users, pull celebrities on read!).</li>
+            <li>Store only <strong><code>(post_id, score)</code></strong> inside Redis Sorted Sets (<code>ZSET</code>), capped to ~500–800 items per user.</li>
+            <li>Skip fan-out writes for long-inactive users (rebuild lazily on next open!).</li>
+            <li>Use <strong>cursor pagination</strong> for flicker-free infinite scrolling.</li>
+            <li>Filter muted/blocked/deleted posts cleanly during hydration!</li>
+            <li>Fan out asynchronously via <strong>Kafka</strong> so posting finishes in &lt;50 ms.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't fan out celebrity posts to 50M inboxes synchronously!</li>
+            <li>Don't duplicate full JSON post payloads inside millions of timeline caches!</li>
+            <li>Don't use SQL <code>OFFSET</code> pagination on fast-moving social feeds.</li>
+            <li>Don't forget privacy checks on hydration (a private account that turned private must disappear!).</li>
+            <li>Don't fetch 20 hydrated posts with 20 sequential <code>GET</code> calls — batch with <code>MGET</code>!</li>
+            <li>Don't ignore ranking layer evolution (chronological → ML scorer ranking top N candidates!).</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">6</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">7</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>Hybrid Fan-Out</strong> combines fast pre-computed feeds (normal users) with zero write-storms (celebrities pulled on read!).</li>
+          <li>Cache tiny <strong><code>post_id</code> pointers</strong> inside capped Redis Sorted Sets; hydrate full bodies via batch <code>MGET</code>!</li>
+          <li>Skip pushing to <strong>inactive users</strong> to save massive Redis RAM.</li>
+          <li>Use <strong>cursor pagination</strong> (<code>before_ts</code> / <code>before_id</code>) to stop duplicate items while scrolling!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A user follows 300 normal friends and <strong>5 celebrities</strong>. How many Redis reads happen to load the top 20 items of her feed — and why is editing a post's caption reflected immediately?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>1 <code>ZREVRANGEBYSCORE</code> on her personal feed ZSET + 5 fast reads on cached celebrity outboxes (merged &amp; sorted in RAM → top 20 IDs) + 1 batched <code>MGET</code> for the 20 post bodies! Because timelines hold <strong>only <code>post_id</code>s</strong>, updating the single canonical post record updates every follower's screen immediately!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://redis.io/docs/latest/develop/data-types/sorted-sets/" target="_blank" rel="noopener noreferrer"><strong>Redis — Sorted Sets (ZSET)</strong><span>Time-ordered timelines &amp; cursor range scans.</span></a>
+          <a class="ref-card" href="https://kafka.apache.org/documentation/" target="_blank" rel="noopener noreferrer"><strong>Apache Kafka Docs</strong><span>Async fan-out worker queues at social scale.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="9-1-url-shortener.html">← 9.1 URL Shortener</a><a class="btn-solid" href="9-3-realtime-chat-system.html">9.3 Real-Time Chat (WhatsApp) →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const fEl = document.getElementById('nfFol'), sEl = document.getElementById('nfStrat');
+      function upd() {
+        const fol = +fEl.value, st = sEl.value;
+        document.getElementById('vNfF').textContent = fol.toLocaleString();
+        document.getElementById('vNfS').textContent = st === 'push' ? 'Pure Push' : st === 'pull' ? 'Pure Pull' : 'Hybrid (50K cap)';
+        if (st === 'push') {
+          document.getElementById('nfWrites').textContent = `${fol.toLocaleString()} pushes`;
+          document.getElementById('nfRead').textContent = '1 ZSET read (~2 ms)';
+          document.getElementById('nfHealth').textContent = fol >= 1e6 ? 'CLUSTER MELT! ✕' : 'Fast ✓';
+          document.getElementById('nfNote').textContent = fol >= 1e6
+            ? `Pure Push attempts ${fol.toLocaleString()} Redis writes from ONE single post — huge hot-celebrity write storm & lag!`
+            : `Great for normal users (${fol} followers): fast read, tiny write fan-out.`;
+        } else if (st === 'pull') {
+          document.getElementById('nfWrites').textContent = '1 write ✓';
+          document.getElementById('nfRead').textContent = 'Slow DB fan-in!';
+          document.getElementById('nfHealth').textContent = 'Heavy read load ⚠️';
+          document.getElementById('nfNote').textContent = `Posting is instant (1 write!), yet every reader must query & sort posts across all followed accounts on every refresh!`;
+        } else {
+          const isCeleb = fol >= 50000;
+          document.getElementById('nfWrites').textContent = isCeleb ? '1 outbox write ✓' : `${fol.toLocaleString()} pushes ✓`;
+          document.getElementById('nfRead').textContent = 'Fast merge (~18 ms)';
+          document.getElementById('nfHealth').textContent = 'Balanced ✓';
+          document.getElementById('nfNote').textContent = isCeleb
+            ? `Celebrity (>50K followers): ZERO fan-out storm! Stored once in celeb outbox cache and merged on read by followers.`
+            : `Normal user (<50K followers): pre-pushed cleanly into active followers' Redis Sorted Sets for blazing instant reads!`;
+        }
+      }
+      [fEl, sEl].forEach(el => el.addEventListener('change', upd)); upd();
+
+      SDEngine.createSeqPlayer('nfPlayer', {
+        lanes: [
+          { icon: '📱', name: 'Priya', sub: 'Opens Home Feed' },
+          { icon: '☕', name: 'Feed Svc', sub: 'Merge + filter' },
+          { icon: '⚡', name: 'Redis ZSET', sub: 'Normal + Celebs' },
+          { icon: '💾', name: 'Post Cache', sub: 'Batch MGET' },
+        ],
+        chapters: [
+          { label: 'Hybrid merge + batch hydrate', steps: [
+            { from: 0, to: 1, pill: 'GET /feed?cursor=ts_89', tone: 'info', states: [['Scrolling', 'info'], ['Fan-in reads', 'info'], ['Idle', 'neutral'], ['Idle', 'neutral']], title: 'Step 1: Cursor request arrives', body: 'Cursor guarantees zero duplicates even if friends posted while scrolling!', why: 'Replaces buggy SQL `OFFSET` pagination.', wireTitle: 'GET', wire: 'GET /v1/feed?before_ts=1766840000&limit=20' },
+            { from: 1, to: 2, pill: 'ZSET(priya) + 2 Celeb caches', tone: 'ok', states: [['Waiting', 'neutral'], ['Merging IDs', 'ok'], ['20+40 IDs ✓', 'ok'], ['Idle', 'neutral']], title: 'Step 2: Merge personal inbox + celebrity outboxes', body: 'Top 20 newest `post_id`s picked in RAM (skipping blocked/muted authors).', why: 'Blazingly fast & zero celebrity write storms!', wireTitle: 'Merge', wire: 'merge(feed:priya, celeb:virat, celeb:nasa) -> top 20 IDs' },
+            { from: 1, to: 3, pill: 'MGET [20 post bodies]', tone: 'ok', states: [['Rendered ✓', 'ok'], ['Assembled', 'ok'], ['Warm', 'ok'], ['1 batch round trip ✓', 'ok']], title: 'Step 3: Single batch MGET hydrates text/media', body: 'Returns live captions & like counts in ~20 ms total!', why: 'Edits & deletes reflect immediately without purging 50M timelines.', wireTitle: 'Hydrate', wire: 'MGET post:991 post:988 ... (1 round trip, 18 ms total!)' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why does **Hybrid Fan-Out** outperform Pure Push when a 50M-follower celebrity posts?', o: ['Deletes inactive followers automatically during every post', 'Pushes normal posts; pulls celebrity outboxes on read', 'Bypasses Redis timelines and queries PostgreSQL JOINs', 'Replaces cursor pagination with SQL OFFSET queries'], a: 1, ok: 'Exact! Best of both worlds: fast reads AND smooth writes.', no: 'Celebrity posts bypass fan-out-on-write completely.' },
+        { q: 'Why store ONLY `(post_id, timestamp)` inside each follower\'s Redis Sorted Set instead of full JSON posts?', o: ['Redis Sorted Sets reject JSON strings over 128 bytes', 'Saves huge RAM and keeps edits/deletes instantly fresh', 'Disables Redis TTL expiration on personal feeds', 'Allows HTTP 301 caching of personalized home feeds'], a: 1, ok: 'Spot on! Single source of truth for post content avoids stale copies everywhere.', no: 'Hydrate post bodies in 1 batched `MGET` on read.' },
+        { q: 'What bug hits users scrolling Page 2 with `SQL OFFSET 20 LIMIT 20` on an active feed?', o: ['New posts shift offsets, causing duplicates on Page 2', 'CDN image thumbnails shrink automatically on scroll', 'Browser TLS sessions drop after every 20 items', 'Redis evicts older sorted-set members permanently'], a: 0, ok: 'Yes! Always use **cursor pagination** (`before_ts` / `before_id`).', no: 'Offset shifts whenever new items arrive at the top.' },
+        { q: 'How do social platforms avoid wasting massive Redis RAM on millions of accounts inactive for 1+ year?', o: ['Delete dormant user accounts permanently after 90 days', 'Skip fan-out writes; rebuild lazily on next login', 'Disable Redis replication for older user cohorts', 'Export idle user timelines to local CSV files daily'], a: 1, ok: 'Exact! Huge memory & write-CPU savings.', no: 'Never maintain hot timeline caches for users who aren\'t opening the app.' },
+        { q: 'When hydrating 20 post bodies from Redis/DB after merging timeline IDs, which pattern prevents an N+1 slowdown?', o: ['Issue 20 sequential Redis GET calls per feed load', 'Issue 1 batched `MGET` (or SQL `ANY(...)`) lookup', 'Wrap each single post fetch inside 10 jittered retries', 'Protect hydration reads with one global mutex lock'], a: 1, ok: 'Spot on! Batch hydration keeps feed p99 crisp.', no: 'Batch lookups collapse 20 round trips into 1.' },
+        { q: 'What should happen during feed hydration if an author switched their account from Public → Private?', o: ['Serve the cached private post until its Redis TTL expires', 'Filter live visibility and blocks during hydration', 'Return HTTP 500 so the client clears local storage', 'Flush the entire Redis timeline cluster immediately'], a: 1, ok: 'Yes! Privacy rules must hold even with cached fan-out IDs.', no: 'Storing only IDs makes filtering revoked visibility clean on read.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

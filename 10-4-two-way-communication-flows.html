@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 10.4: All 5 Two-Way Communication Flows | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="104">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>10.4 All 5 Two-Way Flows</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 10: Reading Designs &amp; UML</a><span>/</span><span>Lesson 10.4</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 10.4 · Bonus Phase 10 Reading Designs, UML &amp; 2-Way Flows</div>
+          <h1>All 5 two-way communication flows</h1>
+          <p class="hero-lead">HTTP was built for "ask once, get one reply." Yet modern apps need <em>live</em> updates — stock tickers, chat messages, AI streaming, payment callbacks! Compare all <strong>5 classic patterns</strong> side by side: <strong>Short Polling</strong>, <strong>Long Polling</strong>, <strong>SSE</strong>, <strong>WebSockets</strong>, and <strong>Webhooks</strong> — so you always pick the simplest tool that fits.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 24 minutes</span>
+            <span class="meta-pill">RFC 6455 · MDN SSE · Stripe</span>
+            <span class="meta-pill">HMAC Webhook Security</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Calculate how much traffic <strong>Short Polling</strong> wastes vs. <strong>SSE / WebSockets</strong>!</li>
+            <li>Pick the right pattern instantly for <strong>live AI streams, WhatsApp chat, order status &amp; Stripe payouts</strong>.</li>
+            <li>Verify incoming <strong>Webhooks securely using HMAC-SHA256 + timestamp replay guards</strong> in Java!</li>
+            <li>Avoid using heavy stateful WebSockets when simple 1-way <strong>SSE</strong> does the job!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="calc">
+        <h2 class="sec-h" data-toc="Words you'll need & waste math"><span class="sec-num">1</span>Analogy, words you'll need &amp; polling waste calculator</h2>
+        <div class="callout teal" style="margin-bottom:0.85rem;"><strong class="cl">Real-life analogy — waiting for a package</strong><strong>Short Polling:</strong> yelling <em>"Is it here?"</em> every 2 seconds. <strong>Long Polling:</strong> calling once and staying on hold till it arrives. <strong>SSE:</strong> radio announcements (one-way). <strong>WebSocket:</strong> open phone call (both talk anytime). <strong>Webhook:</strong> giving your doorbell address so the courier rings <em>you</em>!</div>
+        <div class="vocab-grid" style="margin-bottom:0.95rem;">
+          <div class="vocab-card"><strong>Short / Long Polling</strong><p>Client repeatedly asks HTTP. Long polling holds the request open until new data or timeout arrives.</p></div>
+          <div class="vocab-card"><strong>SSE (EventSource)</strong><p>Plain HTTP stream pushing UTF-8 events <strong>server → client</strong> with built-in auto-reconnect!</p></div>
+          <div class="vocab-card"><strong>WebSocket (RFC 6455)</strong><p>Upgrades HTTP into one persistent <strong>full-duplex</strong> TCP pipe (both sides send anytime).</p></div>
+          <div class="vocab-card"><strong>Webhook + HMAC</strong><p>Server-to-server HTTP POST callback signed with a shared secret (<code>HMAC-SHA256</code>) + timestamp!</p></div>
+        </div>
+        <div class="calc-card" aria-label="Polling vs push traffic waste calculator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="plUsers">Active users watching order status</label><span id="vPlU">20,000 users</span></div>
+              <input type="range" id="plUsers" min="1000" max="100000" step="1000" value="20000">
+            </div>
+            <div><div class="calc-row-top"><label for="plInt">Short-poll interval</label><span id="vPlI">Every 2 sec</span></div>
+              <input type="range" id="plInt" min="1" max="15" value="2">
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="plRps">10,000 req/s</div><div class="calc-big-lbl">Constant HTTP requests (mostly empty "no change"!)</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="plEmpty">~98% wasted</strong><span>Empty replies sent!</span></div>
+              <div class="calc-sub"><strong id="plSse">~3–5 events/order</strong><span>With SSE / Webhook ✓</span></div>
+            </div>
+            <div class="calc-note" id="plNote">Switching from 2s Short Polling to SSE slashes wasted origin queries by ~98% while delivering updates instantaneously!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="explorer">
+        <h2 class="sec-h" data-toc="Compare all 5 flows"><span class="sec-num">2</span>Interactive: compare all 5 two-way communication flows</h2>
+        <div id="flowExplorer"></div>
+        <div class="tbl-wrap" style="margin-top:0.9rem;"><table class="ed-tbl">
+          <thead><tr><th>Pattern</th><th>Direction</th><th>Reconnect</th><th>Best Use Case</th><th>Main Gotcha</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Short Polling</strong></td><td>Client → Server (timer)</td><td>N/A (stateless)</td><td>Low-QPS internal screens</td><td>~98% wasted empty replies at scale</td></tr>
+            <tr><td><strong>Long Polling</strong></td><td>Client waits → Server replies</td><td>Client re-asks</td><td>Legacy restrictive proxies</td><td>Holds open threads; header overhead</td></tr>
+            <tr><td><strong>SSE</strong></td><td><strong>Server → Client</strong></td><td>Built-in (<code>Last-Event-ID</code>)</td><td>AI streams, live status, scores</td><td>1-way only; UTF-8 text</td></tr>
+            <tr><td><strong>WebSocket</strong></td><td><strong>Full-duplex 2-way</strong></td><td>Manual + jitter</td><td>Chat, games, live cursors</td><td>Stateful gateways + sticky LB</td></tr>
+            <tr><td><strong>Webhook</strong></td><td><strong>Server → Server POST</strong></td><td>Vendor retries</td><td>Stripe/GitHub/UPI events</td><td>Must verify HMAC + timestamp + ACK fast</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Secure Webhook verification"><span class="sec-num">3</span>Java: verifying Stripe-style Webhook signatures safely</h2>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Trusts any spoofed POST!</span><span>BadWebhook.java</span></div>
+            <pre>@PostMapping("/webhook/paid")
+void onPaid(@RequestBody OrderPaid evt) {
+  orders.markPaid(evt.orderId()); // Attacker fakes free orders!
+}</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ HMAC-SHA256 + timestamp + constant-time compare!</span><span>SafeWebhook.java</span></div>
+            <pre>long ts = Long.parseLong(tsHeader);
+if (Math.abs(Instant.now().getEpochSecond() - ts) &gt; 300)
+  return ResponseEntity.status(401).build(); // Blocks replays!
+byte[] expected = hmacSha256(secret, tsHeader + "." + rawBody);
+if (!MessageDigest.isEqual(expected, hexDecode(sigHeader)))
+  return ResponseEntity.status(401).build(); // Timing-safe!
+// Plus return 200 fast &amp; process async idempotently by event_id!</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="classifier">
+        <h2 class="sec-h" data-toc="Which flow fits best?"><span class="sec-num">4</span>Quick drill: pick the cleanest flow for each feature</h2>
+        <div id="flowQuiz"></div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch Webhook & SSE live"><span class="sec-num">5</span>Watch a signed Stripe Webhook + live browser SSE push!</h2>
+        <div id="flowPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">6</span>Failure lab: 3 real-time communication mistakes</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · SLOW WEBHOOK HANDLER</span><h4>Called PDF generator &amp; email inline inside <code>/webhook/paid</code> (took 12s)!</h4></div>
+            <p>Stripe timed out at 5s and retried the webhook 8 times, sending 8 invoices!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Verify signature, insert <code>event_id</code> idempotently into DB/queue, return <strong><code>200 OK</code> in &lt;200 ms</strong>, and process downstream async!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · OVERKILL WEBSOCKET</span><h4>Built stateful WebSocket clusters just to stream 1-way order tracking updates!</h4></div>
+            <p>Added sticky load balancers, Redis session maps &amp; custom reconnect loops unnecessarily.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use lightweight <strong>SSE (Server-Sent Events)</strong> over normal HTTP/2 whenever data flows strictly server → client!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · REPLAYED WEBHOOK</span><h4>Attacker re-sent a captured signed webhook payload 2 days later!</h4></div>
+            <p>HMAC matched because the body didn't change — missing timestamp freshness window.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Include timestamp inside the signed payload, reject stale windows (&gt;5 min), AND deduplicate <code>event_id</code> uniquely in PostgreSQL!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">7</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Pick the <strong>simplest fit</strong>: SSE for 1-way push; WebSockets only for true 2-way low-latency!</li>
+            <li>Verify Webhooks with <strong>HMAC on raw body bytes + timestamp + <code>MessageDigest.isEqual</code></strong>.</li>
+            <li>Return <strong><code>200 OK</code> fast</strong> from webhooks and enqueue heavy work asynchronously!</li>
+            <li>Deduplicate webhook deliveries using a unique <strong><code>event_id</code></strong> (at-least-once delivery!).</li>
+            <li>Run <strong>WebSockets/SSE over HTTP/2 + TLS</strong> with heartbeats &amp; jittered reconnects.</li>
+            <li>Support <strong><code>Last-Event-ID</code></strong> on SSE so dropped connections resume cleanly!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't hammer APIs with 1-second Short Polling at 50K users!</li>
+            <li>Don't use <code>String.equals()</code> to compare HMAC signatures (timing side-channel!).</li>
+            <li>Don't re-serialize JSON before computing HMAC (whitespace changes break hashes — use raw bytes!).</li>
+            <li>Don't trust webhooks without signature + replay protection!</li>
+            <li>Don't forget proxy read-timeout tweaks for long-lived SSE / Long Polling connections!</li>
+            <li>Don't send huge 20 MB binary files over WebSocket text frames (use S3 pre-signed URLs!).</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">8</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">9</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>Short Polling</strong> wastes requests; <strong>Long Polling</strong> bridges legacy HTTP.</li>
+          <li><strong>SSE</strong> handles 1-way live push cleanly (AI replies, order status) with auto-reconnect!</li>
+          <li><strong>WebSockets</strong> power full-duplex 2-way apps (chat, multiplayer, live collab).</li>
+          <li><strong>Webhooks</strong> connect servers — always verify <strong>HMAC + timestamp + idempotent <code>event_id</code></strong>!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>You are building a live <strong>cricket score widget</strong> (updates every 5s, viewers never send chat back) AND a <strong>Stripe payout listener</strong>. Which 2 patterns fit best — and why?</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><strong>Cricket score widget → SSE</strong> (1-way server → client push, simple HTTP/2 caching/CDN compatibility, auto-reconnect!). <strong>Stripe payout listener → Signed Webhook</strong> (server-to-server push verified with HMAC-SHA256 + 5-min timestamp + idempotent <code>event_id</code> returning 200 fast).</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events" target="_blank" rel="noopener noreferrer"><strong>MDN — Server-Sent Events</strong><span>1-way streaming HTTP events &amp; Last-Event-ID.</span></a>
+          <a class="ref-card" href="https://datatracker.ietf.org/doc/html/rfc6455" target="_blank" rel="noopener noreferrer"><strong>RFC 6455 — WebSockets</strong><span>Persistent full-duplex messaging standard.</span></a>
+          <a class="ref-card" href="https://docs.stripe.com/webhooks" target="_blank" rel="noopener noreferrer"><strong>Stripe — Webhooks Guide</strong><span>HMAC signature verification, retries &amp; fast 200 ACK.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="10-3-uml-sequence-diagrams.html">← 10.3 UML Sequence Diagrams</a><a class="btn-solid" href="10-5-state-activity-er-diagrams.html">10.5 State, Activity &amp; ER Diagrams →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const uEl = document.getElementById('plUsers'), iEl = document.getElementById('plInt');
+      function upd() {
+        const u = +uEl.value, sec = +iEl.value, rps = Math.round(u / sec);
+        document.getElementById('vPlU').textContent = `${u.toLocaleString()} users`;
+        document.getElementById('vPlI').textContent = `Every ${sec} sec`;
+        document.getElementById('plRps').textContent = `${rps.toLocaleString()} req/s`;
+        document.getElementById('plNote').textContent = `${u.toLocaleString()} users polling every ${sec}s fires ${rps.toLocaleString()} req/s mostly returning "no update yet"! Push via SSE sends only real state transitions.`;
+      }
+      [uEl, iEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createExplorer('flowExplorer', [
+        { label: 'Short Poll', title: '1. Short Polling (repeated GET)', def: 'Client asks `GET /status` every N seconds on a timer.', plain: 'Simplest code on Earth — great only for low-traffic internal dashboards.', everyday: ['"Are we there yet?" every 2 minutes.'], technical: ['Stateless, works everywhere including basic proxies.'], breaks: ['95–99% empty responses crush CPU & mobile batteries!'], fix: ['Switch to SSE/Webhooks once traffic grows.'] },
+        { label: 'Long Poll', title: '2. Long Polling (held open GET)', def: 'Server holds `GET /updates` open until new data appears (or ~30s timeout), then client immediately re-asks.', plain: 'Near-real-time without WebSocket upgrade complexity.', everyday: ['Calling the store and staying on hold until they check the shelf.'], technical: ['Works through restrictive legacy firewalls.'], breaks: ['Ties up server threads/connections & header overhead per reconnect.'], fix: ['Prefer SSE or WebSockets on modern browsers.'] },
+        { label: 'SSE', title: '3. Server-Sent Events (1-way stream)', def: 'Standard HTTP `text/event-stream` pushing UTF-8 events **server → client** with native auto-reconnect!', plain: 'Best choice for AI token streams, live scores & delivery tracking!', everyday: ['Subscribing to live radio commentary.'], technical: ['Supports `Last-Event-ID` resume & standard HTTP/2 auth/CORS!'], breaks: ['1-way only (use normal `POST` for client actions) & UTF-8 text only.'], fix: ['Switch to WebSocket only if client streams rapidly back too.'] },
+        { label: 'WebSocket', title: '4. WebSockets (full-duplex TCP)', def: 'Upgrades HTTP once into a persistent bidirectional pipe (`ws://` / `wss://`).', plain: 'Gold standard for chat, multiplayer gaming & live Figma cursors.', everyday: ['An open two-way phone call!'], technical: ['Tiny per-frame overhead (<10 bytes) in both directions.'], breaks: ['Stateful gateways, sticky LB, custom reconnect/backoff & presence maps!'], fix: ['Don\'t pay WS complexity if simple 1-way SSE fits!'] },
+        { label: 'Webhook', title: '5. Webhooks (server → server POST)', def: 'Vendor sends an HTTP `POST` straight to your registered URL whenever an event occurs.', plain: 'Replaces polling third parties like Stripe, GitHub, or Razorpay!', everyday: ['Giving your address so the courier rings your bell!'], technical: ['Always verify raw-body HMAC + timestamp + idempotent `event_id`!'], breaks: ['Retried at-least-once; slow handlers cause duplicate bursts!'], fix: ['Verify fast, persist/queue, ACK `200` in <200 ms!'] },
+      ], (items, active) => {
+        const cols = ['#9c3838', '#a87122', '#245d6d', '#2b6848', '#464878'];
+        return `<svg viewBox="0 0 320 88" aria-label="5 two-way communication flows">
+          ${items.map((it, i) => {
+            const x = 6 + i * 62, sel = i === active;
+            return `<g data-exp="${i}" style="cursor:pointer">
+              <rect x="${x}" y="14" width="56" height="60" rx="8" fill="${sel ? '#ffffff' : '#faf9f5'}" stroke="${sel ? cols[i] : '#d8d2c6'}" stroke-width="${sel ? 2.4 : 1.2}"/>
+              <text x="${x + 28}" y="42" text-anchor="middle" font-size="8.2" font-weight="800" fill="${sel ? cols[i] : '#4a525d'}">${i + 1}</text>
+              <text x="${x + 28}" y="58" text-anchor="middle" font-size="5.8" font-weight="700" fill="#4a525d">${it.label}</text>
+            </g>`;
+          }).join('')}
+        </svg>`;
+      });
+
+      SDEngine.createClassifier('flowQuiz', ['Short Poll', 'Long Poll', 'SSE', 'WebSocket', 'Webhook'], [
+        { text: 'Streaming AI chatbot tokens one word at a time to a browser (user sends via POST).', ans: 2, why: '1-way server → browser UTF-8 stream with auto-reconnect: classic SSE!' },
+        { text: 'Stripe telling your backend server "customer invoice #88 succeeded."', ans: 4, why: 'Server-to-server async notification = signed Webhook!' },
+        { text: 'Multiplayer 2-way chess board & live typing indicators in WhatsApp.', ans: 3, why: 'Low-latency bidirectional messaging fits WebSockets best!' },
+        { text: 'Internal admin status box refreshed once a minute by 5 employees.', ans: 0, why: 'Tiny low-QPS screen — 5 lines of Short Polling is delightfully simple!' },
+        { text: 'Legacy corporate proxy blocks WS upgrades; app still wants near-live alerts.', ans: 1, why: 'Long Polling rides plain HTTP requests smoothly everywhere.' },
+      ]);
+
+      SDEngine.createSeqPlayer('flowPlayer', {
+        lanes: [
+          { icon: '💳', name: 'Stripe', sub: 'External vendor' },
+          { icon: '☕', name: 'Webhook API', sub: 'HMAC + Fast 200' },
+          { icon: '🐘', name: 'PG + SSE Bus', sub: 'Dedup event_id' },
+          { icon: '📱', name: 'Priya UI', sub: 'EventSource SSE' },
+        ],
+        chapters: [
+          { label: 'Signed Webhook → Instant SSE update', steps: [
+            { from: 0, to: 1, pill: 'POST /hook + Sig + ts', tone: 'info', states: [['Sent evt_7', 'info'], ['Check HMAC!', 'info'], ['Idle', 'neutral'], ['Watching SSE', 'info']], title: 'Step 1: Verify timestamp (<5m) & HMAC on raw bytes', body: 'Rejects spoofed callers & replayed old captures in microseconds.', why: 'Never trust unverified public webhook endpoints!', wireTitle: 'Headers', wire: 'Stripe-Sig: t=1766840100,v1=9ab4f... (constant-time compare!)' },
+            { from: 1, to: 2, pill: 'INSERT evt_7 + publish', tone: 'ok', states: [['200 OK ✓', 'ok'], ['ACKed 18ms ✓', 'ok'], ['Unique OK ✓', 'ok'], ['Listening', 'info']], title: 'Step 2: Deduplicate event_id & ACK 200 fast!', body: 'Returns `200` before emailing PDFs so Stripe never floods duplicate retries.', why: 'Idempotency handles at-least-once webhook delivery cleanly.', wireTitle: 'DB + Bus', wire: 'INSERT processed_events(evt_7) ON CONFLICT DO NOTHING' },
+            { from: 2, to: 3, pill: 'data: {"status":"PAID"}', tone: 'ok', states: [['Done ✓', 'ok'], ['Idle', 'ok'], ['Pushed SSE ✓', 'ok'], ['Paid badge! ✓', 'ok']], title: 'Step 3: Browser receives instant SSE push update', body: 'Zero polling wasted; auto-reconnects via `Last-Event-ID` if Wi-Fi blinks.', why: 'Cleanest combination of server-to-server + server-to-browser push!', wireTitle: 'SSE', wire: 'id: 7\nevent: order_status\ndata: {"status":"PAID"}' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Which flow fits **streaming LLM tokens or live delivery status** strictly server → browser over normal HTTP?', o: ['2-second Short Polling across all clients', 'Server-Sent Events (`text/event-stream`)', 'Dedicated stateful WebSocket gateway pool', 'Signed server-to-server Webhook callbacks'], a: 1, ok: 'Exact! SSE gives crisp 1-way streaming with built-in auto-reconnect.', no: 'Save WebSockets for true bidirectional low-latency messaging.' },
+        { q: 'Why compute HMAC signatures on the **raw HTTP request bytes** instead of re-serialized JSON?', o: ['Whitespace or key order diffs break hashes', 'Raw bytes compress JSON automatically on wire', 'Java parsers refuse to decode JSON headers', 'Stripe disables TLS on re-serialized bodies'], a: 0, ok: 'Spot on! Re-formatting JSON breaks cryptographic signatures.', no: 'Always verify HMAC against the exact untouched payload bytes.' },
+        { q: 'Why compare webhook HMAC strings with **`MessageDigest.isEqual`** instead of `String.equals`?', o: ['Standard equals throws on hexadecimal chars', 'Constant-time compare blocks timing attacks', 'MessageDigest parses timestamps automatically', 'Reduces HTTP header memory allocation size'], a: 1, ok: 'Yes! Early-exit equals leaks matching prefix bytes via timing.', no: 'Always use constant-time comparison for secrets & MACs.' },
+        { q: 'What happens if a Webhook handler performs a slow 12-second PDF job **before** replying `200 OK`?', o: ['Vendor times out and retries duplicate calls', 'Browser automatically opens a WebSocket pipe', 'HMAC secret rotates instantly mid-connection', 'DNS caches expire on the incoming POST route'], a: 0, ok: 'Exact! Verify, store idempotently, reply `200` fast, process async.', no: 'Webhooks are at-least-once — always ACK quickly.' },
+        { q: 'How do you stop an attacker from **replaying** a legitimately signed webhook captured two days ago?', o: ['Switch from HTTP POST to HTTP GET requests', 'Check signed timestamp freshness + event_id', 'Hide the webhook path behind a random port', 'Disable TLS certificate validation on proxy'], a: 1, ok: 'Spot on! Timestamp window blocks old replays; unique `event_id` blocks immediate duplicates.', no: 'Signatures alone prove origin, not freshness.' },
+        { q: 'Which feature makes **WebSockets** genuinely better than **SSE** for WhatsApp or multiplayer games?', o: ['Built-in automatic JSON schema validation', 'Full-duplex tiny-frame 2-way binary/text', 'Automatic CDN caching of every chat message', 'Zero sticky-session requirements on gateways'], a: 1, ok: 'Yes! True low-overhead 2-way framing over one TCP pipe.', no: 'SSE is 1-way UTF-8 text; WebSockets excel at fast 2-way apps.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

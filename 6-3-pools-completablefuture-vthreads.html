@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 6.3: Thread Pools, CompletableFuture &amp; Virtual Threads | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="63">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>6.3 Pools, CompletableFuture &amp; Loom</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 6: LLD &amp; Concurrency</a><span>/</span><span>Lesson 6.3</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 6.3 · Phase 6 LLD Mastery &amp; Concurrency in Java</div>
+          <h1>Thread pools, CompletableFuture &amp; Virtual Threads</h1>
+          <p class="hero-lead">Creating a brand-new OS thread per request costs <strong>~1 MB of stack RAM</strong> and crashes your JVM long before 10,000 concurrent users arrive. Yet Java 21 introduced <strong>Virtual Threads (Project Loom)</strong> — letting you run <strong>100,000+ blocking I/O tasks effortlessly!</strong> Learn bounded <code>ThreadPoolExecutor</code> sizing, <code>CompletableFuture</code> fan-out, and when Virtual Threads win (and when they don't!).</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 25 minutes</span>
+            <span class="meta-pill">Builds on 6.1 &amp; 6.2</span>
+            <span class="meta-pill">Java 21 Executors &amp; Loom</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Explain why <code>Executors.newFixedThreadPool()</code> can silently OOM (unbounded queue!).</li>
+            <li>Fan out 3 parallel API/DB calls cleanly using <strong><code>CompletableFuture.allOf</code> + timeout + custom executor</strong>!</li>
+            <li>Contrast <strong>Platform Threads</strong> (~1 MB each, OS-scheduled) vs. <strong>Java 21 Virtual Threads</strong> (tiny, JVM-mounted on carrier threads!).</li>
+            <li>Spot <strong>Virtual Thread pinning</strong> (fixed largely in Java 24, important caveat in Java 21!) and know why CPU-bound math still uses bounded pools!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="calc">
+        <h2 class="sec-h" data-toc="Platform vs. Virtual Threads"><span class="sec-num">1</span>Interactive: stack RAM &amp; throughput — Platform vs. Virtual Threads</h2>
+        <div class="calc-card" aria-label="Platform vs Virtual Threads memory and throughput simulator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="vtCount">Concurrent waiting I/O tasks</label><span id="vVtC">10,000 tasks</span></div>
+              <select id="vtCount">
+                <option value="200">200 concurrent HTTP/DB calls</option>
+                <option value="2000">2,000 concurrent HTTP/DB calls</option>
+                <option value="10000" selected>10,000 concurrent HTTP/DB calls</option>
+                <option value="100000">100,000 concurrent HTTP/DB calls!</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="vtType">Thread model</label><span id="vVtT">Java 21 Virtual</span></div>
+              <select id="vtType">
+                <option value="platform">1 Platform Thread per task (~1 MB stack each)</option>
+                <option value="pool">Bounded Pool (200 threads, queues excess!)</option>
+                <option value="virtual" selected>Java 21 Virtual Threads (Project Loom!)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="vtWork">Work type</label><span id="vVtW">I/O wait (DB/HTTP)</span></div>
+              <select id="vtWork">
+                <option value="io" selected>Mostly I/O wait (HTTP, JDBC, Redis)</option>
+                <option value="cpu">Heavy CPU math (video, crypto, JSON)</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="vtRam">~20–40 MB</div><div class="calc-big-lbl">Approx thread stack memory needed</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="vtCap">Very High ✓</strong><span>I/O concurrency</span></div>
+              <div class="calc-sub"><strong id="vtQueue">0 waiting</strong><span>Queued behind pool</span></div>
+              <div class="calc-sub"><strong id="vtSwitch">Cheap JVM unmount</strong><span>Blocking overhead</span></div>
+              <div class="calc-sub"><strong id="vtFit">Ideal fit ✓</strong><span>Recommendation</span></div>
+            </div>
+            <div class="calc-note" id="vtNote">Virtual threads park cleanly on the heap (~a few KB each) while waiting on sockets, freeing the tiny pool of OS carrier threads to serve thousands of other tasks!</div>
+            <p class="calc-disclaimer">Approximate order-of-magnitude memory model (~1 MB default Linux platform stack vs. a few KB virtual-thread heap frame). Always cap downstream DB pools separately!</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong><code>ThreadPoolExecutor</code></strong><p>Configurable worker pool: <code>corePoolSize</code>, <code>maxPoolSize</code>, <code>keepAlive</code>, <strong>bounded queue</strong>, and <code>RejectedExecutionHandler</code>.</p><div class="v-ex">Prefer explicit constructor over <code>Executors.newFixedThreadPool</code>!</div></div>
+          <div class="vocab-card"><strong><code>CompletableFuture</code></strong><p>Composable async pipeline allowing parallel fan-out (<code>supplyAsync</code>), chaining (<code>thenApply</code>), <code>allOf()</code>, and fallbacks (<code>exceptionally</code>).</p><div class="v-ex">3 sequential 100 ms calls → 1 parallel 100 ms call!</div></div>
+          <div class="vocab-card"><strong>Carrier thread</strong><p>The small pool of real OS platform threads (≈ CPU cores) onto which Java mounts millions of lightweight Virtual Threads while running.</p><div class="v-ex">Unmounts on blocking socket I/O automatically!</div></div>
+          <div class="vocab-card"><strong>Pinning (Java 21)</strong><p>When a Virtual Thread blocks on I/O while <em>inside</em> a <code>synchronized</code> block or native call — pinning its OS carrier thread hostage!</p><div class="v-ex">In Java 21, replace blocking <code>synchronized</code> with <code>ReentrantLock</code>!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Java pools & CompletableFuture"><span class="sec-num">3</span>Platform vs. Virtual Threads + bounded <code>CompletableFuture</code></h2>
+        <div class="cmp-grid" style="margin-bottom:0.9rem;">
+          <div class="cmp-card"><h3>Platform Thread (1:1 OS kernel thread)</h3>
+            <svg viewBox="0 0 320 82" aria-label="Platform thread blocked on IO">
+              <rect x="16" y="18" width="126" height="44" rx="6" fill="#f6e5e5" stroke="#9c3838" stroke-width="1.5"/><text x="79" y="36" text-anchor="middle" font-size="7.6" font-weight="800" fill="#8f2d2d">OS Thread (~1 MB)</text><text x="79" y="50" text-anchor="middle" font-size="6.5" fill="#8f2d2d">Sits idle waiting on I/O!</text>
+              <line x1="142" y1="40" x2="194" y2="40" stroke="#9c3838" stroke-width="1.6" stroke-dasharray="4 2"/>
+              <rect x="194" y="22" width="108" height="36" rx="6" fill="#faf9f5" stroke="#d8d2c6"/><text x="248" y="43" text-anchor="middle" font-size="7.2" fill="#626872">DB / HTTP wait (80 ms)</text>
+            </svg>
+          </div>
+          <div class="cmp-card"><h3>Virtual Thread (M:N unmount on carrier!)</h3>
+            <svg viewBox="0 0 320 82" aria-label="Virtual threads unmounting on IO">
+              <rect x="12" y="12" width="106" height="24" rx="5" fill="#e6f0ea" stroke="#2b6848"/><text x="65" y="27" text-anchor="middle" font-size="6.9" font-weight="800" fill="#22593a">VT #1 (running now)</text>
+              <rect x="12" y="44" width="106" height="24" rx="5" fill="#f7eedc" stroke="#a87122" stroke-dasharray="3 2"/><text x="65" y="59" text-anchor="middle" font-size="6.7" fill="#7a4f12">VT #2..#9999 (parked KB)</text>
+              <line x1="118" y1="24" x2="178" y2="40" stroke="#2b6848" stroke-width="1.8"/>
+              <rect x="178" y="22" width="128" height="36" rx="6" fill="#e6eff1" stroke="#245d6d" stroke-width="1.6"/><text x="242" y="38" text-anchor="middle" font-size="7.4" font-weight="800" fill="#1a4c59">Carrier OS Thread</text><text x="242" y="50" text-anchor="middle" font-size="6.3" fill="#245d6d">Stays 100% productive ✓</text>
+            </svg>
+          </div>
+        </div>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Unbounded queue OOM risk + default pool!</span><span>BadAsync.java</span></div>
+            <pre>var pool = Executors.newFixedThreadPool(16); // UNBOUNDED queue!
+// Uses global ForkJoinPool.commonPool() (tiny CPU pool!)
+var f1 = CompletableFuture.supplyAsync(() -> callSlowHttp());</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ Bounded pool + timeout + fallback!</span><span>GoodAsync.java</span></div>
+            <pre>var pool = new ThreadPoolExecutor(8, 16, 60, SECONDS,
+    new ArrayBlockingQueue&lt;&gt;(200), new CallerRunsPolicy());
+var fUser = CompletableFuture.supplyAsync(() -> getUser(id), pool)
+    .orTimeout(300, MILLISECONDS).exceptionally(e -> User.GUEST);
+var fCart = CompletableFuture.supplyAsync(() -> getCart(id), pool)
+    .orTimeout(300, MILLISECONDS).exceptionally(e -> Cart.EMPTY);
+CompletableFuture.allOf(fUser, fCart).join();</pre>
+          </div>
+        </div>
+        <div class="callout"><strong class="cl">Important warning · Virtual Threads do NOT speed up PostgreSQL!</strong>Running 50,000 Virtual Threads does <em>not</em> mean opening 50,000 database connections! Your HikariCP pool still stays small (~20–30 connections, Lesson 4.3), and rate limiters/<code>Semaphore</code>s still protect downstream APIs from overload!</div>
+      </section>
+
+      <section class="sec" id="explorer">
+        <h2 class="sec-h" data-toc="Pick the right execution tool"><span class="sec-num">4</span>Explore all 3 Java concurrency executors</h2>
+        <div id="poolExplorer"></div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch CompletableFuture fan-out"><span class="sec-num">5</span>Watch sequential 300 ms collapse to parallel 110 ms!</h2>
+        <div id="cfPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">6</span>Failure lab: 3 Java executor traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · BLOCKING THE commonPool()</span><h4><code>CompletableFuture.supplyAsync(httpCall)</code> starved parallel streams everywhere!</h4></div>
+            <p>Omitting the executor argument runs slow blocking I/O on the tiny JVM-wide <code>ForkJoinPool.commonPool()</code> (sized to <code>CPU_cores - 1</code>!).</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always pass a <strong>dedicated I/O executor</strong> (or <code>Executors.newVirtualThreadPerTaskExecutor()</code> in Java 21) for blocking network/DB work!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · POOLING VIRTUAL THREADS</span><h4>Wrapped Virtual Threads inside a 10-thread fixed pool!</h4></div>
+            <p>Virtual threads are cheap throwaway objects — pooling them defeats their entire scalability purpose!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Create <strong>1 fresh Virtual Thread per task</strong> using <code>newVirtualThreadPerTaskExecutor()</code>, and throttle scarce resources using a <code>Semaphore</code> instead!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · FORGETTING orTimeout()</span><h4>1 hung downstream call froze <code>allOf().join()</code> forever!</h4></div>
+            <p>Without a timeout, one stalled service traps the whole composed page indefinitely.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Attach <strong><code>.orTimeout(ms, MILLISECONDS)</code></strong> (or <code>completeOnTimeout</code>) plus <code>.exceptionally(...)</code> fallback to every parallel branch!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">7</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Construct <code>ThreadPoolExecutor</code> explicitly with a <strong>bounded queue</strong> and clear rejection policy!</li>
+            <li>Always pass an explicit executor into <code>CompletableFuture.supplyAsync(fn, exec)</code> for blocking I/O.</li>
+            <li>Attach <strong>timeouts + fallbacks</strong> to every parallel <code>CompletableFuture</code> branch!</li>
+            <li>Use <strong>Java 21 Virtual Threads</strong> for high-concurrency blocking I/O — 1 per task, never pooled!</li>
+            <li>Use <code>Semaphore</code> to limit concurrent calls to scarce DB/third-party resources when using Virtual Threads.</li>
+            <li>Size <strong>CPU-bound</strong> pools close to <code>Runtime.getRuntime().availableProcessors()</code>!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't use <code>Executors.newCachedThreadPool()</code> on public APIs (can spawn unlimited OS threads → OOM!).</li>
+            <li>Don't use Virtual Threads expecting faster heavy CPU loops (they share the exact same CPU cores!).</li>
+            <li>Don't block inside <code>synchronized</code> on Virtual Threads in Java 21 (use <code>ReentrantLock</code> to avoid carrier pinning!).</li>
+            <li>Don't store huge objects inside <code>ThreadLocal</code> across millions of Virtual Threads (explodes heap!).</li>
+            <li>Don't forget graceful shutdown (<code>executor.shutdown()</code> + <code>awaitTermination</code>) on app stop!</li>
+            <li>Don't silently drop rejected tasks with <code>DiscardPolicy</code> on critical writes — alert or return <code>503</code>!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">8</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">9</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>Prefer explicit <strong>bounded <code>ThreadPoolExecutor</code></strong> over factory helpers with unbounded queues or unlimited threads!</li>
+          <li><strong><code>CompletableFuture</code></strong> turns 3 sequential 100 ms calls into 1 parallel ~100 ms fan-out — always pass a custom executor + <code>orTimeout()</code>!</li>
+          <li><strong>Java 21 Virtual Threads</strong> shine for massive <em>blocking I/O</em> concurrency (never pool them, and watch carrier pinning inside <code>synchronized</code>!).</li>
+          <li>Virtual Threads never give you unlimited DB capacity — always keep HikariCP pools modest &amp; protect downstreams with <code>Semaphore</code>s!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Your product page calls 3 independent microservices: Pricing (80 ms), Reviews (120 ms), and Inventory (90 ms). Sequential latency is 290 ms. Sketch how you cut p95 to ~120 ms in Java 21 AND guarantee a dead Reviews service doesn't fail the page!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Fire all 3 in parallel using <code>CompletableFuture.supplyAsync(..., ioExecutor)</code> (or Java 21 virtual-thread executor!). Attach <code>.completeOnTimeout(List.of(), 200, MILLISECONDS)</code> + <code>.exceptionally(...)</code> on optional Reviews so it degrades gracefully while Pricing &amp; Inventory finish in ~90–120 ms total!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 — ThreadPoolExecutor</strong><span>Core/max sizing, queue bounds &amp; rejection policies.</span></a>
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CompletableFuture.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 — CompletableFuture</strong><span>Async composition, <code>allOf</code>, timeouts &amp; recovery.</span></a>
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 — ExecutorService</strong><span>Lifecycle, shutdown &amp; virtual-thread factory helpers.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="6-2-locks-deadlocks-coordination.html">← 6.2 Locks, deadlocks &amp; queues</a><a class="btn-solid" href="6-4-lld-rate-limiter-java.html">6.4 LLD: Rate Limiter (Java) →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const cEl = document.getElementById('vtCount'), tEl = document.getElementById('vtType'), wEl = document.getElementById('vtWork');
+      function upd() {
+        const n = +cEl.value, t = tEl.value, io = wEl.value === 'io';
+        document.getElementById('vVtC').textContent = `${n.toLocaleString()} tasks`;
+        document.getElementById('vVtT').textContent = t === 'platform' ? 'Platform (1/task)' : t === 'pool' ? 'Bounded pool (200)' : 'Java 21 Virtual';
+        document.getElementById('vVtW').textContent = io ? 'I/O wait (DB/HTTP)' : 'Heavy CPU math';
+
+        if (t === 'platform') {
+          const ramGb = (n / 1000).toFixed(n < 1000 ? 1 : 0);
+          document.getElementById('vtRam').textContent = n >= 1000 ? `~${ramGb} GB!` : `~${n} MB`;
+          document.getElementById('vtCap').textContent = n > 5000 ? 'OOM crash! ✕' : 'Limited';
+          document.getElementById('vtQueue').textContent = '0 waiting';
+          document.getElementById('vtSwitch').textContent = 'Heavy OS context switch';
+          document.getElementById('vtFit').textContent = n >= 5000 ? 'Do NOT use! ✕' : 'Okay small scale';
+          document.getElementById('vtNote').textContent = n >= 10000
+            ? `${n.toLocaleString()} OS platform threads demand ~${ramGb} GB just in stack memory — JVM dies with OutOfMemoryError long before reaching that!`
+            : `Modest count fits, yet each OS thread reserves ~1 MB stack and costs kernel scheduling overhead.`;
+        } else if (t === 'pool') {
+          const q = Math.max(0, n - 200);
+          document.getElementById('vtRam').textContent = '~200 MB';
+          document.getElementById('vtCap').textContent = io ? 'Capped at 200' : 'Matches cores ✓';
+          document.getElementById('vtQueue').textContent = `${q.toLocaleString()} waiting`;
+          document.getElementById('vtSwitch').textContent = 'Moderate';
+          document.getElementById('vtFit').textContent = io ? 'Queues under spike' : 'Great for CPU! ✓';
+          document.getElementById('vtNote').textContent = io
+            ? `Safe memory (~200 MB), YET ${q.toLocaleString()} I/O-waiting requests pile up behind the 200-thread ceiling!`
+            : `Bounded pools sized near CPU cores are STILL the best choice for heavy CPU-bound math!`;
+        } else {
+          const estMb = Math.max(4, Math.round(n * 0.003));
+          document.getElementById('vtRam').textContent = `~${estMb}–${estMb * 2} MB`;
+          document.getElementById('vtCap').textContent = io ? '100K+ easy! ✓' : 'No faster than CPU!';
+          document.getElementById('vtQueue').textContent = '0 waiting';
+          document.getElementById('vtSwitch').textContent = io ? 'Tiny heap unmount' : 'No I/O yield!';
+          document.getElementById('vtFit').textContent = io ? 'Ideal fit! ✓' : 'Use CPU pool instead';
+          document.getElementById('vtNote').textContent = io
+            ? `Java 21 Virtual Threads park lightly on the heap while waiting on sockets, leaving OS carrier threads busy with thousands of other tasks! Still throttle DB/APIs with Semaphore/HikariCP!`
+            : `Careful: Virtual Threads excel at I/O WAITING — they do NOT add extra CPU cores for heavy computation!`;
+        }
+      }
+      [cEl, tEl, wEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createExplorer('poolExplorer', [
+        { label: 'CPU Pool', title: 'Bounded pool (CPU-bound work)', def: 'Fixed pool sized around `availableProcessors()` (or +1) with a bounded `ArrayBlockingQueue`.', plain: 'More threads than CPU cores on pure math only adds context-switching slowdowns!', everyday: ['Putting 8 chefs at 8 stoves — hiring 80 chefs just makes them bump elbows!'], technical: ['Video encoding, compression, BCrypt hashing, heavy parsing.'], breaks: ['Using `newFixedThreadPool()` default unbounded queue → OOM under bursts!'], fix: ['Use `ThreadPoolExecutor` directly with bounded queue & explicit rejection policy.'] },
+        { label: 'I/O Pool', title: 'Explicit I/O ThreadPoolExecutor (Java 8–17)', def: 'Larger bounded pool tuned with Little\'s Law (`core`, `max`, bounded queue, custom name prefix).', plain: 'Classic pre-Loom way to hide slow HTTP/DB latency cleanly.', everyday: ['Waiters serving multiple dining tables while kitchens cook meals in parallel.'], technical: ['Isolated Bulkhead pools per external dependency (Lesson 5.7!).'], breaks: ['Forgetting thread names makes `jstack` debugging miserable!'], fix: ['Give every pool a clear `ThreadFactory` name prefix like `recs-io-`!'] },
+        { label: 'Virtual Threads', title: 'Java 21 Virtual Threads (Project Loom)', def: 'Lightweight JVM-managed threads (`newVirtualThreadPerTaskExecutor()`) created fresh per blocking I/O task!', plain: 'Write clean readable blocking Java code that scales like async reactive code!', everyday: ['1 waiter notebook per table, yet only 8 waiters actually walk around taking orders when someone raises a hand!'], technical: ['Spring Boot 3.2+ (`spring.threads.virtual.enabled=true`) handles huge socket concurrency!'], breaks: ['Java 21 `synchronized` around blocking I/O pins carrier threads; pooling virtual threads wastes their superpower!'], fix: ['Never pool them; replace blocking `synchronized` with `ReentrantLock`; bound DB/API pressure with `Semaphore`!'] },
+      ], (items, active) => {
+        const cols = ['#464878', '#a87122', '#2b6848'];
+        const subs = ['≈ CPU cores', 'Bounded Bulkhead', '1 per I/O task!'];
+        return `<svg viewBox="0 0 320 106" aria-label="Java thread execution models">
+          ${items.map((it, i) => {
+            const x = 12 + i * 102, sel = i === active;
+            return `<g data-exp="${i}" style="cursor:pointer">
+              <rect x="${x}" y="16" width="94" height="72" rx="9" fill="${sel ? '#ffffff' : '#faf9f5'}" stroke="${sel ? cols[i] : '#d8d2c6'}" stroke-width="${sel ? 2.4 : 1.2}"/>
+              <text x="${x + 47}" y="44" text-anchor="middle" font-size="8.1" font-weight="800" fill="${sel ? cols[i] : '#4a525d'}">${it.label}</text>
+              <text x="${x + 47}" y="62" text-anchor="middle" font-size="6.8" fill="#626872">${subs[i]}</text>
+              <rect x="${x + 16}" y="72" width="62" height="9" rx="4.5" fill="${sel ? cols[i] : '#e4e0d7'}"/>
+            </g>`;
+          }).join('')}
+        </svg>`;
+      });
+
+      SDEngine.createSeqPlayer('cfPlayer', {
+        lanes: [
+          { icon: '☕', name: 'API Thread', sub: 'allOf().join()' },
+          { icon: '💰', name: 'Pricing', sub: '80 ms' },
+          { icon: '⭐', name: 'Reviews', sub: '120 ms (slow!)' },
+          { icon: '📦', name: 'Inventory', sub: '90 ms' },
+        ],
+        chapters: [
+          { label: 'Parallel fan-out (120 ms vs 290 ms!)', steps: [
+            { from: 0, to: 1, pill: 'supplyAsync(pricing)', tone: 'ok', states: [['Firing 3×', 'info'], ['80 ms...', 'info'], ['120 ms...', 'info'], ['90 ms...', 'info']], title: 'Step 1: Fire all 3 independent calls simultaneously!', body: 'Notice none of the 3 calls depends on the others — run them concurrently with `orTimeout(200ms)`!', why: 'Total wall time = `max(80, 120, 90)` instead of `80 + 120 + 90`!', wireTitle: 'Fan-out', wire: 't=0ms: submit pricing, reviews, inventory on ioExecutor' },
+            { from: 1, to: 0, pill: 'Pricing ✓ (80 ms)', tone: 'ok', dashed: true, states: [['Waiting 2/3', 'info'], ['Done!', 'ok'], ['Still running', 'warn'], ['Almost done', 'info']], title: 'Step 2: Pricing returns at 80 ms, Inventory at 90 ms', body: 'API thread collects futures as each finishes independently.', why: 'Zero wasted idle gap between requests!', wireTitle: 'Progress', wire: 't=80ms: Pricing OK · t=90ms: Inventory OK' },
+            { from: 2, to: 0, pill: 'Reviews ✓ (120 ms!)', tone: 'ok', dashed: true, states: [['Render 200 OK!', 'ok'], ['Done!', 'ok'], ['Done! (or fallback)', 'ok'], ['Done!', 'ok']], title: 'Step 3: Total latency = 120 ms (2.4× faster!)', body: 'And if Reviews ever times out past 200 ms, `.exceptionally()` returns an empty list so the page still renders!', why: 'Fast parallel latency + clean graceful degradation.', wireTitle: 'Final', wire: 't=120ms: page assembled (saved 170 ms vs sequential!)' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why does `Executors.newFixedThreadPool(10)` risk crashing a busy production server with `OutOfMemoryError`?', o: ['10 threads is too many', 'It hides an *unbounded* task queue — slow workers let pending tasks fill heap endlessly!', 'It disables garbage collection', 'It ignores `shutdown()`'], a: 1, ok: 'Exact! Build `ThreadPoolExecutor` directly with a bounded `ArrayBlockingQueue`!', no: 'Always bound executor queues so overload triggers backpressure instead of OOM.' },
+        { q: 'What happens when you call `CompletableFuture.supplyAsync(slowHttpCall)` with NO second executor argument?', o: ['Runs on a Virtual Thread automatically', 'Throws a compile error', 'Runs blocking I/O on the tiny JVM-wide `ForkJoinPool.commonPool()`, starving unrelated CPU/parallel work!', 'Creates an unbounded cache'], a: 2, ok: 'Spot on! Always pass a dedicated I/O executor (or virtual-thread executor in Java 21).', no: 'The common pool is sized for CPU cores, not blocking network calls!' },
+        { q: 'When do Java 21 Virtual Threads deliver their BIGGEST win?', o: ['Tight matrix multiplication', 'High-concurrency *blocking I/O* workloads (thousands of simultaneous HTTP/DB/socket waits)!', 'Video compression', 'Single-threaded CLI scripts'], a: 1, ok: 'Yes! Virtual Threads unmount cleanly while waiting on I/O, freeing carrier threads.', no: 'They don\'t add extra CPU cores — they make waiting cheap!' },
+        { q: 'If you switch a Java 21 app to Virtual Threads, why must you NOT pool them in a fixed pool of 50?', o: ['Virtual threads are cheap throwaway objects (1 per task!) — pooling them throws away their scalability!', 'Java throws `SecurityException`', 'They leak OS file descriptors', 'They become immutable'], a: 0, ok: 'Exact! Use `Executors.newVirtualThreadPerTaskExecutor()` and throttle scarce resources with `Semaphore`s.', no: 'Only expensive OS platform threads need pooling.' },
+        { q: 'In Java 21, what causes Virtual Thread "pinning"?', o: ['Using `ArrayList`', 'Using `CompletableFuture`', 'Using `final` fields', 'Blocking on I/O while holding a `synchronized` monitor lock (pinning the OS carrier thread)!'], a: 3, ok: 'Spot on! In Java 21, prefer `ReentrantLock` around code that blocks on I/O.', no: 'Holding `synchronized` across blocking I/O prevents unmounting from the carrier thread in Java 21.' },
+        { q: 'Does switching to 50,000 Virtual Threads allow you to safely crank HikariCP up to 50,000 DB connections?', o: ['Yes — DB scales magically', 'NO! PostgreSQL still handles only a modest active connection count — keep HikariCP small and throttle with `Semaphore` if needed!', 'Only on SSDs', 'Only with `volatile`'], a: 1, ok: 'Yes! Downstream database bottlenecks stay real regardless of client thread model.', no: 'Virtual threads scale *app waiting*, not the database server itself.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

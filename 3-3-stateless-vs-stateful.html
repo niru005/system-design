@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 3.3: Stateless vs. Stateful Servers &amp; Sessions | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="33">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>3.3 Stateless vs. stateful</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 3: Horizontal Scaling</a><span>/</span><span>Lesson 3.3</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 3.3 · Phase 3 Horizontal Scaling &amp; Cache</div>
+          <h1>Stateless vs. stateful servers &amp; sessions</h1>
+          <p class="hero-lead">Why did adding Server #2 suddenly log Priya out every other click? Because <strong>stateful servers</strong> lock sessions and uploads inside local RAM/disk! Externalizing state into Redis, PostgreSQL, and S3 turns every app pod into a disposable, effortlessly scalable worker.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 24 minutes</span>
+            <span class="meta-pill">Builds on 3.1 &amp; 3.2</span>
+            <span class="meta-pill">RFC 9110 &amp; OWASP Sessions</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Tell <strong>stateless</strong> (externalized state) apart from <strong>stateful</strong> (local RAM/disk — scaling is HARD!).</li>
+            <li>Compare <strong>Opaque Redis Sessions</strong> vs. <strong>Signed JWTs</strong> honestly (including revocation &amp; secrecy!).</li>
+            <li>Inspect a real JWT's 3 Base64 parts and remember: <em>signed ≠ encrypted!</em></li>
+            <li>Secure cookies cleanly (<code>HttpOnly; Secure; SameSite</code>) and keep uploads in S3!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Stateless pod</strong><p>Stores zero permanent user sessions or uploads locally — <em>any</em> pod answers <em>any</em> request!</p><div class="v-ex">Scaling from 2 → 20 pods takes 1 command!</div></div>
+          <div class="vocab-card"><strong>Stateful server</strong><p>Holds user login sessions or files in its own RAM/disk. <strong>Horizontal scaling is HARD!</strong></p><div class="v-ex">Pod #2 rejects requests logged in on Pod #1!</div></div>
+          <div class="vocab-card"><strong>Opaque session ID</strong><p>A random meaningless cookie token looked up in Redis on each request (<code>sess:9a2 → priya</code>).</p><div class="v-ex">Revoke instantly anytime with <code>DEL sess:9a2</code>!</div></div>
+          <div class="vocab-card"><strong>JWT (JSON Web Token)</strong><p>Signed self-contained token (<code>header.payload.signature</code>) verified locally without Redis.</p><div class="v-ex"><strong>Base64-readable — NOT encrypted!</strong> Hard to revoke before expiry!</div></div>
+          <div class="vocab-card"><strong>Refresh token</strong><p>Longer-lived revocable token stored in DB/Redis that mints fresh short-lived (5–15 min) access JWTs!</p><div class="v-ex">Gives JWT speed + practical logout/ban control!</div></div>
+          <div class="vocab-card"><strong>Sticky session</strong><p>Pinning one user to one pod via LB cookie/IP hash — a fragile band-aid, not a real fix!</p><div class="v-ex">Still drops logins when that pinned pod restarts!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="compare">
+        <h2 class="sec-h" data-toc="Stateful is not stateless"><span class="sec-num">2</span>Stateful is not stateless</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>✕ Stateful (Scaling: HARD!)</h3>
+            <svg viewBox="0 0 320 92" aria-label="Stateful session mismatch">
+              <rect x="10" y="28" width="58" height="34" rx="6" fill="#e6eff1" stroke="#245d6d" stroke-width="1.4"/><text x="39" y="48" text-anchor="middle" font-size="8" font-weight="800" fill="#1c2128">User</text>
+              <line x1="68" y1="36" x2="132" y2="22" stroke="#2b6848" stroke-width="1.6"/>
+              <line x1="68" y1="54" x2="132" y2="68" stroke="#9c3838" stroke-width="1.8" stroke-dasharray="3 2"/>
+              <rect x="132" y="8" width="174" height="30" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.4"/><text x="219" y="26" text-anchor="middle" font-size="7.6" font-weight="700" fill="#22593a">Pod #1: session=priya ✓</text>
+              <rect x="132" y="54" width="174" height="30" rx="6" fill="#f6e7e7" stroke="#9c3838" stroke-width="1.4"/><text x="219" y="72" text-anchor="middle" font-size="7.6" font-weight="700" fill="#8f2d2d">Pod #2: WHO? → 401 Logout! ✕</text>
+            </svg>
+            <p>Next click hits Pod #2 and logs Priya out! Deploys wipe logins, and sticky sessions create NAT hotspots.</p>
+          </div>
+          <div class="cmp-card"><h3>✓ Stateless (Scaling: Easy!)</h3>
+            <svg viewBox="0 0 320 92" aria-label="Stateless shared Redis store">
+              <rect x="10" y="28" width="52" height="34" rx="6" fill="#e6eff1" stroke="#245d6d" stroke-width="1.4"/><text x="36" y="48" text-anchor="middle" font-size="7.8" font-weight="800" fill="#1c2128">User</text>
+              <line x1="62" y1="36" x2="108" y2="22" stroke="#2b6848" stroke-width="1.6"/>
+              <line x1="62" y1="54" x2="108" y2="68" stroke="#2b6848" stroke-width="1.6"/>
+              <rect x="108" y="8" width="84" height="28" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.4"/><text x="150" y="25" text-anchor="middle" font-size="7.6" font-weight="700" fill="#1c2128">Pod #1</text>
+              <rect x="108" y="54" width="84" height="28" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.4"/><text x="150" y="71" text-anchor="middle" font-size="7.6" font-weight="700" fill="#1c2128">Pod #2</text>
+              <line x1="192" y1="22" x2="226" y2="42" stroke="#a87122" stroke-width="1.6"/>
+              <line x1="192" y1="68" x2="226" y2="48" stroke="#a87122" stroke-width="1.6"/>
+              <rect x="226" y="22" width="84" height="46" rx="7" fill="#f7eedc" stroke="#a87122" stroke-width="1.6"/><text x="268" y="43" text-anchor="middle" font-size="8.2" font-weight="800" fill="#1c2128">Redis / S3</text><text x="268" y="56" text-anchor="middle" font-size="6.8" fill="#7a4f12">Shared state ✓</text>
+            </svg>
+            <p>State lives externally in Redis / PostgreSQL / S3 — kill any pod anytime with zero lost logins or 404 photos!</p>
+          </div>
+        </div>
+        <div id="sessionExplorer"></div>
+        <div class="code-cmp">
+          <div class="code-box good">
+            <div class="code-box-head"><span>Hardened browser session cookie</span><span>HTTP Response</span></div>
+            <pre>Set-Cookie: sid=9a2f8c...;
+  HttpOnly;    // JS cannot steal via XSS!
+  Secure;      // HTTPS only — never plain HTTP!
+  SameSite=Lax;// Blocks most CSRF attacks!
+  Path=/; Max-Age=86400</pre>
+          </div>
+          <div class="code-box bad">
+            <div class="code-box-head"><span>Inside a JWT (signed, NOT encrypted!)</span><span>decoded-jwt.json</span></div>
+            <pre>// Header.Payload.Signature (anyone decodes Base64!)
+{"alg":"RS256","typ":"JWT"}
+{"sub":"user_42","role":"user","exp":1798370000}
+// NEVER put passwords, SSN, or API keys here!</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch stateful vs. stateless"><span class="sec-num">3</span>Watch Pod #2 answer after login on Pod #1</h2>
+        <div id="stPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">4</span>Failure lab: 3 hidden-state traps</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · LOCAL UPLOADS</span><h4>Half of user avatars randomly show 404 broken images!</h4></div>
+            <p>Avatar saved to Pod #1's local <code>/uploads/</code> directory — Pod #2 doesn't have the file!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Store every upload in shared <strong>Object Storage (S3/GCS)</strong> fronted by a CDN (Lesson 3.6!). Never rely on local pod disk!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · 30-DAY UNREVOCABLE JWT</span><h4>Banned user keeps calling API for a full month!</h4></div>
+            <p>Deleting the user row or pressing "Log out everywhere" does nothing to a valid already-signed JWT.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use <strong>short-lived access JWTs (5–15 min)</strong> + revocable DB/Redis refresh tokens — OR use opaque Redis sessions directly!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · LOCALSTORAGE TOKEN THEFT</span><h4>One XSS script steals every logged-in user's JWT!</h4></div>
+            <p>Saving session tokens inside browser <code>localStorage</code> lets any injected JS read and exfiltrate them.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>For browser web apps, prefer <strong><code>HttpOnly; Secure; SameSite</code> cookies</strong> so JavaScript cannot read the session token!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">5</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Store sessions in shared <strong>Redis</strong> when instant logout or bans matter (most web/banking apps!).</li>
+            <li>Keep JWT access tokens <strong>short-lived (5–15 min)</strong> paired with revocable refresh tokens.</li>
+            <li>Set <code>HttpOnly; Secure; SameSite=Lax</code> on browser session cookies.</li>
+            <li>Store user uploads/PDFs in shared <strong>Object Storage (S3/GCS)</strong>, never local disk!</li>
+            <li>Design app pods so killing any random pod loses zero user logins or carts.</li>
+            <li>Make Redis itself HA (replica + failover) once sessions depend on it!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't keep logins or carts inside a local Java <code>static Map</code> across 2+ pods.</li>
+            <li>Don't use sticky sessions as a permanent band-aid for stateful code.</li>
+            <li>Don't put secrets, passwords, or private PII inside JWT payloads (Base64 readable!).</li>
+            <li>Don't issue 30-day JWTs with zero revocation strategy.</li>
+            <li>Don't save sensitive browser tokens inside <code>localStorage</code> if <code>HttpOnly</code> cookies work.</li>
+            <li>Don't forget "stateless app" only <em>moves</em> state cleanly to Redis/DB/S3 — it doesn't delete it!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">6</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">7</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>Stateless app pods</strong> externalize state into Redis, PostgreSQL &amp; S3 so scaling becomes trivial.</li>
+          <li><strong>Stateful servers</strong> make horizontal scaling hard — sticky sessions still fail on restarts &amp; NATs.</li>
+          <li><strong>Redis sessions</strong> revoke instantly; <strong>JWTs</strong> skip lookups yet need short lifetimes + refresh tokens.</li>
+          <li>JWT payloads are <strong>signed, NOT encrypted</strong> — and cookies need <code>HttpOnly; Secure; SameSite</code>!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A banking app requires <strong>instant "Log out all devices"</strong> after a phone theft. Pick <strong>opaque Redis sessions</strong> or <strong>30-day stateless JWTs</strong>, list the 3 cookie security flags, and explain your choice!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Pick <strong>opaque Session IDs stored in Redis</strong> so deleting the user's session key(s) revokes every device worldwide in &lt;1 ms! Send via cookie marked <strong><code>HttpOnly; Secure; SameSite=Lax</code></strong> (prevents XSS theft, plain-HTTP leaks, and CSRF!).</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://redis.io/docs/latest/" target="_blank" rel="noopener noreferrer"><strong>Redis Official Docs</strong><span>Fast shared session store &amp; TTL expiry.</span></a>
+          <a class="ref-card" href="https://www.rfc-editor.org/rfc/rfc9110" target="_blank" rel="noopener noreferrer"><strong>RFC 9110 — HTTP Statelessness</strong><span>Why stateless requests scale horizontally cleanly.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="3-2-load-balancers.html">← 3.2 Load balancers</a><a class="btn-solid" href="3-4-caching-fundamentals.html">3.4 Caching fundamentals →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const MODES = [
+        { label: 'Redis Session', color: '#2b6848', title: 'Opaque Session ID + Redis',
+          def: 'Random cookie token pointing to session JSON stored centrally in Redis.',
+          plain: 'Industry workhorse for web apps, SaaS, and banking — instant logout & bans!',
+          everyday: 'A coat-check ticket number — the coat stays safely behind the desk.',
+          technical: '1 extra Redis `GET` (~0.5 ms); `DEL sess:9a2` revokes immediately!',
+          breaks: ['If Redis goes down without a replica, active users get logged out.'],
+          fix: ['Run Redis HA (primary + replica + Sentinel/Cluster) & set TTLs!'] },
+        { label: 'Short JWT', color: '#245d6d', title: 'Short-lived Signed JWT + Refresh Token',
+          def: 'Self-contained signed token carrying user claims verified by cryptographic signature.',
+          plain: 'Zero Redis lookup per call — ideal for API gateways when kept short (5–15 min)!',
+          everyday: 'A stamped festival wristband checked quickly at each stage entrance.',
+          technical: 'Verify RS256/EdDSA signature; refresh via revocable DB/Redis token.',
+          breaks: ['Long 30-day JWTs cannot be revoked instantly!', 'Putting secrets in payload leaks via Base64!'],
+          fix: ['Cap access JWT TTL at 5–15 min and store zero sensitive secrets inside claims!'] },
+        { label: 'Local RAM', color: '#9c3838', title: 'Local JVM RAM + Sticky LB (Avoid!)',
+          def: 'Sessions stored inside individual pod memory, pinned via LB affinity.',
+          plain: 'Breaks immediately as soon as pods restart, autoscale, or users share office NATs!',
+          everyday: 'Writing your order only on waiter #1\'s napkin — waiter #2 has no idea!',
+          technical: '`HttpSession` in memory without external session store.',
+          breaks: ['Pod crash wipes all pinned sessions.', 'Corporate NATs create severe hotspots.'],
+          fix: ['Migrate sessions out to Redis or signed JWTs!'] },
+      ];
+      SDEngine.createExplorer('sessionExplorer', MODES, (items, act) => {
+        let s = `<svg class="exp-svg" viewBox="0 0 220 176" aria-label="Session storage strategies">`;
+        items.forEach((it, i) => {
+          const y = 14 + i * 52, on = i === act;
+          s += `<rect class="exp-hit" data-exp="${i}" x="14" y="${y}" width="192" height="42" rx="9" fill="${on ? it.color : '#fff'}" stroke="${it.color}" stroke-width="${on ? 2.4 : 1.4}"/>`;
+          s += `<text class="exp-hit" data-exp="${i}" x="110" y="${y + 25}" text-anchor="middle" font-size="10.2" font-weight="800" fill="${on ? '#fff' : it.color}">${it.label}</text>`;
+        });
+        return s + `</svg>`;
+      });
+
+      SDEngine.createSeqPlayer('stPlayer', {
+        lanes: [
+          { icon: '📱', name: 'Browser', sub: 'Cookie sid=9a2' },
+          { icon: '☕', name: 'Pod #1', sub: 'Handled login' },
+          { icon: '☕', name: 'Pod #2', sub: 'Next request' },
+          { icon: '⚡', name: 'Redis', sub: 'Shared sessions' },
+        ],
+        chapters: [
+          { label: 'Stateful (Pod #2 logs user out!)', steps: [
+            { from: 0, to: 1, pill: 'POST /login', states: [['Signed in!', 'ok'], ['RAM: sid=9a2', 'warn'], ['Empty RAM', 'neutral'], ['Unused', 'neutral']], title: 'Login saved in Pod #1 local RAM', body: 'Works great while only 1 pod exists — breaks instantly at Pod #2!', why: 'Local RAM dies on restart and stays invisible to sibling pods.', wireTitle: 'Pod #1 RAM', wire: 'localMap.put("9a2", User("priya"))' },
+            { from: 0, to: 2, pill: 'GET /orders (sid=9a2)', tone: 'bad', states: [['401 LOGOUT ✕', 'bad'], ['Has sid=9a2', 'warn'], ['MISS → 401! ✕', 'bad'], ['Unused', 'neutral']], title: 'LB routes next click to Pod #2!', body: 'Pod #2 never saw `sid=9a2` — Priya gets mysteriously logged out!', why: 'Stateful servers make horizontal scaling fragile & painful.', wireTitle: 'Bug', wire: 'Pod #2 localMap.get("9a2") == null -> 401 Unauthorized' },
+          ]},
+          { label: 'Stateless (Redis shared store!)', steps: [
+            { from: 1, to: 3, pill: 'SET sess:9a2 priya (TTL 24h)', tone: 'ok', states: [['Signed in ✓', 'ok'], ['Stateless', 'ok'], ['Stateless', 'ok'], ['Saved ✓', 'ok']], title: 'Pod #1 saves session in Redis', body: 'Zero user state kept inside Java RAM!', why: 'Any pod serves any request; restarts lose zero logins.', wireTitle: 'Redis', wire: 'SET sess:9a2 "priya" EX 86400' },
+            { from: 0, to: 2, pill: 'GET /orders (sid=9a2)', states: [['Loading', 'info'], ['Restarting!', 'warn'], ['Asking Redis', 'info'], ['Has sess:9a2', 'ok']], title: 'Even while Pod #1 restarts, Pod #2 works!', body: 'Pod #2 fetches `sess:9a2` from Redis in <1 ms and returns Priya\'s orders!', why: 'Effortless horizontal scaling.', wireTitle: 'Redis GET', wire: 'GET sess:9a2 -> "priya" (0.4 ms ✓)' },
+          ]},
+        ]
+      });
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Which accurately describes a **stateful** server keeping sessions in local RAM?', o: ['Scaling horizontally is effortless', 'Horizontal scaling is HARD — other pods cannot see that session, and restarts wipe logins!', 'Zero failure risk', 'Browsers duplicate sessions'], a: 1, ok: 'Exact! Local RAM locks users to one specific box.', no: 'Adding Pod #2 breaks local in-memory sessions!' },
+        { q: 'Is a standard JWT payload encrypted against users decoding it?', o: ['Yes — AES-256 automatically', 'No! It is only Base64-encoded and *signed* — anyone can read it!', 'Only over HTTP/1.1', 'Only on iOS'], a: 1, ok: 'Spot on! Signing proves authenticity, NOT secrecy!', no: 'Never store passwords or secret keys inside JWT claims.' },
+        { q: 'Which cookie flag stops injected JavaScript (XSS) from reading a session cookie?', o: ['`Path=/`', '`HttpOnly`', '`Max-Age=60`', '`Public`'], a: 1, ok: 'Yes! Pair `HttpOnly` with `Secure` and `SameSite=Lax`.', no: '`HttpOnly` hides the cookie completely from `document.cookie`!' },
+        { q: 'When should you prefer Redis opaque sessions over 30-day stateless JWTs?', o: ['Never', 'When you need instant server-side revocation ("log out all devices" / immediate ban)!', 'To put passwords in tokens', 'Only on UDP'], a: 1, ok: 'Exact! Deleting a Redis key revokes access globally in <1 ms.', no: 'Stateless JWTs stay valid until expiry unless checked against a store.' },
+        { q: 'Where should uploaded user profile photos live in a 4-pod architecture?', o: ['Each pod\'s `/tmp` folder', 'Shared Object Storage (S3/GCS) fronted by a CDN!', 'JVM heap memory', 'DNS TXT records'], a: 1, ok: 'Spot on! Local disk uploads return 404 on sibling pods.', no: 'Move binary uploads out to shared object storage!' },
+        { q: 'What is the main drawback of sticky sessions?', o: ['HTTPS stops working', 'NAT hotspots AND losing sessions whenever the pinned pod restarts/crashes!', 'Redis deletes keys', 'JSON slows down'], a: 1, ok: 'Yes! Sticky sessions mask the bug instead of externalizing state.', no: 'Move sessions into Redis or short JWTs instead.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

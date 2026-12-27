@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 10.1: How to Read an Existing System Design | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="101">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>10.1 Reading Existing Designs</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 10: Reading Designs &amp; UML</a><span>/</span><span>Lesson 10.1</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 10.1 · Bonus Phase 10 Reading Designs, UML &amp; 2-Way Flows</div>
+          <h1>How to read an existing system design</h1>
+          <p class="hero-lead">Joining a new team and staring at a giant whiteboard covered in 40 boxes and arrows feels overwhelming — <em>especially</em> if you try to memorize every box at once! Experienced engineers don't read diagrams left-to-right like novels. They scan any unfamiliar architecture in <strong>5 calm, repeatable passes</strong> in under 5 minutes.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">Works on any HLD diagram</span>
+            <span class="meta-pill">5-Pass Reading Method</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Decode any 40-box architecture diagram calmly using the <strong>5-Pass Reading Method</strong>.</li>
+            <li>Spot <strong>entry points, source-of-truth stores, sync vs. async hops</strong>, and <strong>single points of failure</strong> fast.</li>
+            <li>Distinguish <strong>what a box diagram hides</strong> (timeouts, retries, data schemas, auth rules!).</li>
+            <li>Ask sharp, high-signal onboarding questions in design reviews!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Analogy &amp; words you'll need</h2>
+        <div class="callout teal" style="margin-bottom:0.85rem;"><strong class="cl">Real-life analogy — reading a city subway map</strong>On your first day in Tokyo, you don't memorize all 280 stations! First you ask: <em>"Where is the airport? Where is my hotel? Which main line connects them? What if that line closes?"</em> Reading system diagrams works the exact same way.</div>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Entry / Exit Point</strong><p>Where traffic enters (browser, mobile app, webhook) and leaves (email, bank API, S3 download).</p></div>
+          <div class="vocab-card"><strong>Source of Truth</strong><p>The one durable store (usually PostgreSQL) whose data wins whenever a cache or search index disagrees.</p></div>
+          <div class="vocab-card"><strong>Sync vs. Async Hop</strong><p><strong>Sync (solid arrow):</strong> caller blocks waiting. <strong>Async (dashed arrow):</strong> drops event into a queue and moves on.</p></div>
+          <div class="vocab-card"><strong>SPOF (Single Point of Failure)</strong><p>Any single box whose crash takes the whole user flow down (1 un-replicated DB, 1 gateway, 1 lock).</p></div>
+        </div>
+      </section>
+
+      <section class="sec" id="passes">
+        <h2 class="sec-h" data-toc="The 5-Pass Reading Method"><span class="sec-num">2</span>Interactive: click through all 5 reading passes</h2>
+        <p>Click any pass below to see exactly what your eyes should look for — and which question it answers before moving to the next layer.</p>
+        <div id="passExplorer"></div>
+      </section>
+
+      <section class="sec" id="spot">
+        <h2 class="sec-h" data-toc="Messy vs. readable diagram"><span class="sec-num">3</span>What makes a diagram readable vs. confusing?</h2>
+        <div class="cmp-grid">
+          <div class="cmp-card"><h3>✕ Hard-to-Read Box Soup</h3>
+            <svg viewBox="0 0 320 112" aria-label="Confusing box soup diagram">
+              <rect x="14" y="14" width="60" height="24" rx="5" fill="#f6e5e5" stroke="#9c3838"/><text x="44" y="29" text-anchor="middle" font-size="6.4" font-weight="700" fill="#8f2d2d">Svc A</text>
+              <rect x="130" y="12" width="60" height="24" rx="5" fill="#f6e5e5" stroke="#9c3838"/><text x="160" y="27" text-anchor="middle" font-size="6.4" font-weight="700" fill="#8f2d2d">Svc B</text>
+              <rect x="242" y="16" width="62" height="24" rx="5" fill="#f6e5e5" stroke="#9c3838"/><text x="273" y="31" text-anchor="middle" font-size="6.4" font-weight="700" fill="#8f2d2d">Cache?</text>
+              <rect x="46" y="72" width="62" height="24" rx="5" fill="#f6e5e5" stroke="#9c3838"/><text x="77" y="87" text-anchor="middle" font-size="6.4" font-weight="700" fill="#8f2d2d">Worker</text>
+              <rect x="200" y="72" width="66" height="24" rx="5" fill="#f6e5e5" stroke="#9c3838"/><text x="233" y="87" text-anchor="middle" font-size="6.4" font-weight="700" fill="#8f2d2d">DB1/DB2</text>
+              <line x1="74" y1="26" x2="130" y2="24" stroke="#9c3838" stroke-width="1.2"/>
+              <line x1="190" y1="24" x2="242" y2="28" stroke="#9c3838" stroke-width="1.2"/>
+              <line x1="44" y1="38" x2="77" y2="72" stroke="#9c3838" stroke-width="1.2"/>
+              <line x1="160" y1="36" x2="77" y2="72" stroke="#9c3838" stroke-width="1.2"/>
+              <line x1="160" y1="36" x2="233" y2="72" stroke="#9c3838" stroke-width="1.2"/>
+              <line x1="108" y1="84" x2="200" y2="84" stroke="#9c3838" stroke-width="1.2"/>
+              <line x1="273" y1="40" x2="233" y2="72" stroke="#9c3838" stroke-width="1.2"/>
+            </svg>
+            <p>Unlabeled arrows, no flow direction, no protocol, no idea where users enter or what is sync vs. async.</p>
+          </div>
+          <div class="cmp-card"><h3>✓ Clear Left-to-Right Architecture</h3>
+            <svg viewBox="0 0 320 112" aria-label="Clean labeled architecture diagram">
+              <rect x="6" y="34" width="54" height="32" rx="6" fill="#e6eff1" stroke="#245d6d"/><text x="33" y="49" text-anchor="middle" font-size="6.2" font-weight="800" fill="#1a4c59">Web App</text><text x="33" y="59" text-anchor="middle" font-size="5.2" fill="#245d6d">HTTPS</text>
+              <line x1="60" y1="50" x2="86" y2="50" stroke="#245d6d" stroke-width="1.5"/>
+              <rect x="86" y="30" width="68" height="40" rx="6" fill="#161d26"/><text x="120" y="47" text-anchor="middle" font-size="6.3" font-weight="800" fill="#eef2f6">Order API</text><text x="120" y="59" text-anchor="middle" font-size="5.1" fill="#96d1b0">REST · 2s TO</text>
+              <line x1="154" y1="42" x2="188" y2="26" stroke="#2b6848" stroke-width="1.5"/>
+              <line x1="154" y1="58" x2="188" y2="78" stroke="#a87122" stroke-width="1.5" stroke-dasharray="3 2"/>
+              <rect x="188" y="10" width="124" height="32" rx="6" fill="#e6f0ea" stroke="#2b6848"/><text x="250" y="25" text-anchor="middle" font-size="6.2" font-weight="800" fill="#22593a">PostgreSQL (Primary)</text><text x="250" y="35" text-anchor="middle" font-size="5.2" fill="#22593a">Source of Truth · ACID</text>
+              <rect x="188" y="64" width="124" height="32" rx="6" fill="#f7eedc" stroke="#a87122"/><text x="250" y="79" text-anchor="middle" font-size="6.2" font-weight="800" fill="#7a4f12">Kafka → Email Worker</text><text x="250" y="89" text-anchor="middle" font-size="5.2" fill="#7a4f12">Async · DLQ enabled</text>
+              <text x="171" y="25" text-anchor="middle" font-size="5.1" fill="#22593a">SQL</text>
+              <text x="169" y="80" text-anchor="middle" font-size="5.1" fill="#7a4f12">async</text>
+            </svg>
+            <p>Clear direction, labeled protocol/verbs, solid sync vs. dashed async, and explicit Source of Truth!</p>
+          </div>
+        </div>
+        <div class="mindset-card" style="margin-top:0.9rem;">
+          <div class="mindset-head">
+            <span class="mh-dot" style="background:#9c3838"></span><span class="mh-dot" style="background:#a87122"></span><span class="mh-dot" style="background:#2b6848"></span>
+            <span class="mh-url">review-checklist · 4 Questions Diagrams Almost Never Show</span>
+          </div>
+          <div class="mindset-mock">
+            <div class="mm-box"><strong>1. Timeouts?</strong><span>What happens if Arrow #3 hangs for 30 seconds?</span></div>
+            <div class="mm-box"><strong>2. Retries / Idem?</strong><span>Safe if the client presses submit twice?</span></div>
+            <div class="mm-box"><strong>3. Staleness?</strong><span>How stale can Cache/Search be before users care?</span></div>
+            <div class="mm-box"><strong>4. AuthZ?</strong><span>Who verifies User A cannot read User B's ID?</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="classifier">
+        <h2 class="sec-h" data-toc="Which pass answers it?"><span class="sec-num">4</span>Quick drill: which reading pass answers each question?</h2>
+        <div id="passQuiz"></div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch a 5-pass trace"><span class="sec-num">5</span>Watch Maya decode an unfamiliar Checkout diagram step by step</h2>
+        <div id="readPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">6</span>Failure lab: 3 diagram-reading mistakes</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · PRETENDING ARROWS NEVER FAIL</span><h4>Reviewed a neat diagram — missed that 1 synchronous email API hung checkout!</h4></div>
+            <p>Arrows look clean and instant on paper, hiding real network latency and outages.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>During Pass 5 (Failures), mentally cut every single arrow one by one and ask: <em>"Does the user request fail, degrade, or queue?"</em></p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · UNLABELED ARROWS</span><h4>Assumed an arrow from Order API → Search meant real-time sync write!</h4></div>
+            <p>In reality it was a nightly batch sync with 2-hour lag — causing stale price assumptions.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always check (or ask!) for verb + protocol + freshness: <em>"Async Kafka event (~2s lag)"</em> vs. <em>"Sync HTTP POST (1s timeout)"</em>.</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · TRUSTING OUTDATED WIKI PNGS</span><h4>Debugged a prod outage using a 2023 Confluence screenshot missing Redis!</h4></div>
+            <p>Static hand-drawn images drift quietly away from reality over time.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always cross-check diagrams against live code/routes/traces (and keep diagrams-as-code like Mermaid in Git alongside the repo!).</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">7</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Scan every new diagram in <strong>5 passes</strong>: Purpose → Entry/Exit → Happy Path → Data → Failures!</li>
+            <li>Label every arrow with a <strong>verb, protocol &amp; sync/async style</strong> (<code>POST /pay · HTTPS</code>).</li>
+            <li>Draw a clear <strong>legend</strong> whenever mixing dashed/solid arrows or colored boxes.</li>
+            <li>Verify static wiki diagrams against <strong>actual code &amp; distributed traces</strong>!</li>
+            <li>Mark the single <strong>Source of Truth</strong> explicitly when caches &amp; search replicas appear.</li>
+            <li>Keep diagrams close to code (Mermaid / PlantUML / C4) so PRs update them naturally!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't try to memorize all 40 boxes simultaneously on Pass 1!</li>
+            <li>Don't assume an unlabeled arrow is synchronous, encrypted, or retried safely!</li>
+            <li>Don't cram database columns, Kubernetes YAML, and business goals onto one single slide.</li>
+            <li>Don't skip checking failure modes (timeout, retry, stale read, single point of failure).</li>
+            <li>Don't draw two-headed mystery arrows without explaining who initiates the request!</li>
+            <li>Don't confuse a logical box ("Payment Service") with deployment count ("1 pod vs. 20 pods").</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">8</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">9</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>Use the <strong>5-Pass Reading Method</strong> so large systems feel small and structured.</li>
+          <li>Always separate <strong>sync blocking arrows</strong> from <strong>async event arrows</strong>.</li>
+          <li>Spot the <strong>Source of Truth</strong> and mentally cut every arrow to find hidden SPOFs.</li>
+          <li>Ask about the <strong>4 invisible details</strong>: timeouts, idempotency, staleness, and AuthZ!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A teammate shows you a 1-page diagram: <code>Mobile → Order API → Stripe → Postgres → Email</code> with zero dashed arrows and no labels. List the <strong>3 highest-impact questions</strong> you should ask before approving it!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>1) <strong>Ordering &amp; Dual Write:</strong> Why call Stripe before persisting/locking the order, and what happens if Postgres fails right after Stripe charges? 2) <strong>Async Email:</strong> Should Email run via an async Outbox/Kafka queue so SMTP glitches never fail checkout? 3) <strong>Idempotency &amp; Timeouts:</strong> What timeout sits on Stripe, and what key prevents double-charging on mobile retry?</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://c4model.com/" target="_blank" rel="noopener noreferrer"><strong>C4 Model — Official Guide</strong><span>Structured zoom levels keeping architecture diagrams readable.</span></a>
+          <a class="ref-card" href="https://adr.github.io/" target="_blank" rel="noopener noreferrer"><strong>ADR.github.io</strong><span>Recording the "why" missing from box-and-arrow diagrams.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="9-mp-food-delivery-capstone.html">← Phase 9: Food Delivery Capstone</a><a class="btn-solid" href="10-2-uml-class-diagrams-java.html">10.2 UML Class Diagrams (Java) →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createExplorer('passExplorer', [
+        { label: 'Pass 1 · Purpose', title: 'Pass 1: What problem does this solve?', def: 'Read the title and 1-sentence goal BEFORE touching any boxes.', plain: 'Prevents misreading a batch analytics map as a live checkout API!', everyday: ['Checking the sign on a museum wing before scanning paintings.'], technical: ['Identify users, SLAs (e.g., 99.95%), and core read vs. write nature.'], breaks: ['Jumping straight into database icons misses why the system exists!'], fix: ['Write a 1-line summary in your own words first.'] },
+        { label: 'Pass 2 · Edges', title: 'Pass 2: Find every entry & exit point', def: 'Highlight actors outside the system: browsers, mobile apps, webhooks, third-party APIs.', plain: 'Draws the outer fence around what your team actually owns vs. external vendors.', everyday: ['Locating airport gates and exits before exploring shops.'], technical: ['Spot public APIs, Kafka producers, cron jobs & external payment calls.'], breaks: ['Missing an incoming webhook hides half the write traffic!'], fix: ['Circle external actors in one color mentally.'] },
+        { label: 'Pass 3 · Flow', title: 'Pass 3: Trace ONE happy-path request', def: 'Pick the single most important user action and follow the numbered solid arrows end to end.', plain: 'Turns a messy web of 40 arrows into one calm story!', everyday: ['Tracing just the Blue Line from home to work.'], technical: ['Distinguish synchronous blocking hops from async background events.'], breaks: ['Trying to trace reads, writes, admin & analytics simultaneously!'], fix: ['Trace 1 flow at a time; ignore side branches until Pass 4.'] },
+        { label: 'Pass 4 · Data', title: 'Pass 4: Audit every data store & truth source', def: 'Ask what lives in each DB, cache, queue, or bucket — and which one is the authoritative source of truth.', plain: 'Immediately reveals stale-cache bugs and dual-write risks!', everyday: ['Knowing which notebook holds the official bank balance vs. a sticky note!'], technical: ['Flag Redis caches, OpenSearch lag, read replicas & object storage.'], breaks: ['Treating two writable DBs as equal causes silent drift!'], fix: ['Ask: "If Store A and Store B disagree, which one wins?"'] },
+        { label: 'Pass 5 · Failure', title: 'Pass 5: Mentally break every box & arrow', def: 'Cut each arrow and kill each box one by one — check timeouts, retries, fallbacks & SPOFs.', plain: 'Turns you into the sharpest reviewer in the room!', everyday: ['Checking where the fire exits sit before the movie starts!'], technical: ['Ask about rate limits, DLQs, idempotency keys & single un-replicated DBs.'], breaks: ['Approving happy-path-only diagrams causes 3 AM outages!'], fix: ['Always list top 2 failure risks before signing off.'] },
+      ], (items, active) => {
+        const cols = ['#245d6d', '#464878', '#2b6848', '#a87122', '#9c3838'];
+        return `<svg viewBox="0 0 320 96" aria-label="5-pass reading diagram wheel">
+          ${items.map((it, i) => {
+            const x = 6 + i * 62, sel = i === active;
+            return `<g data-exp="${i}" style="cursor:pointer">
+              <rect x="${x}" y="16" width="56" height="64" rx="8" fill="${sel ? '#ffffff' : '#faf9f5'}" stroke="${sel ? cols[i] : '#d8d2c6'}" stroke-width="${sel ? 2.4 : 1.2}"/>
+              <text x="${x + 28}" y="42" text-anchor="middle" font-size="8.4" font-weight="800" fill="${sel ? cols[i] : '#4a525d'}">${i + 1}</text>
+              <text x="${x + 28}" y="58" text-anchor="middle" font-size="5.8" font-weight="700" fill="#4a525d">${it.label.split(' · ')[1]}</text>
+              <rect x="${x + 10}" y="66" width="36" height="6" rx="3" fill="${sel ? cols[i] : '#e4e0d7'}"/>
+            </g>`;
+          }).join('')}
+        </svg>`;
+      });
+
+      SDEngine.createClassifier('passQuiz', ['Pass 1: Purpose', 'Pass 2: Edges', 'Pass 3: Flow', 'Pass 4: Data', 'Pass 5: Failure'], [
+        { text: 'Where does Stripe send its payment-succeeded webhook into our system?', ans: 1, why: 'External incoming callbacks are Entry Points (Pass 2: Edges)!' },
+        { text: 'If Redis and PostgreSQL disagree on a dish price, which one is authoritative?', ans: 3, why: 'Resolving Source of Truth belongs to Pass 4: Data!' },
+        { text: 'What happens to checkout if the SMTP email server hangs for 30 seconds?', ans: 4, why: 'Mentally cutting arrows to check timeouts/blast radius is Pass 5: Failure!' },
+        { text: 'Is this diagram for real-time checkout or a nightly finance report?', ans: 0, why: 'Goal, users & SLAs always come first in Pass 1: Purpose!' },
+        { text: 'Which solid arrows run synchronously when Priya taps "Place Order"?', ans: 2, why: 'Following one numbered happy-path story end-to-end is Pass 3: Flow!' },
+      ]);
+
+      SDEngine.createSeqPlayer('readPlayer', {
+        lanes: [
+          { icon: '👩‍💻', name: 'Maya', sub: 'New engineer' },
+          { icon: '🗺️', name: 'Diagram', sub: '40 boxes' },
+          { icon: '📓', name: 'Notes', sub: 'Truth & SPOFs' },
+        ],
+        chapters: [
+          { label: '5-minute diagram scan', steps: [
+            { from: 0, to: 1, pill: 'Pass 1–2: Goal + outer edges', tone: 'info', states: [['Calm!', 'ok'], ['Edges circled', 'info'], ['1-line summary', 'info']], title: 'Step 1: Ignore the noisy middle — circle the edges first', body: 'Maya finds 2 entry points: Mobile App (REST) and Payment Webhook (POST).', why: 'Instantly shrinks a 40-box map into a clear boundary.', wireTitle: 'Notes', wire: 'goal: place orders · entries: [Mobile HTTPS, Stripe Webhook]' },
+            { from: 1, to: 2, pill: 'Pass 3–4: Trace happy path + DB', tone: 'ok', states: [['Clear story', 'ok'], ['1 path lit up', 'ok'], ['PG = truth ✓', 'ok']], title: 'Step 2: Follow 1 order write and mark Source of Truth', body: 'Order API commits PostgreSQL + Outbox; Kafka fans out async emails & analytics.', why: 'Immediately separates critical writes from background chores.', wireTitle: 'Flow', wire: 'sync: Mobile -> API -> PG | async: Outbox -> Kafka -> Email' },
+            { from: 2, to: 0, pill: 'Pass 5: Spot missing timeout!', tone: 'warn', states: [['Sharp question!', 'ok'], ['Gap spotted', 'warn'], ['2 risks noted', 'warn']], title: 'Step 3: Maya spots the hidden risk in 4 minutes', body: 'She notices the Stripe arrow has no timeout or idempotency note — great review catch!', why: 'Reading calmly beats memorizing box names.', wireTitle: 'PR Note', wire: 'Ask: timeout on Stripe HTTP? Idempotency-Key on webhook?' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why should you scan a 40-box architecture diagram in **5 passes** instead of box by box?', o: ['Prevents cognitive overload and reveals key risks fast', 'Allows skipping database icons during code reviews', 'Removes the need to inspect live application code', 'Forces every service to run inside one monolith'], a: 0, ok: 'Exact! Layered reading tames even huge enterprise systems.', no: 'Start with purpose and edges before inspecting internal boxes.' },
+        { q: 'In a well-drawn HLD diagram, what does a **dashed arrow** normally indicate?', o: ['An unencrypted plain HTTP connection over port 80', 'An async event/queue hop or return flow (see legend)', 'A deprecated microservice scheduled for removal', 'A synchronous database JOIN locking multiple rows'], a: 1, ok: 'Spot on! Always pair dashed styles with a clear legend.', no: 'Solid arrows usually block synchronously; dashed denote async or returns.' },
+        { q: 'Which critical detail is **most often invisible** inside a simple box-and-arrow diagram?', o: ['Which team owns the office printer next door', 'Timeouts, retries, idempotency, and data staleness', 'The name of the frontend CSS framework used', 'Whether engineers prefer dark mode or light mode'], a: 1, ok: 'Yes! Always ask about failure, retry, staleness, and AuthZ rules.', no: 'Boxes show connections, not runtime timeouts or consistency rules.' },
+        { q: 'When Pass 4 finds both PostgreSQL and Redis caching user profiles, what question MUST you ask?', o: ['Which store uses newer CSS fonts in its dashboard', 'If both disagree, which store is Source of Truth?', 'How many monitors the DevOps engineer uses daily', 'Whether Redis keys always contain uppercase letters'], a: 1, ok: 'Exact! One canonical winner prevents silent data drift bugs.', no: 'Always identify the authoritative durable store.' },
+        { q: 'Why cross-check a Confluence architecture diagram against live code or traces during an outage?', o: ['Static wiki images drift silently out of date', 'Distributed traces delete old wiki pages cleanly', 'Code repositories forbid storing architecture notes', 'Diagrams only apply to laptop development setups'], a: 0, ok: 'Spot on! Live code and traces always reflect production truth.', no: 'Keep diagrams-as-code in Git so reviews keep them fresh.' },
+        { q: 'During Pass 5 (Failure), what simple mental exercise reveals Single Points of Failure (SPOFs)?', o: ['Mentally cut each arrow and stop each box in turn', 'Count the total number of rectangles on the slide', 'Rename every box using shorter three-letter codes', 'Convert every database table into CSV spreadsheets'], a: 0, ok: 'Yes! Asking "what breaks if this stops?" exposes fragile spots quickly.', no: 'Test failure impact across every critical dependency.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

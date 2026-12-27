@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 6.8: LLD — Expense Splitter (Splitwise) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="68">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>6.8 LLD: Expense Splitter</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 6: LLD &amp; Concurrency</a><span>/</span><span>Lesson 6.8</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 6.8 · Phase 6 LLD Mastery in Java</div>
+          <h1>LLD: Expense Splitter (Splitwise)</h1>
+          <p class="hero-lead">Split a <strong>₹100.00</strong> pizza equally between 3 friends using naive Java <code>double</code> math and you get <code>33.33 + 33.33 + 33.33 = 99.99</code> — <strong>1 paisa vanished into thin air!</strong> Design a rock-solid Splitwise engine using <strong>integer paise (or <code>BigDecimal</code>)</strong>, <strong>deterministic remainder distribution</strong>, the <strong>Strategy pattern</strong>, and greedy <strong>min-cash-flow debt simplification</strong>.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 22 minutes</span>
+            <span class="meta-pill">Builds on 2.4 &amp; 2.8</span>
+            <span class="meta-pill">Strategy + Integer Money + Heap</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Eliminate floating-point rounding drift completely using <strong>integer minor units (<code>long paise</code>)</strong> + exact sum invariants!</li>
+            <li>Distribute indivisible remainders deterministically (<code>₹100 ÷ 3 → 33.34 + 33.33 + 33.33 = ₹100.00</code>!).</li>
+            <li>Swap <strong>Equal, Exact, and Percent splits</strong> cleanly behind a <code>SplitStrategy</code> interface.</li>
+            <li>Simplify tangled group IOUs with <strong>greedy net-balance matching</strong> (and know the NP-hard caveat!).</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="sim">
+        <h2 class="sec-h" data-toc="Live Splitwise & debt simplifier"><span class="sec-num">1</span>Interactive: exact paise splitter &amp; greedy debt simplifier!</h2>
+        <p>Test splitting any rupee amount equally across <strong>2–7 friends</strong> — notice the remainder paise stay accounted for down to the <strong>exact ₹0.00</strong>! Or click <em>Simplify Sample Group</em> to collapse 4 tangled IOUs into just 2 clean transfers:</p>
+        <div class="calc-card" aria-label="Interactive exact integer paise expense splitter">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="spAmt">Bill amount (₹)</label><span id="vSpAmt">₹100.00</span></div>
+              <input type="range" id="spAmt" min="10" max="1000" step="10" value="100">
+            </div>
+            <div><div class="calc-row-top"><label for="spPeople">People splitting equally</label><span id="vSpP">3 people</span></div>
+              <input type="range" id="spPeople" min="2" max="7" value="3">
+            </div>
+            <div><div class="calc-row-top"><label for="spMode">Money representation</label><span id="vSpM">Integer paise ✓</span></div>
+              <select id="spMode">
+                <option value="double">Naive double (loses pennies!)</option>
+                <option value="paise" selected>Exact long paise + remainder distribution ✓</option>
+              </select>
+            </div>
+            <div style="display:flex;gap:0.45rem;flex-wrap:wrap;margin-top:0.2rem;">
+              <button type="button" class="btn-solid" id="btnSpSimplify">Simplify 4 Sample IOUs</button>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="spShares">33.34 / 33.33 / 33.33</div><div class="calc-big-lbl">Per-person shares (₹)</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="spSum">₹100.00</strong><span>Sum of all shares</span></div>
+              <div class="calc-sub"><strong id="spDrift">₹0.00 ✓</strong><span>Lost / phantom paise</span></div>
+            </div>
+            <div class="calc-note" id="spNote">Exact invariant holds: sum(shares) == 10,000 paise (₹100.00)! Remainder 1 paisa assigned deterministically to the first sorted member(s).</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Minor units (<code>long paise</code>)</strong><p>Store ₹100.50 as integer <code>10050L</code> paise (or <code>BigDecimal</code>) — zero IEEE-754 binary float bugs like <code>0.1 + 0.2 = 0.30000000000000004</code>!</p><div class="v-ex">Standard rule for every billing &amp; ledger codebase!</div></div>
+          <div class="vocab-card"><strong>Zero-sum invariant</strong><p>In every valid expense &amp; group ledger, <code>sum(all net balances) == 0L</code> paise ALWAYS!</p><div class="v-ex">If Priya is <code>+6666</code>, Rohan &amp; Maya sum to <code>-6666</code>!</div></div>
+          <div class="vocab-card"><strong><code>SplitStrategy</code></strong><p>Interface returning exact <code>Map&lt;UserId, Long&gt;</code> shares and validating inputs (e.g., percentages sum to exactly <code>10000</code> basis points = 100.00%!).</p><div class="v-ex"><code>EqualSplit</code>, <code>ExactSplit</code>, <code>PercentSplit</code>.</div></div>
+          <div class="vocab-card"><strong>Greedy min-cash-flow</strong><p>Compute each user's net balance, repeatedly match biggest creditor with biggest debtor — runs in O(N log N)!</p><div class="v-ex">At most <code>N - 1</code> payments total! (Exact minimum is NP-hard.)</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Exact Java split code"><span class="sec-num">3</span>Class design (UML) &amp; exact integer-paise Java code</h2>
+        <div class="cmp-card" style="margin-bottom:0.9rem;">
+          <svg viewBox="0 0 600 94" aria-label="Splitwise UML class diagram">
+            <rect x="14" y="16" width="144" height="44" rx="6" fill="#161d26"/><text x="86" y="34" text-anchor="middle" font-size="7.4" font-weight="800" fill="#eef2f6">ExpenseService</text><text x="86" y="48" text-anchor="middle" font-size="6.2" fill="#b7c4d1">addExpense() · settle()</text>
+            <line x1="158" y1="38" x2="202" y2="38" stroke="#245d6d" stroke-width="1.5"/>
+            <rect x="202" y="16" width="184" height="44" rx="6" fill="#e6eff1" stroke="#245d6d" stroke-width="1.5"/><text x="294" y="31" text-anchor="middle" font-size="6.8" fill="#245d6d">&laquo;interface&raquo; SplitStrategy</text><text x="294" y="45" text-anchor="middle" font-size="7.1" font-weight="800" fill="#1c2128">split(totalPaise, users)</text>
+            <line x1="386" y1="38" x2="428" y2="38" stroke="#2b6848" stroke-width="1.5"/>
+            <rect x="428" y="16" width="158" height="44" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="507" y="34" text-anchor="middle" font-size="7.5" font-weight="800" fill="#22593a">DebtSimplifier</text><text x="507" y="48" text-anchor="middle" font-size="6.3" fill="#22593a">Greedy net heaps O(N log N)</text>
+            <text x="294" y="80" text-anchor="middle" font-size="6.8" font-weight="700" fill="#626872">EqualSplit · ExactSplit · PercentSplit (basis points = 10,000!) · Immutable LedgerEntry records</text>
+          </svg>
+        </div>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ BROKEN — Loses paise &amp; breaks ledger invariant!</span><span>BadSplit.java</span></div>
+            <pre>double share = Math.round((total / n) * 100.0) / 100.0;
+// 100.0 / 3 -> 33.33, 33.33, 33.33 => SUM = 99.99!!
+// Worse: 0.1 + 0.2 == 0.30000000000000004!</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ Exact long paise + remainder distribution!</span><span>EqualSplit.java</span></div>
+            <pre>long base = totalPaise / n;
+long rem  = totalPaise % n;
+// Sort participants deterministically so results never wobble!
+for (int i = 0; i &lt; n; i++) {
+  long extra = (i &lt; rem) ? 1L : 0L; // Exact 1 paisa each!
+  shares.put(sortedIds.get(i), base + extra);
+} // Guaranteed: sum(shares) == totalPaise ALWAYS!</pre>
+          </div>
+        </div>
+        <div class="callout"><strong class="cl">Honest algorithmic nuance · Greedy ≠ globally optimal every time!</strong>Matching the largest debtor to the largest creditor is fast (<code>O(N log N)</code>) and produces <strong>at most N − 1 transfers</strong> — great for real apps! Just know in interviews: finding the <em>strict mathematical minimum</em> number of transactions across subsets summing to zero is <strong>NP-hard</strong> (subset-sum reduction!).</div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch debt simplification"><span class="sec-num">4</span>Watch 4 tangled group IOUs collapse into just 2 payments!</h2>
+        <div id="spPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="fail-tag" style="display:none"></span><span class="sec-num">5</span>Failure lab: 3 Splitwise bugs</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · UNVALIDATED EXACT / PERCENT SUM</span><h4>User submits 30% + 30% + 30% = 90% — silently vanishes 10%!</h4></div>
+            <p>Or submits exact splits summing to ₹950 on a ₹1,000 bill, permanently breaking the zero-sum balance invariant.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Validate inside each <code>SplitStrategy</code>: <code>ExactSplit</code> sums must equal <code>totalPaise</code>; <code>PercentSplit</code> basis points must equal <code>10_000</code> — else throw <code>IllegalArgumentException</code>!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · ROUNDING ORDER DEPENDENCY</span><h4>HashSet iteration order gives the extra 1 paisa to different people on every run!</h4></div>
+            <p>Non-deterministic splits fail unit tests and frustrate users when recalculating edits.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always sort participant IDs deterministically (or rotate deterministically by <code>expenseId % n</code> for long-term fairness across dinners!).</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · MUTABLE EXPENSE EDIT</span><h4>User edits ₹600 dinner to ₹900 without reversing the old ₹600 ledger entries!</h4></div>
+            <p>Double-counts the meal and silently corrupts everyone's balances forever.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Store immutable <strong>expense ledger rows</strong> — edit by appending a compensating reversal entry + new entry inside 1 atomic SQL transaction (or recompute net balances from active expenses)!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Store money strictly as <strong>integer minor units (<code>long paise</code> / cents)</strong> or <code>BigDecimal</code> — zero floats!</li>
+            <li>Distribute <code>total % n</code> remainder deterministically so <code>sum(shares) == total</code> 100% of the time!</li>
+            <li>Assert the <strong>zero-sum invariant</strong> (<code>sum(netBalances) == 0</code>) in unit tests &amp; audits.</li>
+            <li>Use <strong><code>SplitStrategy</code></strong> for Equal, Exact &amp; Percent splits cleanly.</li>
+            <li>Validate positive amounts &amp; non-empty participant lists loudly in constructors.</li>
+            <li>Track multi-currency groups with explicit <code>currencyCode</code> — never add USD and INR integers together!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't ever use <code>float</code> or <code>double</code> for rupee/dollar balances!</li>
+            <li>Don't silently drop rounding remainders (<code>33.33 × 3 != 100.00</code>)!</li>
+            <li>Don't mutate balances directly with no immutable audit ledger of original expenses!</li>
+            <li>Don't claim greedy max-creditor/max-debtor always finds the globally smallest NP-hard transfer set.</li>
+            <li>Don't forget settlement payments themselves are just special ledger entries transferring debtor → creditor!</li>
+            <li>Don't assign the remainder to index 0 of an unsorted <code>HashSet</code>!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>Always store money as <strong>integer minor units (<code>long paise</code>)</strong> — never <code>float</code>/<code>double</code>!</li>
+          <li>Distribute <code>totalPaise % n</code> remainders deterministically so <strong>zero paise ever vanish</strong>.</li>
+          <li>Use the <strong>Strategy pattern</strong> (<code>Equal</code>, <code>Exact</code>, <code>Percent</code>) enforcing exact sum validation inside each strategy.</li>
+          <li>Simplify group IOUs via <strong>greedy net-balance matching</strong> (at most <code>N - 1</code> transfers in O(N log N); exact optimum is NP-hard!).</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A dinner costs <code>₹100.00</code> split equally across 3 friends (Priya, Rohan, Maya). Priya paid. Compute the exact net balances in <strong>integer paise</strong> and verify the zero-sum invariant!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p><code>10000 / 3 = 3333</code> remainder <code>1</code>. Deterministic shares: Priya <code>3334</code>, Rohan <code>3333</code>, Maya <code>3333</code> (sum = <code>10000</code>). Net balances: Priya paid <code>+10000 - 3334 = +6666</code>; Rohan <code>-3333</code>; Maya <code>-3333</code>. Check invariant: <code>+6666 - 3333 - 3333 = 0 paise ✓</code>!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html" target="_blank" rel="noopener noreferrer"><strong>Java 21 — BigDecimal</strong><span>Exact decimal arithmetic alternative when sub-paise rates occur.</span></a>
+          <a class="ref-card" href="https://refactoring.guru/design-patterns/strategy/java" target="_blank" rel="noopener noreferrer"><strong>Refactoring.Guru — Strategy (Java)</strong><span>Cleanly plugging Equal / Exact / Percent split rules.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="6-7-lld-movie-booking-bookmyshow.html">← 6.7 LLD: Movie Booking</a><a class="btn-solid" href="6-mp-ride-dispatch.html">Mini project: Ride dispatch →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const aEl = document.getElementById('spAmt'), pEl = document.getElementById('spPeople'), mEl = document.getElementById('spMode');
+      function upd() {
+        const rupees = +aEl.value, n = +pEl.value, exact = mEl.value === 'paise';
+        const totalPaise = rupees * 100;
+        document.getElementById('vSpAmt').textContent = `₹${rupees}.00`;
+        document.getElementById('vSpP').textContent = `${n} people`;
+        document.getElementById('vSpM').textContent = exact ? 'Integer paise ✓' : 'Naive double ✕';
+        if (!exact) {
+          const fl = Math.round((rupees / n) * 100) / 100;
+          const sum = +(fl * n).toFixed(2);
+          const drift = +(rupees - sum).toFixed(2);
+          document.getElementById('spShares').textContent = Array(Math.min(4, n)).fill(fl.toFixed(2)).join(' / ') + (n > 4 ? ' …' : '');
+          document.getElementById('spSum').textContent = `₹${sum.toFixed(2)}`;
+          document.getElementById('spDrift').textContent = `₹${drift.toFixed(2)} ✕`;
+          document.getElementById('spNote').textContent = drift === 0
+            ? `Lucky divisor this time! Try switching to 3 or 7 people to watch double rounding silently drop or invent paise!`
+            : `DRIFT BUG: Sum is ₹${sum.toFixed(2)} instead of ₹${rupees}.00 — ${Math.abs(Math.round(drift * 100))} paisa vanished/invented!`;
+        } else {
+          const base = Math.floor(totalPaise / n), rem = totalPaise % n;
+          const arr = Array.from({ length: n }, (_, i) => ((base + (i < rem ? 1 : 0)) / 100).toFixed(2));
+          document.getElementById('spShares').textContent = arr.slice(0, 4).join(' / ') + (n > 4 ? ' …' : '');
+          document.getElementById('spSum').textContent = `₹${rupees}.00 ✓`;
+          document.getElementById('spDrift').textContent = '₹0.00 ✓';
+          document.getElementById('spNote').textContent = `Exact invariant holds! ${base} paise base + 1 extra paisa to the first ${rem} sorted member(s) = exact ${totalPaise.toLocaleString()} paise (₹${rupees}.00)!`;
+        }
+      }
+      [aEl, pEl, mEl].forEach(el => el.addEventListener('input', upd)); upd();
+      document.getElementById('btnSpSimplify').addEventListener('click', () => {
+        document.getElementById('spShares').textContent = '2 transfers!';
+        document.getElementById('spSum').textContent = 'Net: ₹0.00';
+        document.getElementById('spDrift').textContent = '4 → 2 IOUs ✓';
+        document.getElementById('spNote').textContent = '4 raw IOUs (Rohan→Priya ₹400, Maya→Rohan ₹300, Maya→Priya ₹200, Rohan→Maya ₹300) collapse to Net: Priya +₹900, Rohan -₹400, Maya -₹500 => just 2 payments: Maya→Priya ₹500 & Rohan→Priya ₹400!';
+      });
+
+      SDEngine.createSeqPlayer('spPlayer', {
+        lanes: [
+          { icon: '👩', name: 'Priya', sub: 'Net: +₹900' },
+          { icon: '👨', name: 'Rohan', sub: 'Net: -₹400' },
+          { icon: '👧', name: 'Maya', sub: 'Net: -₹500' },
+        ],
+        chapters: [
+          { label: 'Greedy net-balance matching (2 tx!)', steps: [
+            { from: 2, to: 0, pill: 'Maya pays Priya ₹500', tone: 'ok', states: [['+₹400 left', 'info'], ['-₹400 left', 'info'], ['Settled (₹0) ✓', 'ok']], title: 'Step 1: Match largest debtor (Maya) → largest creditor (Priya)', body: 'Even if the group had 4 separate tangled IOUs earlier, computing net balances reduces the graph first!', why: 'Eliminates redundant chain payments like A→B→C.', wireTitle: 'Match 1', wire: 'min(500, 900) = 500 -> Maya pays Priya ₹500' },
+            { from: 1, to: 0, pill: 'Rohan pays Priya ₹400', tone: 'ok', states: [['Settled (₹0) ✓', 'ok'], ['Settled (₹0) ✓', 'ok'], ['Settled (₹0) ✓', 'ok']], title: 'Step 2: Match Rohan → Priya — entire group settled!', body: 'Zero-sum check verified: `0 + 0 + 0 = 0`! Only **2 transfers** total (`<= N - 1`).', why: 'Clean O(N log N) simplification using max-heap/sorted balances.', wireTitle: 'Final', wire: 'Priya=0 · Rohan=0 · Maya=0 (2 transfers total ✓)' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why should an expense splitter store ₹100.00 as `10000L` paise instead of `double 100.0`?', o: ['`long` is easier to print', 'IEEE-754 binary floats introduce rounding drift (e.g., `0.1 + 0.2 != 0.3`) and break exact zero-sum balances!', 'Java forbids `double` in maps', 'Saves CPU cache only'], a: 1, ok: 'Exact! Always use integer minor units (`long`) or `BigDecimal` for money.', no: 'Floating-point errors silently corrupt financial ledgers over time.' },
+        { q: 'Splitting ₹100.00 equally across 3 friends with integer paise (`10000 / 3 = 3333 rem 1`), how do you preserve the zero-sum invariant?', o: ['Drop the 1 paisa', 'Charge everyone 3334', 'Give the 1 remainder paisa deterministically to 1 sorted member (`3334 + 3333 + 3333 = 10000`)!', 'Use `Math.random()`'], a: 2, ok: 'Spot on! Every single paisa stays accounted for and reproducible.', no: 'Never drop or invent remainder paise — distribute them deterministically.' },
+        { q: 'What is the true computational complexity nuance of finding the *globally smallest* number of debt-settlement transfers?', o: ['Always O(1)', 'Greedy matching gives `<= N - 1` transfers in O(N log N), while finding the *exact global minimum* is NP-hard!', 'Sorting is impossible', 'Always requires SQL JOINs'], a: 1, ok: 'Yes! Great interview insight to distinguish fast heuristic vs. NP-hard optimum.', no: 'Subset-sum grouping makes exact minimum transfers NP-hard in general.' },
+        { q: 'Why validate that `PercentSplit` shares sum to `10_000` basis points (100.00%) inside the strategy?', o: ['So malformed inputs can never corrupt the group\'s zero-sum invariant!', 'To speed DNS', 'To enable HTTP/2', 'To compress logs'], a: 0, ok: 'Exact! Fail loudly at the boundary before writing invalid ledger entries.', no: 'Unvalidated splits silently create or destroy money inside the ledger.' },
+        { q: 'What happens if you sort participants using an unordered `HashSet` when giving out remainder paise?', o: ['Runs faster', 'Non-deterministic assignment can vary across JVM runs & edits — always sort deterministically!', 'Causes deadlock', 'Throws NPE'], a: 1, ok: 'Spot on! Deterministic sorting keeps calculations & tests rock-solid.', no: '`HashSet` iteration order is not guaranteed stable.' },
+        { q: 'Why model expense edits as reversal + new ledger entry rather than silently overwriting the row?', o: ['Uses less disk', 'Disables indexes', 'Replaces `ReentrantLock`', 'Preserves a clean immutable audit trail & prevents partial balance drift!'], a: 3, ok: 'Yes! Immutable ledger entries make debugging money disputes trivial.', no: 'Financial systems avoid silent destructive overwrites.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

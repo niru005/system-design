@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 8.6: Safe Deployments, Feature Flags &amp; Zero-Downtime Migrations | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="86">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>8.6 Safe deployments &amp; flags</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 8: Observability &amp; SRE</a><span>/</span><span>Lesson 8.6</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 8.6 · Phase 8 Observability, Capacity Math &amp; SRE</div>
+          <h1>Safe deployments, flags &amp; DB migrations</h1>
+          <p class="hero-lead">Most production outages don't come from hackers or lightning strikes — they start with a <strong>brand-new deploy or a blocking SQL <code>ALTER TABLE</code>!</strong> Ship calmly using <strong>Canary rollouts</strong>, instant <strong>feature-flag kill switches</strong>, and zero-downtime <strong>Expand–Contract database migrations</strong>!</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 20 minutes</span>
+            <span class="meta-pill">Builds on 4.1 &amp; 8.5</span>
+            <span class="meta-pill">PostgreSQL ALTER TABLE Docs</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Compare <strong>Rolling</strong>, <strong>Blue-Green</strong>, and <strong>Canary</strong> deployments clearly!</li>
+            <li>Decouple <strong>deploy</strong> (code on servers) from <strong>release</strong> (feature turned on!) with feature flags &amp; kill switches.</li>
+            <li>Execute safe zero-downtime schema changes using <strong>Expand → Backfill → Switch → Contract</strong>!</li>
+            <li>Explain why running <code>DROP COLUMN</code> or plain <code>CREATE INDEX</code> mid-deploy crashes live old pods!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="explorer">
+        <h2 class="sec-h" data-toc="3 deployment strategies"><span class="sec-num">1</span>Compare Rolling vs. Blue-Green vs. Canary rollouts</h2>
+        <div id="dpExplorer"></div>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Canary rollout</strong><p>Send 1% → 5% → 25% → 100% of real traffic to the new version, auto-halting if errors or p99 jump!</p><div class="v-ex">Limits blast radius to just 1% of shoppers!</div></div>
+          <div class="vocab-card"><strong>Feature flag (kill switch)</strong><p>Runtime config switch enabling/disabling a feature in <strong>1 second with zero redeploy</strong>!</p><div class="v-ex">Separates risky code <em>deploy</em> from user <em>release</em>!</div></div>
+          <div class="vocab-card"><strong>Expand → Contract</strong><p>Zero-downtime DB migration keeping <em>both</em> old and new pods happy simultaneously during rollout!</p><div class="v-ex">Never rename or drop an in-use column in 1 step!</div></div>
+          <div class="vocab-card"><strong>Graceful shutdown</strong><p>On <code>SIGTERM</code>, stop taking new requests, finish in-flight HTTP calls, then close DB pools cleanly!</p><div class="v-ex">Prevents spurious <code>502</code> errors on every deploy!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Expand-Contract SQL"><span class="sec-num">3</span>SQL: dangerous rename vs. zero-downtime Expand–Contract</h2>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ CRASHES every running old pod instantly!</span><span>bad_migration.sql</span></div>
+            <pre>-- Old pods still run SELECT name FROM users!
+ALTER TABLE users RENAME COLUMN name TO full_name;
+-- Boom! Instant HTTP 500 storm during rolling deploy!</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ 4-step zero-downtime Expand–Contract!</span><span>expand_contract.sql</span></div>
+            <pre>-- 1. EXPAND: add nullable new column (instant!)
+ALTER TABLE users ADD COLUMN full_name TEXT;
+-- 2. DUAL-WRITE new code + backfill old rows in batches
+-- 3. SWITCH reads to full_name (once 100% backfilled!)
+-- 4. CONTRACT: drop old 'name' column in a LATER deploy!</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch Canary catch a bug"><span class="sec-num">4</span>Watch a 5% Canary auto-rollback — 95% of shoppers never noticed!</h2>
+        <div id="dpPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">5</span>Failure lab: 3 deployment disasters</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · BLOCKING TABLE LOCK</span><h4><code>CREATE INDEX</code> (without <code>CONCURRENTLY</code>) locked a 50M-row table for 18 min!</h4></div>
+            <p>Blocked all live <code>INSERT</code>/<code>UPDATE</code> checkouts during business hours.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use <strong><code>CREATE INDEX CONCURRENTLY</code></strong> in PostgreSQL (and <code>NOT VALID</code> + <code>VALIDATE CONSTRAINT</code> for new check constraints!) with strict <code>lock_timeout</code>!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · STALE FEATURE FLAG ROT</span><h4>300 forgotten feature flags created 2³⁰⁰ untested code paths!</h4></div>
+            <p>One old forgotten flag flipped accidentally and crashed checkout years later.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Give every temporary release flag an <strong>owner &amp; expiry date</strong> — clean it up immediately after 100% rollout stabilizes!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · NON-BACKWARD ROLLBACK</span><h4>Rolled back app to v1, yet DB migration had already dropped v1's column!</h4></div>
+            <p>Made rollback completely impossible during a P0 incident.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Keep migrations strictly <strong>backward-compatible</strong> with the previous release (<code>N-1</code>) until rollback window closes cleanly!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">6</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Roll out risky changes via <strong>Canary (1% → 5% → 25% → 100%)</strong> with automated error/latency rollback gates!</li>
+            <li>Wrap big features inside <strong>feature flags</strong> (instant kill switch with zero redeploy!).</li>
+            <li>Use <strong>Expand–Contract</strong> for every breaking SQL schema rename/drop.</li>
+            <li>Set <code>lock_timeout = '2s'</code> before migrations so a blocked DDL fails fast instead of piling up queries!</li>
+            <li>Implement <strong>graceful <code>SIGTERM</code> shutdown</strong> draining in-flight requests cleanly.</li>
+            <li>Test rollback steps regularly — an untested rollback breaks right when you need it!</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't rename or drop an active SQL column inside the exact same deploy that stops reading it!</li>
+            <li>Don't run blocking <code>CREATE INDEX</code> (without <code>CONCURRENTLY</code>) on huge busy tables!</li>
+            <li>Don't leave dead temporary feature flags rotting in production forever.</li>
+            <li>Don't forget Blue-Green doubles compute cost briefly AND still shares the same live database schema!</li>
+            <li>Don't deploy massive 2-week PRs on Friday evening before leaving the office!</li>
+            <li>Don't kill pods abruptly without draining Load Balancer target health checks first!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">7</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">8</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li><strong>Canary rollouts</strong> test new code on 1–5% of real traffic and auto-rollback before most users notice!</li>
+          <li><strong>Feature flags</strong> separate code <em>deploy</em> from user <em>release</em> — 1-second kill switch!</li>
+          <li><strong>Expand → Backfill → Switch → Contract</strong> keeps old and new pods healthy during zero-downtime DB changes.</li>
+          <li>Always set <strong><code>lock_timeout</code></strong> and use <strong><code>CREATE INDEX CONCURRENTLY</code></strong> on busy Postgres tables!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>Your team wants to split a busy <code>users.full_name</code> column into <code>first_name</code> and <code>last_name</code> with <strong>zero downtime</strong> across 10 rolling pods. List the exact 4 deploys in order!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>1) <strong>Expand:</strong> Add nullable <code>first_name</code> &amp; <code>last_name</code>. 2) <strong>Dual-write + Backfill:</strong> Deploy app writing both old &amp; new columns; backfill existing rows in small batches. 3) <strong>Switch reads:</strong> Deploy app reading strictly from <code>first_name</code>/<code>last_name</code> (wait for rollback window!). 4) <strong>Contract:</strong> Drop old <code>full_name</code> once zero running pods touch it!</p></details>
+        <div class="tbl-wrap" style="margin-top:0.9rem;"><table class="ed-tbl">
+          <thead><tr><th>Strategy</th><th>Blast Radius</th><th>Extra Compute Cost</th><th>Rollback Speed</th><th>DB Schema Rule</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Rolling</strong></td><td>20–50% gradually</td><td>Low (~10–25%)</td><td>Medium (re-roll)</td><td><strong>Must be N-1 compatible!</strong></td></tr>
+            <tr><td><strong>Blue-Green</strong></td><td>100% at flip</td><td>High (2× briefly)</td><td><strong>Instant (LB flip!)</strong></td><td><strong>Must be N-1 compatible!</strong></td></tr>
+            <tr><td><strong>Canary</strong></td><td><strong>Tiny (1–5%!)</strong></td><td>Low (~5–10%)</td><td><strong>Instant auto-abort!</strong></td><td><strong>Must be N-1 compatible!</strong></td></tr>
+          </tbody>
+        </table></div>
+        <div class="callout"><strong class="cl">Graceful shutdown detail · Stop 502s during every deploy!</strong>In Spring Boot + Kubernetes, set <code>server.shutdown=graceful</code> + <code>spring.lifecycle.timeout-per-shutdown-phase=25s</code> and a brief <code>preStop: sleep 5</code> hook so the Load Balancer removes the terminating pod <em>before</em> Tomcat closes in-flight HTTP sockets!</div>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://www.postgresql.org/docs/current/sql-altertable.html" target="_blank" rel="noopener noreferrer"><strong>PostgreSQL — ALTER TABLE Docs</strong><span>Locks, <code>NOT VALID</code> constraints &amp; safe schema evolution.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="8-5-alerting-oncall-postmortems.html">← 8.5 Alerting &amp; postmortems</a><a class="btn-solid" href="8-7-security-owasp-2025.html">8.7 Security (OWASP) →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createExplorer('dpExplorer', [
+        { label: 'Rolling', title: 'Rolling deployment (replace pods gradually)', def: 'Replaces old pods with new pods one batch at a time (e.g., 20% → 40% → 100%).', plain: 'Low extra cost — zero spare full cluster needed!', everyday: ['Replacing one bus at a time on a city route while riders keep moving.'], technical: ['Default Kubernetes Deployment strategy.'], breaks: ['Both old AND new code hit the exact same DB simultaneously (must be schema-compatible!).'], fix: ['Use Expand–Contract migrations & readiness probes!'] },
+        { label: 'Blue-Green', title: 'Blue-Green (instant full switch!)', def: 'Keep full old **Blue** stack running; deploy full new **Green** stack; flip Load Balancer 100% in 1 second!', plain: 'Ultra-fast instant rollback (flip LB back to Blue!).', everyday: ['Building a second identical bridge right next to the old one before opening traffic.'], technical: ['Great for major infra/runtime upgrades.'], breaks: ['2× compute cost during deploy — AND still shares the same live DB!'], fix: ['Keep DB backward-compatible even on Blue-Green!'] },
+        { label: 'Canary', title: 'Canary rollout (tiny 1–5% live test!)', def: 'Route just 1% → 5% → 25% → 100% of real production traffic to new code, watching RED metrics at each gate.', plain: 'Best blast-radius protection in production!', everyday: ['Coal-mine canary warning of bad air before miners walk in!'], technical: ['Automated Argo Rollouts / Envoy traffic splitting.'], breaks: ['Low-traffic endpoints may need longer canary bake windows to gather statistical signal!'], fix: ['Combine with feature flags + synthetic smoke tests!'] },
+      ], (items, active) => {
+        const cols = ['#245d6d', '#464878', '#2b6848'];
+        const subs = ['Batch replace', '100% LB flip', '1% → 5% → 100%'];
+        return `<svg viewBox="0 0 320 106" aria-label="Deployment strategies">
+          ${items.map((it, i) => {
+            const x = 12 + i * 102, sel = i === active;
+            return `<g data-exp="${i}" style="cursor:pointer">
+              <rect x="${x}" y="16" width="94" height="72" rx="9" fill="${sel ? '#ffffff' : '#faf9f5'}" stroke="${sel ? cols[i] : '#d8d2c6'}" stroke-width="${sel ? 2.4 : 1.2}"/>
+              <text x="${x + 47}" y="44" text-anchor="middle" font-size="8.4" font-weight="800" fill="${sel ? cols[i] : '#4a525d'}">${it.label}</text>
+              <text x="${x + 47}" y="62" text-anchor="middle" font-size="6.6" fill="#626872">${subs[i]}</text>
+              <rect x="${x + 16}" y="72" width="62" height="9" rx="4.5" fill="${sel ? cols[i] : '#e4e0d7'}"/>
+            </g>`;
+          }).join('')}
+        </svg>`;
+      });
+
+      SDEngine.createSeqPlayer('dpPlayer', {
+        lanes: [
+          { icon: '🌐', name: 'Load Bal.', sub: '95% v1 | 5% v2' },
+          { icon: '🟩', name: 'Pods v1', sub: 'Healthy (95%)' },
+          { icon: '🟥', name: 'Canary v2', sub: 'Buggy (5%!)' },
+          { icon: '🤖', name: 'Rollout Bot', sub: 'Watches 5xx' },
+        ],
+        chapters: [
+          { label: '5% Canary catches bug & auto-rolls back', steps: [
+            { from: 0, to: 2, pill: 'Send 5% traffic → v2', tone: 'warn', states: [['Splitting 95/5', 'info'], ['0.05% err ✓', 'ok'], ['6.4% 5xx! ✕', 'bad'], ['Monitoring...', 'info']], title: 'Step 1: Bug affects ONLY 5% canary slice', body: '95% of shoppers stay completely happy on stable `v1`!', why: 'Tiny blast radius catches real bugs safely.', wireTitle: 'Canary gate', wire: 'v2_err=6.4% > threshold=1.0% -> ABORT!' },
+            { from: 3, to: 0, pill: 'Auto-rollback → 100% v1!', tone: 'ok', states: [['100% v1 ✓', 'ok'], ['Serving all ✓', 'ok'], ['Drained 0%', 'neutral'], ['Aborted & paged!', 'ok']], title: 'Step 2: Traffic snaps back to 100% v1 automatically!', body: 'Zero manual scramble; devs inspect `v2` logs calmly during the day.', why: 'Safe deploys make shipping 10× faster and calmer!', wireTitle: 'Status', wire: 'Rollout aborted cleanly · v1=100% traffic ✓' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why does running `ALTER TABLE users RENAME COLUMN name TO full_name` during a rolling deploy crash production?', o: ['PostgreSQL forbids renames', 'Old pods still actively running query the old column `name`, throwing instant SQL errors mid-rollout!', 'Breaks HTTPS', 'Clears Redis'], a: 1, ok: 'Exact! Always use Expand → Backfill → Switch → Contract.', no: 'Rolling deploys run old and new code side-by-side temporarily.' },
+        { q: 'How do **feature flags** reduce deployment fear?', o: ['They replace unit tests', 'They separate *deploying* code from *releasing* it — giving a 1-second kill switch with zero redeploy!', 'They disable DB locks', 'They compress CSS'], a: 1, ok: 'Spot on! Turn off a buggy feature instantly while keeping pods running.', no: 'Decouple deploy from release for calm rollouts.' },
+        { q: 'What is the #1 benefit of a **Canary** rollout (1% → 5% → 25% → 100%) over deploying 100% at once?', o: ['Costs 0 servers', 'Limits blast radius to just 1–5% of users and auto-aborts if RED metrics spike!', 'Skips schema checks', 'Eliminates logs'], a: 1, ok: 'Yes! Real traffic validates new code safely on a tiny slice first.', no: 'Canary catches bugs that staging never saw before hitting everyone.' },
+        { q: 'Why add `SET lock_timeout = \'2s\'` before running a live PostgreSQL migration?', o: ['Makes SQL 10× faster', 'Fails the migration fast instead of sitting in a lock queue that blocks ALL live user queries behind it!', 'Skips indexes', 'Compresses WAL'], a: 1, ok: 'Exact! Prevents a single DDL migration from causing a site-wide lock pileup!', no: 'Waiting DDL locks block normal SELECT/UPDATEs queued behind them.' },
+        { q: 'Why must temporary release feature flags carry an **owner and expiry date**?', o: ['To stop dead-flag rot creating thousands of untested combinations and mystery outages later!', 'To speed DNS', 'To enable HTTP/3', 'Required by RFC 9110'], a: 0, ok: 'Spot on! Clean up flags promptly after 100% rollout stabilizes.', no: 'Old forgotten flags become dangerous hidden branches.' },
+        { q: 'Even in a **Blue-Green** deployment (two full clusters), why must database migrations remain backward-compatible?', o: ['Blue & Green share the *same* live database — flipping back to Blue breaks instantly if Green dropped Blue\'s column!', 'Load balancers reject SQL', 'Blue has less RAM', 'It doesn\'t matter'], a: 0, ok: 'Yes! Blue-Green clones compute, rarely the terabyte production DB.', no: 'Backward-compatible schemas keep instant rollback alive!' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

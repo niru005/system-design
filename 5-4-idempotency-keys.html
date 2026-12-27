@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 5.4: Delivery Guarantees &amp; Idempotency Keys | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="54">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>5.4 Idempotency keys</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 5: Async &amp; Microservices</a><span>/</span><span>Lesson 5.4</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 5.4 · Phase 5 Async Systems &amp; Microservices</div>
+          <h1>Delivery guarantees &amp; idempotency keys</h1>
+          <p class="hero-lead">Rohan taps <strong>Pay ₹2,500</strong> on shaky train Wi-Fi. Your server charges his card, sends back <code>200 OK</code> — and the Wi-Fi drops <em>one meter before his phone receives the response</em>. Rohan naturally taps <strong>Pay again!</strong> Without an <strong>idempotency key</strong> and a proper <code>PENDING / SUCCEEDED / FAILED</code> state machine, you just charged him <strong>₹5,000</strong>.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 26 minutes</span>
+            <span class="meta-pill">Builds on 5.1 &amp; 5.3</span>
+            <span class="meta-pill">Stripe &amp; AWS Builders' Library</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Contrast <strong>at-most-once</strong>, <strong>at-least-once</strong>, and practical <strong>effectively-once</strong> (at-least-once + idempotent handler!).</li>
+            <li>Design a safe <strong>3-state idempotency table</strong>: <code>PENDING</code>, <code>SUCCEEDED</code>, and <code>FAILED</code>!</li>
+            <li>Explain what happens if a <strong>duplicate arrives while the first request is still running</strong>.</li>
+            <li>Write safe Java code that <strong>commits the key first — never holding a DB transaction open across an external payment HTTP call!</strong></li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="why">
+        <h2 class="sec-h" data-toc="The elevator button analogy"><span class="sec-num">1</span>Why networks cannot promise "exactly once" by magic</h2>
+        <p>Pressing an elevator call button 5 times in a row doesn't summon 5 elevators — the button is <strong>idempotent</strong>: applying the exact same request multiple times produces the <em>same</em> effect as applying it once.</p>
+        <p>In distributed systems, networks can drop requests <em>or</em> drop acknowledgments. That means a sender literally cannot tell the difference between "the server never received my payment" and "the server charged the card and the reply got lost." Because we refuse to lose money (at-most-once), systems retry — giving <strong>at-least-once delivery</strong>. Pair at-least-once delivery with an <strong>idempotent receiver</strong>, and you achieve <strong>effectively-once outcomes</strong>!</p>
+      </section>
+
+      <section class="sec" id="vocab">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">2</span>Words you'll need</h2>
+        <div class="vocab-grid">
+          <div class="vocab-card"><strong>Idempotency key</strong><p>A unique client-generated UUID (e.g. <code>Idempotency-Key: 9a4f-...</code>) tied to one specific user action across all retries.</p><div class="v-ex">Generated when checkout loads — reused on every retry!</div></div>
+          <div class="vocab-card"><strong>At-most-once</strong><p>Send once, never retry. Zero duplicates, <em>may silently drop work</em>.</p><div class="v-ex">Okay for live typing indicators — fatal for payments!</div></div>
+          <div class="vocab-card"><strong>At-least-once</strong><p>Keep retrying until ACKed. Zero silent loss, <em>may deliver duplicates</em>.</p><div class="v-ex">Standard default for SQS, RabbitMQ, Kafka &amp; Stripe webhooks!</div></div>
+          <div class="vocab-card"><strong><code>PENDING</code> lock</strong><p>Database status inserted <em>before</em> calling Stripe, preventing two concurrent identical taps from both charging the card!</p><div class="v-ex">Return <code>409 Conflict</code> (or "in progress, retry shortly") while <code>PENDING</code>!</div></div>
+          <div class="vocab-card"><strong>Payload fingerprint</strong><p>SHA-256 hash of the request body stored alongside the key, catching bugs where a client reuses the same key for a <em>different</em> amount!</p><div class="v-ex">₹2,500 key reused with ₹9,900 → reject <code>422 Unprocessable</code>!</div></div>
+          <div class="vocab-card"><strong>Lease timeout</strong><p>Timestamp tracking how long a <code>PENDING</code> row has lived so a crashed server doesn't freeze a key forever.</p><div class="v-ex">After lease expires, re-check gateway with the same key!</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="states">
+        <h2 class="sec-h" data-toc="PENDING / SUCCEEDED / FAILED"><span class="sec-num">3</span>Explore the 3 safe idempotency states</h2>
+        <p>Many beginner tutorials show a broken 2-step snippet ("insert key → charge card") that crashes badly in real life. Click each state below to see <strong>exactly what a retry MUST do</strong> in production:</p>
+        <div id="idemExplorer"></div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Safe Java implementation"><span class="sec-num">4</span>Java: unsafe transaction trap vs. safe 3-phase flow</h2>
+        <p>Read both boxes carefully — notice how the safe version uses <strong>short, separate local DB commits</strong> and <strong>NEVER holds a database transaction or row lock open while waiting on Stripe's HTTP call!</strong></p>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ UNSAFE — Do NOT copy this!</span><span>UnsafeCharge.java</span></div>
+            <pre>@Transactional // ← DANGER: holds DB lock during HTTP!!
+public Response charge(String key, long amt) {
+  if (repo.exists(key)) return repo.getCached(key); // Race!
+  repo.insertKeyOnly(key); // No state! Crash = fake "done"!
+  var res = stripe.charge(amt); // 2s network call inside TX!
+  return res; // 2nd request runs while 1st is in flight!
+}</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ SAFE — 3 short TXs + state machine!</span><span>SafeCharge.java</span></div>
+            <pre>// Phase 1 (tiny DB TX, commits IMMEDIATELY!)
+IdemRow row = tx1(() -> repo.claimOrLoad(key, hash(amt)));
+if (row.bodyMismatch(hash(amt))) return http422();
+if (row.status() == SUCCEEDED) return row.savedResponse();
+if (row.status() == PENDING &amp;&amp; !row.isStale()) return http409();
+if (row.status() == FAILED) return row.savedFailureOrRetry();
+
+// Phase 2 (NO DB TX open! Forward same key to Stripe!)
+ChargeResult res = stripe.charge(amt, /*idemKey=*/ key);
+
+// Phase 3 (tiny DB TX records SUCCEEDED or FAILED!)
+tx2(() -> repo.markFinished(key, res));
+return res.toHttpResponse();</pre>
+          </div>
+        </div>
+        <div class="callout"><strong class="cl">Subtle detail · Forward the same idempotency key downstream!</strong>What if your server crashes in Phase 2 <em>right after</em> Stripe charged the card, before Phase 3 marked <code>SUCCEEDED</code>? When the stale <code>PENDING</code> lease expires, use an <strong>atomic conditional takeover</strong> (<code>UPDATE idempotency_keys SET lease_until = NOW() + INTERVAL '30s' WHERE key = :k AND status = 'PENDING' AND lease_until &lt; NOW()</code>) so only <em>one</em> recovery pod takes over — and <strong>pass the exact same <code>key</code> to Stripe</strong> so Stripe itself deduplicates the charge safely!</div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Watch concurrent retry race"><span class="sec-num">5</span>Watch 2 duplicate taps arrive at the exact same millisecond</h2>
+        <div id="idemPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">6</span>Failure lab: 4 classic idempotency bugs</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · CHECK-THEN-INSERT RACE</span><h4><code>if (!exists(key)) insert(key)</code> without a UNIQUE constraint!</h4></div>
+            <p>Two simultaneous taps both read <code>exists == false</code> and both charge Rohan's card!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Put a <strong>PostgreSQL <code>PRIMARY KEY / UNIQUE</code> constraint</strong> on <code>idem_key</code> and use atomic <code>INSERT ... ON CONFLICT DO NOTHING</code> inside Phase 1!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · OPEN DB TX OVER STRIPE HTTP</span><h4>Stripe slowed to 4s → HikariCP pool exhausted → whole site down!</h4></div>
+            <p>Holding a DB connection open during an external network call ties up scarce pool connections for seconds.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Commit <code>PENDING</code> in TX1 (~2 ms), close the DB connection, call Stripe with timeout, then save result in TX2 (~2 ms)!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · SAVING KEY AS DONE BEFORE CHARGE</span><h4>App saved key → crashed before calling Stripe → retry says "Already paid!"</h4></div>
+            <p>Without explicit <code>PENDING</code> vs. <code>SUCCEEDED</code> state, a crashed attempt masquerades forever as a completed payment!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Always distinguish <code>PENDING</code> (in-flight / unknown) from <code>SUCCEEDED</code> (saved receipt) and <code>FAILED</code> (known failure — safe to retry with new key or policy).</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 4 · KEY GENERATED ON SERVER</span><h4>Backend generated a brand-new UUID inside the controller on each POST!</h4></div>
+            <p>Every client retry receives a different UUID — completely defeating deduplication!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>The <strong>client</strong> (browser/mobile app) generates the idempotency key once per user intent and reuses it across retries!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">7</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Require client-generated <code>Idempotency-Key</code> headers on payments, orders &amp; refunds.</li>
+            <li>Track explicit <strong><code>PENDING</code>, <code>SUCCEEDED</code>, and <code>FAILED</code></strong> states with a DB <code>UNIQUE</code> constraint.</li>
+            <li>Close the DB transaction <strong>before</strong> calling external payment gateways!</li>
+            <li>Store a <strong>SHA-256 request body hash</strong> and reject mismatched payloads reusing the same key (<code>422</code>).</li>
+            <li>Forward the exact same key downstream to Stripe/Razorpay so crash recovery stays duplicate-free.</li>
+            <li>Expire old idempotency rows (e.g., 24h–7d) via TTL/cleanup job to keep the table lean.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't hold a SQL transaction or row lock open during a slow HTTP payment request!</li>
+            <li>Don't treat a key's mere existence as "payment succeeded" — distinguish <code>PENDING</code> from <code>SUCCEEDED</code>!</li>
+            <li>Don't generate the idempotency key on the server inside each retry request.</li>
+            <li>Don't allow a second concurrent request to race past a <code>PENDING</code> row and charge again.</li>
+            <li>Don't silently ignore a key reused with a completely different rupee amount!</li>
+            <li>Don't forget consumer-side deduplication on Kafka/SQS workers (at-least-once delivers repeats!).</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">8</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 7 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">9</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>Real networks deliver <strong>at-least-once</strong>; combine with <strong>idempotency keys</strong> for effectively-once safety!</li>
+          <li>Always track <strong><code>PENDING</code>, <code>SUCCEEDED</code>, and <code>FAILED</code></strong> states — never save a bare key before charging.</li>
+          <li>Use <strong>3 tiny phases</strong> (TX1 claim <code>PENDING</code> → HTTP call with <em>no DB TX open</em> → TX2 save final state).</li>
+          <li>Verify the <strong>request payload hash</strong> and forward the same idempotency key downstream to the payment gateway!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A client sends <code>POST /refund</code> with key <code>K1</code>. Server writes <code>PENDING</code>, calls Stripe, Stripe succeeds, and then the server loses power <em>before</em> saving <code>SUCCEEDED</code>. Walk step-by-step through what happens when the client retries <code>K1</code> 2 minutes later!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>1) Retry reads <code>K1</code> as <strong>stale <code>PENDING</code></strong> (past lease timeout). 2) Server re-calls Stripe forwarding the <strong>exact same idempotency key <code>K1</code></strong> (never mint a new key!). 3) Stripe recognizes <code>K1</code> and returns the original refund receipt without refunding twice. 4) Server commits <code>SUCCEEDED</code> in TX2 and replies <code>200 OK</code>!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://docs.stripe.com/api/idempotent_requests" target="_blank" rel="noopener noreferrer"><strong>Stripe — Idempotent Requests</strong><span>Industry gold standard for idempotency keys &amp; replay semantics.</span></a>
+          <a class="ref-card" href="https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/" target="_blank" rel="noopener noreferrer"><strong>AWS Builders' Library — Idempotent APIs</strong><span>Handling concurrent retries, leases &amp; payload mismatches.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="5-3-retries-jitter-dlq.html">← 5.3 Retries, jitter &amp; DLQ</a><a class="btn-solid" href="5-5-transactional-outbox.html">5.5 Transactional Outbox →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      SDEngine.createExplorer('idemExplorer', [
+        { label: 'PENDING', title: 'State 1: PENDING (in flight right now)', def: 'Inserted atomically via `UNIQUE` constraint BEFORE calling the external payment provider.', plain: 'Tells any duplicate retry: "Hold on — the first attempt is actively running right now!"', everyday: ['Cashier holds a "Processing card…" slip so a second register won\'t swipe the same card concurrently.'], technical: ['Fresh `PENDING` (< lease timeout): return **`409 Conflict`** + `Retry-After: 2s`!'], breaks: ['If server crashes mid-call with no lease expiry, key stays stuck forever!'], fix: ['Give `PENDING` a lease timestamp; once stale, safely re-query/call Stripe with the **exact same key**!'] },
+        { label: 'SUCCEEDED', title: 'State 2: SUCCEEDED (finished safely)', def: 'Saved in TX2 after payment completes, storing the exact serialized HTTP status + response body.', plain: 'Any retry instantly receives the saved receipt — zero duplicate charge!', everyday: ['Showing your stamped paid receipt — cashier nods and hands back the exact same copy!'], technical: ['Replay stored `200 OK { chargeId: "ch_91" }` directly from Postgres after checking payload hash matches!'], breaks: ['Reusing the same key for a different rupee amount silently replaying the wrong receipt!'], fix: ['Compare SHA-256 request body hash first — reject mismatches with **`422 Unprocessable Entity`**!'] },
+        { label: 'FAILED', title: 'State 3: FAILED (definitely did not charge)', def: 'Recorded ONLY when the payment gateway explicitly confirms a clean refusal (e.g., declined card / insufficient funds).', plain: 'Clearly separates *known failures* from *unknown network timeouts*!', everyday: ['Bank teller explicitly stamps "DECLINED — try another card" vs. phone line dropping mid-call.'], technical: ['Return the stored `402/422` refusal so user knows to fix card details and start a new intent/key (or allow safe retry if transient).'], breaks: ['Marking a **socket timeout** as `FAILED`! On timeout, the gateway may HAVE charged the card!'], fix: ['Leave timeouts in `PENDING` (unknown!) and reconcile/retry with the **exact same key** downstream!'] },
+      ], (items, active) => {
+        const colors = ['#a87122', '#2b6848', '#9c3838'];
+        const subs = ['In flight → 409', 'Cached → 200', 'Refused → 402/retry'];
+        return `<svg viewBox="0 0 320 108" aria-label="Idempotency 3-state machine">
+          ${items.map((it, i) => {
+            const x = 12 + i * 102, sel = i === active;
+            return `<g data-exp="${i}" style="cursor:pointer">
+              <rect x="${x}" y="18" width="94" height="72" rx="9" fill="${sel ? '#ffffff' : '#faf9f5'}" stroke="${sel ? colors[i] : '#d8d2c6'}" stroke-width="${sel ? 2.4 : 1.2}"/>
+              <text x="${x + 47}" y="46" text-anchor="middle" font-size="8.6" font-weight="800" fill="${sel ? colors[i] : '#4a525d'}">${it.label}</text>
+              <text x="${x + 47}" y="64" text-anchor="middle" font-size="6.8" fill="#626872">${subs[i]}</text>
+              <rect x="${x + 16}" y="74" width="62" height="8" rx="4" fill="${sel ? colors[i] : '#e4e0d7'}"/>
+            </g>`;
+          }).join('')}
+        </svg>`;
+      });
+
+      SDEngine.createSeqPlayer('idemPlayer', {
+        lanes: [
+          { icon: '📱', name: 'Tap #1', sub: 'Key = K99' },
+          { icon: '📱', name: 'Tap #2', sub: 'Same Key = K99!' },
+          { icon: '🐘', name: 'Postgres', sub: 'UNIQUE idem_key' },
+          { icon: '💳', name: 'Stripe API', sub: 'NO DB TX open!' },
+        ],
+        chapters: [
+          { label: 'Concurrent double-tap race blocked!', steps: [
+            { from: 0, to: 2, pill: 'TX1: INSERT K99 PENDING', tone: 'ok', states: [['Waiting', 'info'], ['About to tap', 'neutral'], ['K99 = PENDING ✓', 'ok'], ['Idle', 'neutral']], title: 'Step 1: Tap #1 atomically claims K99 & COMMITS!', body: 'Tiny 2 ms transaction releases the DB connection immediately.', why: 'Zero DB lock held while Stripe runs!', wireTitle: 'TX1', wire: 'INSERT INTO idempotency_keys(key, status) VALUES (\'K99\', \'PENDING\'); COMMIT;' },
+            { from: 1, to: 2, pill: 'TX1: INSERT K99 (conflict!)', tone: 'warn', states: [['Calling Stripe', 'info'], ['Blocked 409!', 'warn'], ['UNIQUE rejects #2', 'warn'], ['Charging...', 'info']], title: 'Step 2: Tap #2 arrives mid-flight — sees fresh PENDING!', body: 'UNIQUE constraint stops Tap #2 immediately and returns `409 Conflict` ("Payment in progress").', why: 'Zero double charge even when both taps hit the same millisecond!', wireTitle: 'Tap #2 reply', wire: 'HTTP/1.1 409 Conflict\nRetry-After: 2' },
+            { from: 0, to: 3, pill: 'POST /charges (key=K99)', tone: 'ok', states: [['Got ch_99!', 'ok'], ['Idle', 'neutral'], ['Still free!', 'ok'], ['Charged once! ✓', 'ok']], title: 'Step 3: Stripe charges ₹2,500 exactly ONCE', body: 'No Postgres transaction is open during this 1.5s network round trip.', why: 'HikariCP pool stays healthy even if Stripe slows down!', wireTitle: 'Stripe call', wire: 'Idempotency-Key: K99 · amount: 250000 paise -> ch_99' },
+            { from: 0, to: 2, pill: 'TX2: UPDATE K99 SUCCEEDED', tone: 'ok', states: [['200 OK!', 'ok'], ['Later retry → 200', 'ok'], ['K99 = SUCCEEDED ✓', 'ok'], ['Done', 'ok']], title: 'Step 4: Save receipt; any future retry replays ch_99!', body: 'Future retries with `K99` get the cached `200 OK { chargeId: "ch_99" }` straight from Postgres.', why: 'Effectively-once billing across retries, drops, and crashes!', wireTitle: 'TX2', wire: 'UPDATE idempotency_keys SET status=\'SUCCEEDED\', response=... WHERE key=\'K99\';' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why should you NEVER keep a PostgreSQL transaction open while calling Stripe over HTTP?', o: ['Stripe forbids SQL', 'A slow 3-second HTTP call holds DB connections & row locks hostage, exhausting the pool and stalling the whole app!', 'JSON breaks transactions', 'TLS fails inside transactions'], a: 1, ok: 'Exact! Always use short separate TX1 (claim PENDING) and TX2 (save result) commits!', no: 'Never perform external network I/O inside open database transactions.' },
+        { q: 'Tap #1 claimed `K99` as `PENDING` and is actively calling Stripe. Tap #2 arrives 50 ms later with `K99`. What should Tap #2 get?', o: ['Charge Stripe a second time', '`409 Conflict` (or in-progress retry response) — never start a duplicate charge!', '`200 OK` pretending it already succeeded', 'Delete `K99`'], a: 1, ok: 'Spot on! Fresh `PENDING` blocks concurrent duplicates cleanly.', no: 'Only return `200 OK` once state reaches `SUCCEEDED`.' },
+        { q: 'Why is saving a bare key (with no `PENDING`/`SUCCEEDED`/`FAILED` status) before charging dangerous?', o: ['It uses too much RAM', 'If the app crashes right after saving the key and before charging, retries mistakenly treat the failed attempt as "already paid"!', 'Postgres rejects text keys', 'Stripe ignores it'], a: 1, ok: 'Exact! Explicit 3-state tracking distinguishes in-flight, succeeded, and refused!', no: 'A row existing in the DB does not prove the payment finished.' },
+        { q: 'What MUST happen if a client sends `Idempotency-Key: K99` for ₹500 and later reuses `K99` for ₹5,000?', o: ['Charge ₹5,000 quietly', 'Compare stored payload hash and reject with `422 Unprocessable Entity`!', 'Return the ₹500 receipt silently', 'Charge ₹5,500'], a: 1, ok: 'Spot on! Payload fingerprinting catches dangerous key reuse bugs.', no: 'An idempotency key belongs strictly to ONE identical request payload.' },
+        { q: 'If a Stripe HTTP request times out (socket read timeout), should you mark the idempotency row `FAILED`?', o: ['Yes always', 'NO! A timeout means *unknown* (Stripe may have charged!) — keep `PENDING` and retry forwarding the exact same key!', 'Delete the order immediately', 'Email the user to pay again right away'], a: 1, ok: 'Yes! Only mark `FAILED` on an explicit definite refusal from the gateway.', no: 'Timeouts are ambiguous — never assume the charge did not happen!' },
+        { q: 'Who should generate the `Idempotency-Key` UUID for a checkout button click?', o: ['The server inside each retry POST', 'The client once per user action intent — reused on every retry of that action!', 'The load balancer randomly', 'The DNS resolver'], a: 1, ok: 'Exact! Server-generated per-request UUIDs change on retries and defeat deduplication.', no: 'Only the client knows when two requests represent the same user click.' },
+        { q: 'What enforces atomicity when two concurrent threads execute `INSERT` for the same idempotency key?', o: ['A Java `if (!exists)` check', 'A database `PRIMARY KEY` / `UNIQUE` constraint (atomic `ON CONFLICT` insert)!', 'A client-side `setTimeout`', 'HTTP `Cache-Control`'], a: 1, ok: 'Spot on! Check-then-insert without a UNIQUE constraint is a classic race bug.', no: 'Let the database enforce uniqueness atomically across all app pods.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lesson 9.1: HLD Framework &amp; URL Shortener (Bitly) | System Design from Scratch</title>
+  <link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-lesson="91">
+  <div class="mob-bar"><a class="mob-bar-brand" href="index.html"><span>9.1 URL Shortener (HLD)</span></a><button type="button" class="icon-btn" id="btnMenu">☰ Lessons</button></div>
+  <div class="sb-backdrop" id="sbBackdrop"></div>
+  <div class="shell">
+    <aside class="sidebar" id="courseSidebar"></aside>
+    <main class="content-wrap">
+      <div class="crumb"><a href="index.html">Course map</a><span>/</span><a href="index.html#phases">Phase 9: Case Studies</a><span>/</span><span>Lesson 9.1</span></div>
+
+      <header class="hero">
+        <div>
+          <div class="lesson-kicker">Lesson 9.1 · Phase 9 Real-World HLD Case Studies</div>
+          <h1>Designing any system &amp; URL Shortener</h1>
+          <p class="hero-lead">Staring at a blank whiteboard when someone asks <em>"Design Bitly"</em> feels scary — until you follow a calm, repeatable <strong>4-step HLD framework</strong>! Walk end-to-end from requirements and <strong>Base62 capacity math</strong> (<code>62⁷ ≈ 3.5 trillion</code> unique links!) to <strong><code>301</code> vs. <code>302</code> redirects</strong>, pre-allocated ID keys, Redis hot caching, async click analytics, and open-redirect security.</p>
+          <div class="meta-pills">
+            <span class="meta-pill">About 24 minutes</span>
+            <span class="meta-pill">Combines Phases 0–8</span>
+            <span class="meta-pill">RFC 9110 · MDN 302 · Redis</span>
+          </div>
+        </div>
+        <div class="goals-card">
+          <h3>By the end you can</h3>
+          <ul class="goals-list">
+            <li>Open ANY HLD design calmly using <strong>Scope → Math → Blueprint → Deep Dives</strong>!</li>
+            <li>Size <strong>Base62 key length</strong>, QPS, and 5-year storage cleanly in under 90 seconds.</li>
+            <li>Pick <strong><code>301 Moved Permanently</code></strong> vs. <strong><code>302 Found</code></strong> (browser caching vs. exact click analytics!).</li>
+            <li>Eliminate hash-collision loops using <strong>Base62-encoded Snowflake / range-allocated IDs</strong>!</li>
+          </ul>
+        </div>
+      </header>
+
+      <section class="sec" id="calc">
+        <h2 class="sec-h" data-toc="Words you'll need"><span class="sec-num">1</span>Words you'll need &amp; Base62 math</h2>
+        <div class="vocab-grid" style="margin-bottom:0.95rem;">
+          <div class="vocab-card"><strong>Base62</strong><p>Number system using 62 URL-safe chars (<code>0–9</code>, <code>a–z</code>, <code>A–Z</code>). Packs huge IDs into tiny 7-char codes!</p></div>
+          <div class="vocab-card"><strong>301 vs. 302</strong><p><code>301</code> caches forever in the browser; <code>302</code> checks your server every click so analytics stay accurate.</p></div>
+          <div class="vocab-card"><strong>ID Block Lease (KGS)</strong><p>Each API pod borrows a unique range (e.g., 1,000 integers) from DB/etcd — zero collisions, zero checks!</p></div>
+          <div class="vocab-card"><strong>Feistel Permutation</strong><p>A fast reversible shuffle turning sequential IDs (<code>1, 2, 3</code>) into unguessable random-looking codes.</p></div>
+        </div>
+        <div class="calc-card" aria-label="URL shortener Base62 capacity calculator">
+          <div class="calc-left">
+            <div><div class="calc-row-top"><label for="usLen">Short code length (Base62: a-z, A-Z, 0-9)</label><span id="vUsLen">7 chars</span></div>
+              <input type="range" id="usLen" min="5" max="9" value="7">
+            </div>
+            <div><div class="calc-row-top"><label for="usNew">New URLs created per month</label><span id="vUsNew">100M / mo</span></div>
+              <select id="usNew">
+                <option value="10000000">10M / month (growing SaaS)</option>
+                <option value="100000000" selected>100M / month (Bitly-class scale!)</option>
+                <option value="1000000000">1B / month (mega scale!)</option>
+              </select>
+            </div>
+            <div><div class="calc-row-top"><label for="usRatio">Read : Write ratio</label><span id="vUsRat">100 : 1</span></div>
+              <select id="usRatio">
+                <option value="10">10 : 1 (moderate sharing)</option>
+                <option value="100" selected>100 : 1 (typical viral link clicks!)</option>
+                <option value="500">500 : 1 (news / promo blasts!)</option>
+              </select>
+            </div>
+          </div>
+          <div class="calc-right">
+            <div><div class="calc-big" id="usSpace">3.52 Trillion</div><div class="calc-big-lbl">Unique Base62 short codes available</div></div>
+            <div class="calc-sub-grid">
+              <div class="calc-sub"><strong id="usYears">2,935 yrs</strong><span>Before space exhausts!</span></div>
+              <div class="calc-sub"><strong id="usRead">3,858 R/s</strong><span>Avg redirects/sec</span></div>
+              <div class="calc-sub"><strong id="usWrite">39 W/s</strong><span>Avg creates/sec</span></div>
+              <div class="calc-sub"><strong id="usStor">3.0 TB</strong><span>5-yr raw (500 B/row)</span></div>
+            </div>
+            <div class="calc-note" id="usNote">With 7 Base62 characters (62⁷ ≈ 3.52T), 100M new URLs/month won't exhaust keys for nearly 3,000 years — and 100:1 reads scream aggressive Redis caching!</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="arch">
+        <h2 class="sec-h" data-toc="4-step framework & blueprint"><span class="sec-num">2</span>End-to-end architecture SVG &amp; API contracts</h2>
+        <div class="cmp-card" style="margin-bottom:0.9rem;">
+          <svg viewBox="0 0 640 132" aria-label="URL shortener end-to-end HLD">
+            <rect x="8" y="42" width="90" height="48" rx="7" fill="#e6eff1" stroke="#245d6d" stroke-width="1.5"/><text x="53" y="63" text-anchor="middle" font-size="7.6" font-weight="800" fill="#1a4c59">Client / Bot</text><text x="53" y="76" text-anchor="middle" font-size="6.1" fill="#245d6d">GET /Ab3x9Z1</text>
+            <line x1="98" y1="66" x2="128" y2="66" stroke="#245d6d" stroke-width="1.6"/>
+            <rect x="128" y="34" width="112" height="64" rx="7" fill="#161d26"/><text x="184" y="54" text-anchor="middle" font-size="7.8" font-weight="800" fill="#eef2f6">API Gateway + App</text><text x="184" y="68" text-anchor="middle" font-size="6.2" fill="#b7c4d1">Rate limit + Base62</text><text x="184" y="81" text-anchor="middle" font-size="6.1" fill="#96d1b0">302 / 301 Redirect</text>
+            <line x1="240" y1="48" x2="282" y2="28" stroke="#a87122" stroke-width="1.6"/>
+            <line x1="240" y1="66" x2="282" y2="66" stroke="#2b6848" stroke-width="1.6"/>
+            <line x1="240" y1="84" x2="282" y2="104" stroke="#464878" stroke-width="1.6" stroke-dasharray="3 2"/>
+            <rect x="282" y="10" width="142" height="34" rx="6" fill="#f7eedc" stroke="#a87122" stroke-width="1.5"/><text x="353" y="25" text-anchor="middle" font-size="7.3" font-weight="800" fill="#7a4f12">Redis Hot Cache</text><text x="353" y="36" text-anchor="middle" font-size="6.0" fill="#7a4f12">80%+ clicks (&lt;1 ms) · LRU</text>
+            <rect x="282" y="50" width="142" height="34" rx="6" fill="#e6f0ea" stroke="#2b6848" stroke-width="1.5"/><text x="353" y="65" text-anchor="middle" font-size="7.3" font-weight="800" fill="#22593a">Sharded Postgres / KV</text><text x="353" y="76" text-anchor="middle" font-size="6.0" fill="#22593a">code PK → long_url, exp</text>
+            <rect x="282" y="90" width="142" height="32" rx="6" fill="#eaebf3" stroke="#464878" stroke-width="1.5"/><text x="353" y="104" text-anchor="middle" font-size="7.3" font-weight="800" fill="#464878">Kafka Click Stream</text><text x="353" y="115" text-anchor="middle" font-size="6.0" fill="#464878">Async → ClickHouse BI</text>
+            <rect x="454" y="50" width="174" height="34" rx="6" fill="#f6e5e5" stroke="#9c3838" stroke-width="1.4"/><text x="541" y="65" text-anchor="middle" font-size="7.3" font-weight="800" fill="#8f2d2d">KGS / Range Allocator</text><text x="541" y="76" text-anchor="middle" font-size="6.0" fill="#8f2d2d">Leased ID blocks (zero collision!)</text>
+            <line x1="424" y1="67" x2="454" y2="67" stroke="#9c3838" stroke-width="1.3" stroke-dasharray="3 2"/>
+          </svg>
+        </div>
+        <div class="tbl-wrap"><table class="ed-tbl">
+          <thead><tr><th>Step</th><th>URL Shortener Design Decision</th><th>Key Gotcha</th></tr></thead>
+          <tbody>
+            <tr><td><strong>1. Scope</strong></td><td>Shorten, redirect, optional custom alias &amp; TTL expiry, click counts</td><td>Clarify: exact analytics? custom aliases?</td></tr>
+            <tr><td><strong>2. APIs</strong></td><td><code>POST /v1/urls</code> (idempotent!) · <code>GET /{code}</code></td><td>Allow only <code>http://</code> / <code>https://</code> (block <code>javascript:</code> XSS!)</td></tr>
+            <tr><td><strong>3. ID Gen</strong></td><td>Each pod leases a 1,000-ID block from DB/etcd → Base62 encode (+ shuffle/Feistel to hide volume!)</td><td>Never hash + retry loop blindly under heavy collisions!</td></tr>
+            <tr><td><strong>4. Schema</strong></td><td><code>urls(code VARCHAR(10) PK, long_url TEXT, expires_at TIMESTAMPTZ, owner_id BIGINT)</code></td><td>Index PK directly; partition/expire old rows!</td></tr>
+          </tbody>
+        </table></div>
+        <div class="mindset-card" style="margin-top:0.9rem;">
+          <div class="mindset-head">
+            <span class="mh-dot" style="background:#9c3838"></span><span class="mh-dot" style="background:#a87122"></span><span class="mh-dot" style="background:#2b6848"></span>
+            <span class="mh-url">hld-playbook · Reusable 45-Minute Interview &amp; Design Rhythm</span>
+          </div>
+          <div class="mindset-mock">
+            <div class="mm-box"><strong>1. Scope (5 min)</strong><span>Functional + non-functional goals &amp; explicit non-goals!</span></div>
+            <div class="mm-box"><strong>2. Math (5 min)</strong><span>QPS, peak 5–10× spike, read:write ratio, 5-yr storage.</span></div>
+            <div class="mm-box"><strong>3. Blueprint (15 min)</strong><span>APIs, core tables, clean happy-path boxes &amp; arrows.</span></div>
+            <div class="mm-box"><strong>4. Deep Dives (20 min)</strong><span>Hot keys, failures, security, idempotency &amp; trade-offs!</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="explorer">
+        <h2 class="sec-h" data-toc="301 vs. 302 redirect"><span class="sec-num">3</span>Deep dive: <code>301</code> vs. <code>302</code> + ID generation choices</h2>
+        <div id="usExplorer"></div>
+      </section>
+
+      <section class="sec" id="code">
+        <h2 class="sec-h" data-toc="Base62 encoding in Java"><span class="sec-num">4</span>Java: collision-prone hash vs. Base62 leased ID encoder</h2>
+        <div class="code-cmp">
+          <div class="code-box bad">
+            <div class="code-box-head"><span>✕ Collisions &amp; DB round trips on every create!</span><span>BadShortener.java</span></div>
+            <pre>String code = md5(longUrl).substring(0, 7); // Collides!
+while (repo.exists(code)) { code = md5(longUrl + salt++); }
+// Plus leaks exact URL count if plain sequential 1,2,3!</pre>
+          </div>
+          <div class="code-box good">
+            <div class="code-box-head"><span>✓ Zero-collision Base62 encoder (scrambled!)</span><span>Base62.java</span></div>
+            <pre>private static final char[] ALPHA =
+  "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ".toCharArray();
+static String encode(long id) { // id = bijective-scrambled block ID!
+  var sb = new StringBuilder();
+  for (int i = 0; i &lt; 7; i++) { sb.append(ALPHA[(int)(id % 62)]); id /= 62; }
+  return sb.reverse().toString(); // Guaranteed unique, O(1)!
+}</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="player">
+        <h2 class="sec-h" data-toc="Trace create & redirect"><span class="sec-num">5</span>Trace <code>POST /urls</code> creation → hot Redis <code>302</code> redirect</h2>
+        <div id="usPlayer"></div>
+      </section>
+
+      <section class="sec" id="failure-lab">
+        <h2 class="sec-h" data-toc="Failure lab"><span class="sec-num">6</span>Failure lab: 3 URL-shortener production bugs</h2>
+        <div class="fail-lab">
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 1 · RETURNED 301 WITH ANALYTICS</span><h4>Marketing complained click counter froze after 1st click per user!</h4></div>
+            <p>Browsers cached <code>301 Moved Permanently</code> forever and jumped straight to the destination URL without asking your server again!</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Use <strong><code>302 Found</code></strong> (or <code>307</code>) whenever you need accurate click counts or dynamic link edits/disabling!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 2 · javascript: XSS REDIRECT</span><h4>Attacker shortened <code>javascript:alert(document.cookie)</code>!</h4></div>
+            <p>Accepting arbitrary URL schemes turned your shortener into a phishing/XSS launcher.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Strictly allowlist <code>http://</code> and <code>https://</code> schemes plus scan destinations against phishing/malware blocklists!</p></details>
+          </div>
+          <div class="fail-card">
+            <div class="fail-card-top"><span class="fail-tag">TRAP 3 · SYNC DB WRITE PER CLICK</span><h4>1 viral tweet (20K clicks/s) melted PostgreSQL updating <code>click_count = click_count + 1</code>!</h4></div>
+            <p>Hot single row lock contention killed every redirect simultaneously.</p>
+            <details><summary>See diagnosis &amp; fix</summary><p>Emit click events asynchronously onto <strong>Kafka</strong> (non-blocking) and aggregate in batch into ClickHouse/Redis counters!</p></details>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="dos-donts">
+        <h2 class="sec-h" data-toc="Do's and don'ts"><span class="sec-num">7</span>Do's and don'ts</h2>
+        <div class="dodont">
+          <div class="dd-card do"><h3>✓ Do</h3><ul>
+            <li>Use <strong><code>302</code></strong> for click analytics &amp; mutable links; <strong><code>301</code></strong> only for truly immutable links minimizing server load.</li>
+            <li>Lease ID blocks (e.g., 1,000 IDs/pod) + <strong>Base62 encode</strong> (obfuscate with Feistel/XOR so competitors can't count links!).</li>
+            <li>Cache hot short codes in <strong>Redis</strong> + protect nonexistent probes with a <strong>Bloom Filter</strong>!</li>
+            <li>Record click analytics <strong>asynchronously via Kafka</strong> — never update a hot SQL counter inline on redirect!</li>
+            <li>Validate URL schemes (<code>http</code>/<code>https</code> only) + enforce create rate limits.</li>
+            <li>Check <code>expires_at</code> lazily on redirect &amp; clean expired links asynchronously.</li>
+          </ul></div>
+          <div class="dd-card dont"><h3>✕ Don't</h3><ul>
+            <li>Don't use plain sequential Base62 IDs (<code>0000001, 0000002</code>) — leaks exact daily business volume &amp; invites scraping!</li>
+            <li>Don't run <code>UPDATE urls SET clicks = clicks + 1</code> synchronously on every viral click!</li>
+            <li>Don't allow arbitrary <code>javascript:</code> / <code>data:</code> / internal private URLs!</li>
+            <li>Don't return <code>301</code> if you promised marketing real-time per-click analytics!</li>
+            <li>Don't skip checking duplicate custom-alias uniqueness via DB <code>PRIMARY KEY</code> constraint!</li>
+            <li>Don't jump to diagrams before stating requirements + napkin QPS/storage math!</li>
+          </ul></div>
+        </div>
+      </section>
+
+      <section class="sec" id="quiz">
+        <h2 class="sec-h" data-toc="Check your understanding"><span class="sec-num">8</span>Check your understanding</h2>
+        <div class="quiz-list" id="quizList"></div>
+        <div class="score-strip"><span id="quizScore">Score: 0 / 6 answered</span><button type="button" class="btn-out" id="btnResetQuiz">↺ Reset &amp; reshuffle</button></div>
+      </section>
+
+      <section class="sec" id="takeaways">
+        <h2 class="sec-h" data-toc="Key takeaways"><span class="sec-num">9</span>Key takeaways &amp; practice</h2>
+        <div class="takeaways"><h3>Remember these 4 ideas</h3><ul>
+          <li>Always open HLD interviews with <strong>Scope → Capacity Math → Clean Blueprint → 2–3 Deep Dives</strong>!</li>
+          <li><strong><code>62⁷ ≈ 3.52 trillion</code></strong> unique short codes easily cover decades of Bitly-scale creation!</li>
+          <li><strong><code>302</code></strong> keeps clicks hitting your server for analytics; <strong><code>301</code></strong> lets browsers cache permanently.</li>
+          <li>Never increment a hot SQL <code>click_count</code> row synchronously — emit clicks asynchronously to <strong>Kafka</strong>!</li>
+        </ul></div>
+        <div class="callout amber"><strong class="cl">Small design exercise</strong>A competitor keeps scraping <code>/0000001</code>, <code>/0000002</code>, <code>/0000003</code> to measure your exact signups per day. Fix this cleanly <strong>without</strong> switching away from collision-free Base62 ID blocks!</div>
+        <details class="hint-box"><summary>Sample answer</summary><p>Pass each allocated integer ID through a fast invertible permutation (like a <strong>42-bit Feistel cipher</strong> or Hashids/Sqids permutation) <em>before</em> Base62 encoding! Every output stays 100% mathematically collision-free yet looks completely random and unguessable to outsiders!</p></details>
+        <div class="ref-grid">
+          <a class="ref-card" href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/302" target="_blank" rel="noopener noreferrer"><strong>MDN — HTTP 302 Found</strong><span>Temporary redirect behavior vs. cached 301.</span></a>
+          <a class="ref-card" href="https://datatracker.ietf.org/doc/html/rfc9110" target="_blank" rel="noopener noreferrer"><strong>RFC 9110 — HTTP Semantics</strong><span>Official redirect status code caching rules.</span></a>
+          <a class="ref-card" href="https://redis.io/docs/latest/develop/" target="_blank" rel="noopener noreferrer"><strong>Redis Official Docs</strong><span>Sub-millisecond hot-redirect caching.</span></a>
+        </div>
+      </section>
+
+      <nav class="pager"><a class="btn-out" href="8-mp-launch-readiness.html">← Phase 8: Launch readiness</a><a class="btn-solid" href="9-2-news-feed-timeline.html">9.2 News Feed (Hybrid Fan-Out) →</a></nav>
+    </main>
+    <aside class="toc" id="pageToc"></aside>
+  </div>
+  <script src="assets/course-nav.js"></script>
+  <script src="assets/course-engine.js"></script>
+  <script>
+    (() => {
+      SDEngine.initTOC();
+      const lEl = document.getElementById('usLen'), nEl = document.getElementById('usNew'), rEl = document.getElementById('usRatio');
+      function fmtBig(v) {
+        if (v >= 1e15) return `${(v / 1e15).toFixed(2)} Quadrillion`;
+        if (v >= 1e12) return `${(v / 1e12).toFixed(2)} Trillion`;
+        if (v >= 1e9) return `${(v / 1e9).toFixed(2)} Billion`;
+        return Math.round(v).toLocaleString();
+      }
+      function upd() {
+        const len = +lEl.value, mo = +nEl.value, rat = +rEl.value;
+        document.getElementById('vUsLen').textContent = `${len} chars`;
+        document.getElementById('vUsNew').textContent = `${(mo / 1e6).toLocaleString()}M / mo`;
+        document.getElementById('vUsRat').textContent = `${rat} : 1`;
+        const space = Math.pow(62, len);
+        const yrs = space / (mo * 12);
+        const wps = mo / 2592000;
+        const rps = wps * rat;
+        const tb5 = (mo * 60 * 500) / 1e12;
+        document.getElementById('usSpace').textContent = fmtBig(space);
+        document.getElementById('usYears').textContent = yrs >= 1000 ? `${Math.round(yrs).toLocaleString()} yrs` : `${yrs.toFixed(1)} yrs`;
+        document.getElementById('usWrite').textContent = `${Math.ceil(wps).toLocaleString()} W/s`;
+        document.getElementById('usRead').textContent = `${Math.round(rps).toLocaleString()} R/s`;
+        document.getElementById('usStor').textContent = tb5 >= 1000 ? `${(tb5 / 1000).toFixed(1)} PB` : `${tb5.toFixed(1)} TB`;
+        document.getElementById('usNote').textContent = len < 6
+          ? `Only ${len} chars holds ${fmtBig(space)} codes — tight at high volume! 7 chars (3.52T) is the sweet spot.`
+          : `${len} Base62 chars holds ${fmtBig(space)} unique links (~${Math.round(yrs).toLocaleString()} yrs!). Cache hot redirects in Redis to absorb ~${Math.round(rps).toLocaleString()} R/s effortlessly.`;
+      }
+      [lEl, nEl, rEl].forEach(el => el.addEventListener('input', upd)); upd();
+
+      SDEngine.createExplorer('usExplorer', [
+        { label: '301 Permanent', title: 'HTTP 301 Moved Permanently', def: 'Tells browser: "Remember this redirect forever — never ask me again!"', plain: 'Slashes server load dramatically on repeat clicks from the same user.', everyday: ['Street sign permanently redirecting cars to the new highway bypass.'], technical: ['Browser caches `Location` header aggressively.'], breaks: ['**Kills click analytics!** Repeat clicks bypass your server completely; hard to disable malicious/edited links!'], fix: ['Use ONLY for truly immutable links where per-click analytics aren\'t required.'] },
+        { label: '302 Found', title: 'HTTP 302 Found (temporary redirect)', def: 'Tells browser: "Follow this link *this time*, check with me again next click!"', plain: 'Every single click hits your server so click counts, geo stats & link takedowns stay accurate!', everyday: ['Receptionist directing you to Room 4B today (tomorrow it could change).'], technical: ['Bitly default! Pairs with fast Redis lookup (~1 ms) + async Kafka analytics!'], breaks: ['Higher redirect traffic hitting your edge/Redis tier!'], fix: ['Scale stateless redirect pods + Redis + CDN/regional edge cache!'] },
+        { label: 'ID Block Lease', title: 'Pre-allocated ID blocks (zero collision!)', def: 'Each API pod leases a range like `[500001..501000]` from Postgres/etcd and encodes IDs in RAM with zero DB check!', plain: '100% collision-free, ultra-fast (~microseconds), zero retry loops!', everyday: ['Each ticket booth receives its own pre-printed roll of 1,000 raffle tickets!'], technical: ['Scramble ID via bijective Feistel cipher → Base62 encode so IDs look random!'], breaks: ['Pod crash wastes unused tail of its 1,000-ID roll (completely harmless — 3.52T space!).'], fix: ['Keep block size modest (e.g., 1,000–10,000 IDs).'] },
+      ], (items, active) => {
+        const cols = ['#464878', '#245d6d', '#2b6848'];
+        const subs = ['Cached forever', 'Accurate analytics', '0% collisions!'];
+        return `<svg viewBox="0 0 320 104" aria-label="URL shortener core trade-offs">
+          ${items.map((it, i) => {
+            const x = 12 + i * 102, sel = i === active;
+            return `<g data-exp="${i}" style="cursor:pointer">
+              <rect x="${x}" y="14" width="94" height="72" rx="9" fill="${sel ? '#ffffff' : '#faf9f5'}" stroke="${sel ? cols[i] : '#d8d2c6'}" stroke-width="${sel ? 2.4 : 1.2}"/>
+              <text x="${x + 47}" y="42" text-anchor="middle" font-size="8.0" font-weight="800" fill="${sel ? cols[i] : '#4a525d'}">${it.label}</text>
+              <text x="${x + 47}" y="60" text-anchor="middle" font-size="6.4" fill="#626872">${subs[i]}</text>
+              <rect x="${x + 16}" y="70" width="62" height="8" rx="4" fill="${sel ? cols[i] : '#e4e0d7'}"/>
+            </g>`;
+          }).join('')}
+        </svg>`;
+      });
+
+      SDEngine.createSeqPlayer('usPlayer', {
+        lanes: [
+          { icon: '🌐', name: 'Browser', sub: 'GET /k9Zp2Qm' },
+          { icon: '☕', name: 'Redirect Pod', sub: 'Stateless' },
+          { icon: '⚡', name: 'Redis Cache', sub: 'Hot URLs' },
+          { icon: '📨', name: 'Kafka', sub: 'Click analytics' },
+        ],
+        chapters: [
+          { label: 'Hot 302 redirect + async click log', steps: [
+            { from: 0, to: 1, pill: 'GET /k9Zp2Qm', tone: 'info', states: [['Waiting', 'info'], ['Lookup Redis', 'info'], ['Idle', 'neutral'], ['Idle', 'neutral']], title: 'Step 1: Short link click arrives', body: 'Fast edge checks rate limits & Bloom filter first if abusive bot traffic hits.', why: 'Keeps bogus codes off PostgreSQL!', wireTitle: 'HTTP', wire: 'GET /k9Zp2Qm HTTP/2' },
+            { from: 1, to: 2, pill: 'GET url:k9Zp2Qm → HIT!', tone: 'ok', states: [['Waiting', 'neutral'], ['Got target URL!', 'ok'], ['HIT (~0.8 ms) ✓', 'ok'], ['Idle', 'neutral']], title: 'Step 2: Redis returns long URL in <1 ms', body: 'PostgreSQL isn\'t even touched for 80%+ of hot redirects!', why: 'Tiny read latency even during viral spikes.', wireTitle: 'Cache', wire: 'url:k9Zp2Qm -> "https://example.com/diwali-sale"' },
+            { from: 1, to: 3, pill: 'Async click event (fire & buffer)', tone: 'info', dashed: true, states: [['302 Redirect! ✓', 'ok'], ['Fast reply ✓', 'ok'], ['Warm', 'ok'], ['Batched → BI ✓', 'ok']], title: 'Step 3: Reply 302 immediately + emit click to Kafka!', body: 'Analytics consumer aggregates clicks into ClickHouse/Redis without holding row locks on Postgres!', why: 'Fast user redirect + exact click analytics simultaneously.', wireTitle: 'Response', wire: 'HTTP/2 302 Found\nLocation: https://example.com/diwali-sale' },
+          ]},
+        ]
+      });
+
+      SDEngine.createQuiz('quizList', 'quizScore', 'btnResetQuiz', [
+        { q: 'Why does a Bitly-style service with click analytics normally return **`302 Found`** instead of `301 Moved Permanently`?', o: ['301 disables HTTPS and breaks mobile Safari redirects completely', 'Browsers cache 301 permanently, skipping your server on repeat clicks', '302 compresses long URL strings automatically before DNS lookup', 'Redis clusters cannot cache keys that return HTTP 301 headers'], a: 1, ok: 'Exact! `302` keeps clicks visible to your server while Redis keeps redirects ~1 ms fast.', no: 'Only use `301` when you never need to count repeat clicks or revoke links.' },
+        { q: 'Roughly how many unique codes exist with **7 Base62 characters** (`a-z, A-Z, 0-9`)?', o: ['Roughly 3.5 million unique URL codes total', 'Roughly 3.5 billion unique URL codes total', 'Roughly 3.52 trillion unique codes (`62^7`)', 'Roughly 62 million unique URL codes total'], a: 2, ok: 'Spot on! Plenty for thousands of years at 100M new URLs/month.', no: 'Calculate `62^7 ≈ 3.52 × 10^12`.' },
+        { q: 'What breaks if you run `UPDATE urls SET click_count = click_count + 1 WHERE code = ?` synchronously on a viral tweet?', o: ['SQL row-lock contention stalls every redirect', 'Base62 arithmetic overflows after 62 clicks', 'TLS session tickets expire during every click', 'Redis switches the short URL key to read-only'], a: 0, ok: 'Yes! Emit clicks asynchronously onto Kafka and aggregate offline.', no: 'Never serialize 20K clicks/sec onto one hot SQL row.' },
+        { q: 'Why scramble allocated integer IDs with a reversible Feistel permutation before Base62 encoding?', o: ['Cuts code length from 7 chars to 4 chars automatically', 'Hides sequential volume while staying collision-free', 'Replaces TLS encryption on the redirect HTTP response', 'Allows browsers to bypass DNS lookup on repeat clicks'], a: 1, ok: 'Exact! Clean bijective permutation = zero retries + unguessable links.', no: 'Plain sequential codes leak exact link counts.' },
+        { q: 'Which security check stops attackers from turning your URL shortener into an XSS / phishing launcher?', o: ['Use HTTP GET requests for creating new short links', 'Allow only `http`/`https` schemes + blocklists', 'Disable per-IP rate limits on the redirect endpoint', 'Always return HTTP 301 instead of HTTP 302 codes'], a: 1, ok: 'Spot on! Scheme allowlisting closes `javascript:` payloads cleanly.', no: 'Never redirect browsers to arbitrary unvalidated URI schemes.' },
+        { q: 'What is the cleanest way to avoid hash-collision DB checks during high-volume URL creation?', o: ['Retry MD5 hashing with a random salt in a loop', 'Lease unique ID blocks per pod and Base62-encode', 'Shorten links to 4 random Base62 characters only', 'Broadcast every new URL check to all SQL shards'], a: 1, ok: 'Yes! O(1) collision-free generation in RAM.', no: 'Leased integer blocks guarantee uniqueness without retry storms.' },
+      ]);
+    })();
+  </script>
+</body>
+</html>
